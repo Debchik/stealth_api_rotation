@@ -3,7 +3,7 @@
   "productName": "Artёmio",
   "version": "0.1.0",
   "license": "AGPL-3.0-only",
-  "description": "Personal AI assistant for meetings that helps you respond and ask follow-up questions in real time",
+  "description": "Open-source AI assistant for meetings and interviews",
   "main": "src/main/index.cjs",
   "desktopName": "local.artemio.desktop",
   "directories": {

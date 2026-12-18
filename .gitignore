@@ -47,7 +47,7 @@ artemio-profile*.json
 *.deb
 *.tar.gz
 
-# Local captures and the two published demos
+# Local captures and project demos
 audio-temp/
 recordings/
 screenshots/
@@ -60,3 +60,5 @@ screenshots/
 *.mp4
 !/docs/media/meeting.mp4
 !/docs/media/system-design.mp4
+!/docs/media/interview.mp4
+!/docs/media/interview-en.mp4

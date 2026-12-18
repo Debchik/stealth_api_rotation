@@ -16,8 +16,8 @@
   <a href="https://github.com/avslyv/artemio/issues"><img src="https://flat.badgen.net/badge/discussions/ask%20or%20share/8957e5?icon=github" alt="Ask a question or share an idea in GitHub Issues"></a>
 </p>
 <p align="center">
-  <strong>An open-source AI assistant for your screen, conversations, and documents.</strong><br>
-  Get real-time transcription and answers based on your screenshots, code, and project files.<br>
+  <strong>Open-source AI assistant for meetings and interviews.</strong><br>
+  Get real-time answers based on live transcripts, screenshots, and project files.<br>
   Works with Codex, Claude&nbsp;Code, and local&nbsp;models.
 </p>
 <p align="center">
@@ -54,6 +54,10 @@
 ## How Artёmio helps during a technical interview
 
 The interviewer shares code on screen and explains the problem out loud. During a session, [one keyboard shortcut](#controls) sends both the screenshot and a transcript of the question to the chat.
+
+[Watch the interview in English](docs/media/interview-en.mp4) · [На русском](docs/media/interview.mp4)
+
+Find the fastest route in Python, then design a ride-hailing backend for up to a million trips a day. What if two drivers accept the same ride?
 
 <table>
   <tr>

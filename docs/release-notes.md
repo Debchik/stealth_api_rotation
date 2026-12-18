@@ -1,6 +1,14 @@
-**Artёmio {{version}}** is an open-source AI assistant for meetings, lectures and code reviews. It transcribes conversations in real time. Ask “What did we agree to ship?” in the floating window, or attach a screenshot and ask about the code on your screen.
+**Artёmio {{version}}** is an open-source AI assistant for meetings and interviews. Get real-time answers based on live transcripts, screenshots, and project files. Use Codex, Claude Code, or a local model.
 
-- Connect Codex, Claude Code or a local model through Ollama or LM Studio.
+**Meetings.** Ask “What did we agree to ship, and who’s taking the next step?” without leaving the call.
+
+**Coding interviews.** With a model that supports images, attach a photo or screenshot of a routing problem. Ask “Find the fastest route in Python. Why can’t we stop as soon as we discover a route to the destination?”
+
+**System design.** Share the requirements for a ride-hailing service like Uber. Ask “How would you track a million trips a day? What happens if two drivers accept the same ride?”
+
+### Key features
+
+- Run a local model with Ollama or LM Studio.
 - Add documents and project files to give your assistant context.
 - Export selected chats or transfer your settings, history and attachments in a JSON file.
 
