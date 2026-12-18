@@ -10,4 +10,6 @@
 
 ## Working on a fork
 
+See the [commit and branch naming guide](docs/git-conventions.md) ([Русский](docs/git-conventions-ru.md)) for examples and guidance on squashing commits.
+
 Use the Node.js version specified in [package.json](package.json). Run `npm ci`, `npm run prompts:check` and `npm test`. For native changes, run `make lint-swift test-native` on macOS or `make lint-windows` for the Windows helper. Keep both READMEs in sync for user-visible changes. Preserve the [third-party notices](THIRD_PARTY_NOTICES.md).
