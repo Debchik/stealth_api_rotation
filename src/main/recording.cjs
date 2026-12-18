@@ -9,6 +9,7 @@ const { UiError, withNotice, errorNotice, audioErrorNotice } = require('../share
 const { checkAudio } = require('../speech/audio-check.cjs');
 const { SpeechModel, LOCAL_ENGINES, localEngine, modelName } = require('../speech/speech-model.cjs');
 const { isSpeechFiller } = require('../conversation/speech-content.cjs');
+const { suppressTranscriptEcho } = require('../conversation/transcript-echo.cjs');
 
 const { codexLaunches } = require('../providers/codex/profiles.cjs');
 const { AudioPipeline } = require('../speech/pipeline.cjs');
@@ -112,15 +113,18 @@ function createRecording(environment, parts) {
     if (!session) return;
     const { source, speaker, at, duration, seconds } = item;
     const entry = { id: randomUUID(), source, speaker, text, at, duration, seconds, engine: item.engine || 'parakeet' };
-    const corrected = parts.materials.correctSpeech(session, text);
-    if (corrected !== text) {
-      entry.originalText = text;
-      entry.text = corrected;
-    }
     if (Number.isFinite(item.speechEndedAt)) entry.speechEndedAt = item.speechEndedAt;
     if (item.duringVoicePlayback) entry.duringVoicePlayback = true;
+    function setText(line, raw) {
+      line.text = parts.materials.correctSpeech(session, raw);
+      if (line.text !== raw) line.originalText = raw;
+      else delete line.originalText;
+    }
+    setText(entry, text);
+    if (settingsState.preferences.echoSuppression && suppressTranscriptEcho(session, entry, setText)) return;
     const { transcript } = session;
     transcript.push(entry);
+    recordingState.audio.trackSpeaker?.(session.id, entry);
     // Keep ties in delivery order, including late arrivals from a previous Listen run.
     transcript.sort((left, right) => left.at - right.at);
     parts.answers.queueTranscript(session.id, entry.id, item);
@@ -217,7 +221,15 @@ function createRecording(environment, parts) {
       if(answersState.requesting || recordingState.audioBusy) throw new Error('Wait for the current operation to finish, then end the session.');
       parts.answers.clearAutoReply();
       answersState.requesting=true;parts.presentation.update();
-      try {await recordingState.audio.stop();await recordingState.audio.drain();recordingState.sessionRunning=false;parts.sessions.active().endedAt=Date.now();parts.persistence.save();}
+      try {
+        await recordingState.audio.stop();
+        await recordingState.audio.drain();
+        const session = parts.sessions.active();
+        recordingState.sessionRunning = false;
+        session.endedAt = Date.now();
+        await recordingState.audio.finishRefinement?.(session.id, nextSpeaker(session.transcript));
+        parts.persistence.save();
+      }
       finally {answersState.requesting=false;parts.presentation.update();}
       await parts.answers.updateNotesAfterSession();
       return parts.presentation.snapshot();
@@ -301,7 +313,8 @@ function createRecording(environment, parts) {
           const speaker = nextSpeaker(parts.sessions.active().transcript);
           await recordingState.audio.start({ microphone: recordingState.microphone, microphoneBrowser,
             pid: recordingState.audioPid, sessionId: sessionsState.activeId, echo: settingsState.preferences.echoSuppression,
-            diarization: !microphoneBrowser && settingsState.preferences.diarization, speaker });
+            diarization: !microphoneBrowser && settingsState.preferences.diarization, speaker,
+            diarizationEngine: settingsState.preferences.diarizationEngine, refineSpeakers: settingsState.preferences.refineSpeakers });
           recordingState.sessionRunning=true;
         }
       } catch (error) {

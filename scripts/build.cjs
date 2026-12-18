@@ -4,6 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { installApplication, verifyUpdate } = require('./macos-install.cjs');
 const { compileCapture } = require('./compile-capture.cjs');
+const { compileDiarize } = require('./compile-diarize.cjs');
 const { configureRelease, signMac, validateRelease } = require('./release.cjs');
 const { APP_NAME, APP_ID, APP_VERSION, BUNDLE_ID, CAPTURE_BINARY } = require('../src/shared/branding.cjs');
 const { interfaceLocales, translator } = require('../src/shared/i18n.js');
@@ -48,7 +49,7 @@ function packageOptions(project, capture) {
       /\/(?:\.DS_Store|__pycache__|[^/]+\.pyc)$/,
       /^\/node_modules\/onnxruntime-node\/bin\/[^/]+\/(?:linux|win32)(?:\/|$)/,
     ],
-    extraResource: [capture],
+    extraResource: [capture, compileDiarize()],
     extendInfo: { CFBundleIconFile: 'artemio.icns', ...permissionDescriptions, LSMinimumSystemVersion: '15.0' }
   };
 }
@@ -69,12 +70,16 @@ async function finalizeBundle(packaged, python, signBundle) {
   }
   signBundle(path.join(runtime, 'bin', 'python3.12'));
   signBundle(path.join(resources, CAPTURE_BINARY));
+  signBundle(path.join(resources, 'ArtemioDiarize'));
   signBundle(packaged);
 }
 
 async function buildMac(project, flags) {
   process.chdir(project);
-  if (flags.has('--native-only')) return buildCapture();
+  if (flags.has('--native-only')) {
+    compileDiarize();
+    return buildCapture();
+  }
   validateRelease('darwin');
   const { signBundle, loadIdentity } = require('./signing.cjs');
   if (!process.env.ARTEMIO_MAC_IDENTITY) loadIdentity(); // Check availability before mutating the package directory.

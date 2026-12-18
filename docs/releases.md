@@ -30,17 +30,32 @@ A tag push always builds every platform. Both methods run the JavaScript and Swi
 | Windows | x64 installer and portable ZIPs for x64 and ARM64 |
 | Linux | DEB and tar.gz for x64 and ARM64 |
 
-Both triggers fill in the [release notes template](release-notes.md). The workflow replaces `{{version}}` with the version number without the leading `v`, `{{repository}}` with the repository URL and `{{download}}` with the download URL prefix for that version. GitHub appends the generated changelog. You can edit the draft before publishing. The download links become public when you publish the release.
+Both triggers fill in the [release notes template](release-notes.md). The workflow replaces `{{version}}` with the version number without the leading `v`, `{{repository}}` with the repository URL and `{{download}}` with the download URL prefix for that version. It inserts GitHub’s generated notes at `{{changelog}}` so the banner appears last, after **Full Changelog**. You can edit the draft before publishing. The download links become public when you publish the release.
 
 Review the ten attachments and the release notes in **Releases**. Click **Publish release** when ready. If an upload fails partway through, review and discard only the incomplete draft before rerunning the workflow. The workflow leaves existing releases untouched.
 
-Each macOS build uses a fresh self-signed certificate without notarization. macOS may ask for permissions again after you replace the app. Windows builds are unsigned. The in-app update feed is disabled by default.
+Each macOS build uses a fresh self-signed certificate without notarization. macOS may ask for permissions again after you replace the app. Windows builds are unsigned.
 
 If the GitHub runner has no Metal device, the smoke test checks the MLX, Parakeet and Whisper files and logs a warning. Test speech recognition on an Apple Silicon Mac before publishing.
 
 ## How updates work
 
-Once you complete the setup wizard, builds with an update feed check for updates at startup and every six hours after that. You can turn off automatic checks in **General settings** and still check manually. On macOS, [Electron’s auto-updater](https://www.electronjs.org/docs/latest/api/auto-updater) applies the downloaded update the next time you launch Artёmio. On Windows, installed builds with automatic updates enabled start the installer when you quit normally. This requires the session to have ended and your history to have been saved before you quit. The app window stays closed after installation. On both platforms, you can also restart the app using the button in settings.
+### GitHub Releases by default
+
+Use `npm version patch --no-git-tag-version` for fixes (for example, from `0.1.0` to `0.1.1`) or `npm version minor --no-git-tag-version` for features (to `0.2.0`). Commit both version files and start the workflow above. Review the draft between `<!-- artemio:changes -->` and `<!-- /artemio:changes -->`. Add changes before **Full Changelog** if GitHub found no pull requests.
+
+The app selects the highest stable version among the 20 most recent releases, accepting `vX.Y.Z` and `X.Y.Z`. It ignores tags without a release, drafts and prereleases. **Settings → General settings → Version history** shows up to ten entries. **Later** hides the offer for that version until you relaunch the app.
+
+Checks run after setup, on launch, every five minutes and when the dashboard regains focus at least two minutes after a check. You can turn off automatic checks. Source runs only check manually. UI fixtures skip network requests. Users of earlier builds without this feature need to install the first compatible release manually.
+
+Once you accept, Artёmio downloads the matching package and verifies its size and SHA-256 against GitHub metadata. Missing files or hashes leave the release page available for manual installation. This channel trusts the GitHub repository. If a meeting starts during download, click again after the meeting to restart. Artёmio saves your history before quitting.
+
+- On macOS, Artёmio verifies the version, bundle identifier and signatures of both the app and capture helper. A change of self-signed certificate requires separate confirmation. Switching from a local signature to a GitHub build means you will need to restore the locally signed copy before using `make install` again. The app directory must be writable.
+- Installed Windows builds run NSIS and restart. Debian opens the system installer. Portable ZIP and tar.gz builds reveal the verified archive for manual replacement.
+
+### Separate signed feed
+
+Once you complete the setup wizard, builds configured with `ARTEMIO_UPDATE_URL` check for updates at startup and every six hours after that. You can turn off automatic checks in **General settings** and still check manually. On macOS, [Electron’s auto-updater](https://www.electronjs.org/docs/latest/api/auto-updater) applies the downloaded update the next time you launch Artёmio. On Windows, installed builds with automatic updates enabled start the installer when you quit normally. This requires the session to have ended and your history to have been saved before you quit. The app window stays closed after installation. On both platforms, you can also restart the app using the button in settings.
 
 Before restarting, the app checks that recording and reply generation have finished and saves your history.
 
@@ -51,7 +66,7 @@ Before restarting, the app checks that recording and reply generation have finis
 | Debian | Open the downloaded package in the system installer | `linux-x64-deb.json` or `linux-arm64-deb.json` |
 | Portable ZIP or tar.gz | Open the folder containing the verified archive so you can replace the app manually | `win32-<architecture>-zip.json` or `linux-<architecture>-tar.json` |
 
-Artёmio skips network checks for updates when running from source, in test mode or in builds without `updates.json`. To switch to an update feed, manually install the first package configured for that feed. Artёmio stores your history and settings outside the app.
+To switch to an update feed, manually install the first package configured for that feed. Artёmio stores your history and settings outside the app.
 
 ## Licensing and source code
 
@@ -65,7 +80,7 @@ The app includes `artemio-<version>-source.zip`, an archive of the Artёmio sour
 
 When distributing Artёmio under section 6(d) of the [AGPL](../LICENSE), provide access to the full Corresponding Source for the same version alongside each binary and update at no extra charge. Record the hashes and instructions, and retain the source code for required components and the build scripts. Verify that you can retrieve the source from the update feed and check the requirements for installing modified versions. The signing script does not publish the source code. If users interact with a modified version over a network, review the requirements of section 13. See the [licensing FAQ](../LICENSE_FAQ.md) for more on distribution and network access.
 
-## Preparing a release
+## Preparing a release for a separate feed
 
 1. Install dependencies with `npm ci`. Set the new version in `X.Y.Z` format in both `package.json` and `package-lock.json`. Verify that `npm test` and `npm run prompts:check` pass.
 2. In the build environment, set `ARTEMIO_UPDATE_URL` to the HTTPS URL of a directory. Omit query parameters, usernames and passwords. Manifests and archives must be available via direct links. The build stores the URL and channel in the app’s resources.
@@ -95,6 +110,6 @@ The app includes the public key. The manifest signature covers the artifact name
 
 ## Publishing and testing a release
 
-When you configure an update feed, the build places a copy of the source archive with the suffix `.source.zip` alongside each package. The manifest includes the archive URL in `source.url` and its checksum in `source.sha256`. Upload the package and its source archive to the same directory. Add a direct link to the archive on the download page, then verify that both files are accessible and their hashes match. Finally, replace the corresponding JSON manifest in the same directory.
+When you configure a separate feed, the build places a copy of the source archive with the suffix `.source.zip` alongside each package. The manifest includes the archive URL in `source.url` and its checksum in `source.sha256`. Upload the package and its source archive to the same directory. Add a direct link to the archive on the download page, then verify that both files are accessible and their hashes match. Finally, replace the corresponding JSON manifest in the same directory.
 
 On a test machine, install the previous version from the same channel, signed with the same key or certificate. Verify that the update downloads, that the app blocks installation during an active session and that you can restart the app and reopen the saved meeting. After updating, disconnect from the network and open **About Artёmio**. Check that you can read the AGPL, access the source archive and review the component licenses offline. To fix a faulty release, publish a new release with a higher version number.

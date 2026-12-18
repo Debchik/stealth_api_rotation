@@ -87,9 +87,10 @@ function createLifecycle(environment, parts) {
       return historyReady && await parts.persistence.flush();
     };
     void Promise.allSettled([finishChat(), windowLog, audio]).then(async results => {
-      if (installOnExit && results[0].value && results.every(result => result.status === 'fulfilled')) {
-        // On failure the original app stays installed and the next check retries.
-        await installOnExit().catch(() => {});
+      if (installOnExit) {
+        const saved = Boolean(results[0].value && results.every(result => result.status === 'fulfilled'));
+        // Even a failed shutdown must discard a staged Mac bundle.
+        await installOnExit(saved).catch(() => {});
       }
     }).finally(() => {
       lifecycleState.readyToQuit = true;

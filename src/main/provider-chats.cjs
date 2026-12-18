@@ -41,6 +41,7 @@ function createProviderChats(parts, { profiles, desktop, providerLabel }) {
 
     try {
       if (provider === 'codex') {
+        if (session.codexTarget) await providersState.codex.releaseCodexThread?.(thread);
         return await desktop.openCodexThread(thread, await profiles.codexDesktopProfile(session));
       }
       return await desktop.openClaudeThread(thread, { home: pinnedClaudeHome(session), folder: session.claudeTarget?.cwd });

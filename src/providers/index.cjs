@@ -61,6 +61,7 @@ class ProviderClient extends EventEmitter {
   dictationAccess(launches, refreshToken) { return this.clients.codex.dictationAccess(launches, refreshToken); }
   listCodexThreads() { return this.clients.codex.listThreads(); }
   readCodexThread(id) { return this.clients.codex.readThread(id); }
+  releaseCodexThread(id) { return this.clients.codex.releaseThread(id); }
   listClaudeThreads() { return this.clients.claude.listThreads(); }
   readClaudeThread(id) { return this.clients.claude.readThread(id); }
   listAntigravityThreads() { return this.clients.antigravity.listThreads(); }

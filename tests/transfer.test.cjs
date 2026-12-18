@@ -261,3 +261,16 @@ test('legacy inline screenshots become independent images, and a selected chat c
   assert.equal(path.dirname(image.path), path.join(target, 'images'));
   assert.equal(await b.action('image-preview', image.id), 'data:image/png;base64,' + png.toString('base64'));
 });
+
+test('profile transfer preserves a paused memory without putting it into always-on context', async t => {
+  const { a, b, save, preview, apply } = await setup(t);
+  await a.action('save-memory', { profileId:'team', text:'Project uses SQLite.', enabled:false });
+  assert.equal(await save(), true);
+  await apply(await preview());
+  const [record] = b.snapshot().knowledgeDocuments;
+  assert.equal(record.memory, true);
+  assert.equal(record.enabled, false);
+  assert.notEqual(record.profileId, 'team');
+  assert.equal(b.run("knowledgeBase.rank('SQLite').length"), 0);
+  assert.equal(await b.action('memory-text', record.id), 'Project uses SQLite.');
+});

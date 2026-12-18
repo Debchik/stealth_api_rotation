@@ -7,18 +7,34 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
+body {
+  --sidebar-width: clamp(168px, 21vw, 202px);
+  --sidebar-bg: color-mix(in srgb, var(--accent) 5%, var(--bg));
+  --selection: color-mix(in srgb, var(--accent) 14%, transparent);
+  --muted: rgb(var(--ink) / .68);
+  --field-bg: color-mix(in srgb, var(--raised) 56%, var(--panel));
+}
+
 input { font: inherit; }
 input, select, textarea { color: inherit; }
+input::placeholder, textarea::placeholder { color: var(--muted); }
+select { text-overflow: ellipsis; }
+select:enabled, label:has(> input[type=checkbox]:enabled) { cursor: pointer; }
 
-button:focus-visible, input:focus-visible,
-textarea:focus-visible, select:focus-visible {
+:is(button, input, textarea, select, summary):focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 button:disabled, input:disabled, select:disabled {
   cursor: default;
-  opacity: .45;
+  opacity: .58;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button, select, input, textarea {
+    transition: background-color 120ms, border-color 120ms, box-shadow 120ms;
+  }
 }
 
 /* Window chrome and the fixed navigation rail. */
@@ -35,16 +51,25 @@ button:disabled, input:disabled, select:disabled {
   -webkit-app-region: drag;
   user-select: none;
   justify-content: center;
-  height: 38px;
-  font-size: 12px;
+  height: 42px;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+body:has(.sidebar:not([hidden])) .titlebar {
+  background: linear-gradient(to right, var(--sidebar-bg) calc(var(--sidebar-width) - 1px),
+    var(--line) 0 var(--sidebar-width), transparent 0);
 }
 
 #dashboard-quit {
   -webkit-app-region: no-drag;
   position: absolute;
   inset-inline-end: 12px;
-  color: var(--danger);
-  padding: 5px 9px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+  padding: 7px 10px;
 }
 
 .layout, main { flex: 1; }
@@ -52,19 +77,21 @@ button:disabled, input:disabled, select:disabled {
 
 .sidebar {
   flex-direction: column;
-  width: 190px;
-  padding: 8px 12px 16px;
-  gap: 2px;
+  width: var(--sidebar-width);
+  padding: 14px 12px;
+  gap: 4px;
   border-right: 1px solid var(--line);
+  background: var(--sidebar-bg);
+  overflow: auto;
 }
 
 .sidebar button {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 9px 12px;
+  gap: 10px;
+  padding: 10px 12px;
   text-align: left;
-  font-size: 13px;
+  font-weight: 500;
 }
 
 #open-about, #start.secondary {
@@ -86,20 +113,27 @@ button:disabled, input:disabled, select:disabled {
   stroke-linejoin: round;
 }
 
-#dashboard-quit:hover, .sidebar button:hover { background: rgb(var(--ink) / .06); }
-.sidebar button:hover { color: var(--text); }
+#dashboard-quit:hover, #close-chat:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  text-decoration: none;
+}
+.sidebar button:hover { color: var(--text); background: rgb(var(--ink) / .06); }
 
 .sidebar button.selected {
   font-weight: 600;
   color: var(--accent);
-  background: color-mix(in srgb,var(--accent) 15%,transparent);
+  background: var(--selection);
 }
 
 .sidebar-status {
   gap: 8px;
   margin-top: auto;
-  font-size: 11px;
-  padding: 0 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+  padding: 14px 10px 2px;
 }
 
 #connection-dot {
@@ -116,38 +150,43 @@ main {
   display: grid;
   min-width: 0;
   overflow: auto;
-  grid-template-columns: minmax(0,640px);
+  grid-template-columns: minmax(0, 680px);
   justify-content: center;
   align-content: start;
-  padding: 12px 40px 40px;
+  padding: 8px clamp(22px, 4vw - 8px, 42px) 32px;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
 }
 
-main:has(> #page-start:not([hidden])) {
-  padding-block: 24px;
-  align-content: safe center;
-}
-
-h1 { margin: 8px 0 6px; font-size: 22px; font-weight: 650; }
+.page { min-width: 0; overflow-wrap: anywhere; }
+h1 { margin: 6px 0; font-size: 24px; font-weight: 650; letter-spacing: -.025em; }
 .page h1[tabindex="-1"]:focus { outline: none; }
 
 .lead, .hint, .empty { color: var(--muted); }
 .lead, .hint { line-height: 1.6; }
-.lead { margin: 0 0 22px; }
-.hint { margin: 10px 0; font-size: 11px; }
+.lead { margin: 0 0 18px; text-wrap: pretty; }
+.hint { margin: 8px 0; font-size: 12px; }
+.hint:empty { margin: 0; }
 .hint.inline { align-self: center; margin: 0 0 0 4px; }
 .empty { margin: 6px 0; }
 
 /* An expandable card uses its summary as a heading. */
-h2, details.card>summary { font-size: 13px; font-weight: 600; }
+h2, details.card>summary { font-size: 14px; font-weight: 600; }
 h2 { margin: 0 0 10px; }
-details.card>summary { cursor: pointer; }
-details.card[open]>summary { margin-bottom: 10px; }
+details.card>summary {
+  cursor: pointer;
+  margin: -12px -14px;
+  padding: 12px 14px;
+  border-radius: 9px;
+}
+details.card>summary:hover { color: var(--accent); }
+details.card[open]>summary { margin-bottom: 0; }
 
 @media (forced-colors: none) {
   details.card>summary {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 9px;
   }
 
   details.card>summary::before {
@@ -155,7 +194,7 @@ details.card[open]>summary { margin-bottom: 10px; }
     flex: none;
     width: 10px;
     height: 10px;
-    background: currentColor;
+    background: var(--muted);
     mask: url("disclosure.svg") center / contain no-repeat;
   }
 
@@ -167,13 +206,16 @@ details.card[open]>summary { margin-bottom: 10px; }
 }
 
 .card {
-  margin: 0 0 14px;
-  padding: 16px 18px;
-  border-radius: 12px;
+  margin: 0 0 12px;
+  padding: 15px 18px;
+  border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--panel);
+  box-shadow: 0 1px 3px #10162b08;
 }
 
-.card-head { margin-bottom: 6px; justify-content: space-between; }
+.card > :is(.stack, .row, .hint):first-child { margin-top: 0; }
+.card > :is(.stack, .row, .hint):last-child { margin-bottom: 0; }
+.card-head { margin-bottom: 6px; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
 .card-head h2 { margin: 0; }
-.links { gap: 16px; }
+.links { gap: 4px 16px; flex-wrap: wrap; }

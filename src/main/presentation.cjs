@@ -1,4 +1,5 @@
 const { screen } = require('electron');
+const { DIARIZATION_ENGINES } = require('./preferences.cjs');
 const { PROVIDERS, isDirectProvider } = require('../providers/catalog.cjs');
 const { chatProvider } = require('../providers/chat-routing.cjs');
 const { translator, renderMessage, sessionTitle, audioLabel } = require('../shared/i18n.js');
@@ -46,6 +47,7 @@ function createPresentation(environment, parts) {
     const selection = parts.providers.answerSettings(session);
     return {
       updates: { ...parts.updates.state },
+      diarizationEngines: DIARIZATION_ENGINES,
       selectedProvider: providersState.selectedProvider, providers: PROVIDERS, windows, linux, wayland, applicationAudio, ...selection, models: providersState.models, account: providersState.account,
       configuredProviderIds: parts.providers.configuredProviderIds(),
       apiConnection: isDirectProvider(providersState.selectedProvider) ? parts.providers.apiConnections.settings(providersState.selectedProvider) : undefined,

@@ -23,7 +23,7 @@ The source repository contains component notices and licences under `licenses/co
 
 ## Downloads and services
 
-The component notices link to the original models and conversions. NVIDIA Parakeet TDT 0.6B v3 (MLX conversion by mlx-community, quantized ONNX by csukuangfj) and the WeSpeaker team's VoxCeleb ResNet34 LM (ONNX release via sherpa-onnx) identify [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep attribution, source and licence links, supplied notices, modification and conversion history. No endorsement is implied.
+The component notices link to the original models and conversions. NVIDIA Parakeet TDT 0.6B v3 (MLX conversion by mlx-community, quantized ONNX by csukuangfj), Pyannote Community-1 (ONNX port via diarization-js) and the WeSpeaker team's VoxCeleb ResNet34 LM (ONNX release via sherpa-onnx) identify [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep attribution, source and licence links, supplied notices, modification and conversion history. No endorsement is implied.
 
 See `GigaAM-LICENSE.txt`, `GigaAM-NOTICE.txt` and `Apache-2.0.txt` for GigaAM v4 CTC, `Pyannote-ONNX-LICENSE.txt` for the segmentation conversion and `Whisper-LICENSE.txt` for [OpenAI Whisper](https://github.com/openai/whisper/blob/main/LICENSE). Model conversions and tokenizers, including those for Whisper and multilingual E5, may have separate access and distribution terms. Follow the terms for the specific files you download or redistribute.
 

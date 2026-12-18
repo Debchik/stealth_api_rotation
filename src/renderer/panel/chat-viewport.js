@@ -29,9 +29,9 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
 
   function updateMessageScroll() {
     const remaining = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    const show = visible() && remaining > 4;
+    // The last 12px are the chat's bottom padding, not another message.
+    const show = visible() && remaining > 12;
     jump.hidden = !show;
-    scroller.classList.toggle('more-below', Boolean(show));
   }
 
   // Recalculate available space on every resize. Only a new turn may move the
@@ -109,7 +109,8 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
     cancelFollow();
     index = answers().length - 1;
     renderAnswerNav();
-    scroller.scrollTo({ behavior: 'smooth', top: scroller.scrollHeight });
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    scroller.scrollTo({ behavior: reduced ? 'instant' : 'smooth', top: scroller.scrollHeight });
   };
   scroller.addEventListener('scroll', updateMessageScroll);
   list.addEventListener('load', layout, true);

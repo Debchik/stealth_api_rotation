@@ -33,7 +33,8 @@ actions.on('line', line => {
         assert.equal(params.cursor, 'older');
         respond({ sessions: [{ sessionId: 'old-chat', cwd: outsideProject }] });
       } else {
-        respond({ sessions: [{ sessionId: 'session-1', cwd: process.cwd() }, { sessionId: 'recent-chat', cwd: outsideProject, title: 'Recent chat' }], nextCursor: 'older' });
+        respond({ sessions: [{ sessionId: 'session-1', cwd: process.cwd() },
+          { sessionId: 'recent-chat', cwd: outsideProject, title: 'Recent chat', updatedAt: '2026-03-01T10:00:00Z' }], nextCursor: 'older' });
       }
       break;
     case 'session/load':

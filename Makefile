@@ -56,7 +56,7 @@ dev: check-python build-native ## Run Electron from source with separate develop
 dev-ui: check-python build-native ## Open the UI fixture with a sample conversation.
 	ARTEMIO_DATA_DIR="$(CURDIR)/.build/dev-ui" $(NPM) start -- --ui-fixture
 
-build-native: ## Compile the Swift capture helper.
+build-native: ## Compile the Swift capture and FluidAudio helpers.
 	$(NODE) scripts/build.cjs --native-only
 
 build: build-app ## Build a signed .app under .build/package.

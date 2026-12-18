@@ -3,6 +3,51 @@ window.createArtemioChatMessages = function createChatMessages({
 }) {
   const { modeName, count, renderMessage, chatMessageText } = ArtemioI18n;
   const container = $('messages');
+  const memory = $('memory-dialog');
+  const body = $('memory-body');
+  let destination;
+
+  function updateMemoryCounter() {
+    const length = body.value.trim().length;
+    $('memory-count').textContent = length + ' / 1200';
+    $('memory-count').classList.toggle('over-limit', length > 1200);
+    $('memory-save').disabled = !length || length > 1200;
+  }
+
+  function openMemory(state, index) {
+    const selection = window.getSelection?.();
+    const answer = container.children[index].querySelector('.markdown');
+    const selected = selection?.rangeCount && answer.contains(selection.getRangeAt(0).commonAncestorContainer)
+      ? selection.toString().trim() : '';
+    const profile = state.materialProfiles.find(p => p.id === state.materialProfileId);
+    destination = { sessionId: state.session.id, profileId: profile.id };
+    $('memory-title').textContent = t('Save to “{name}”', { name: profile.name });
+    $('memory-name').value = '';
+    $('memory-error').textContent = '';
+    body.value = selected || state.session.messages[index].text;
+    updateMemoryCounter();
+    memory.showModal();
+    body.focus();
+  }
+  body.oninput = updateMemoryCounter;
+  $('memory-cancel').onclick = () => memory.close();
+  memory.onclose = () => {
+    destination = undefined;
+    body.value = $('memory-name').value = '';
+  };
+  $('memory-form').onsubmit = async event => {
+    event.preventDefault();
+    if (!destination || $('memory-save').disabled) return;
+    const target = destination;
+    $('memory-save').disabled = true;
+    const result = await act('save-memory', { ...target, name: $('memory-name').value, text: body.value });
+    if (target !== destination) return;
+    if (result.ok) memory.close();
+    else {
+      $('memory-error').textContent = result.error;
+      updateMemoryCounter();
+    }
+  };
   let displayedSession, messagesKey = '', timingPopup;
 
   function closeTiming() {
@@ -80,6 +125,11 @@ window.createArtemioChatMessages = function createChatMessages({
     if (message.text?.trim()) {
       const title = t('Copy response');
       buttons.push(`<button class="response-copy" data-copy="${index}" title="${title}" aria-label="${title}">${copyIcon}</button>`);
+      if (message.state === 'completed') {
+        const label = escape(t('Save to profile memory…'));
+        const icon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"/></svg>';
+        buttons.push(`<button type="button" class="response-memory" data-remember="${index}" title="${label}" aria-label="${label}" aria-haspopup="dialog">${icon}</button>`);
+      }
     }
     if (voice && ArtemioAnswerVoice.answerSpeechText(message)) {
       const title = escape(t('Replay answer'));
@@ -147,8 +197,8 @@ window.createArtemioChatMessages = function createChatMessages({
     if (attachments.length) output.push(`<div class="message-attachments">${attachments.join('')}</div>`);
 
     if (context?.knowledgeSources?.length) {
-      const sources = context.knowledgeSources.map(({ id, name, number }) => {
-        const label = t('[{id}] {name} · excerpt {number}', { id, name, number });
+      const sources = context.knowledgeSources.map(({ id, name, number, memory }) => {
+        const label = t(memory ? '[{id}] {name} · profile memory' : '[{id}] {name} · excerpt {number}', { id, name, number });
         return `<li>${escape(label)}</li>`;
       });
       const heading = `<summary>${t('Knowledge base sources')}</summary>`;
@@ -214,6 +264,7 @@ window.createArtemioChatMessages = function createChatMessages({
 
   function render(snapshot) {
     const { session, preferences, windows, linux } = snapshot;
+    if (memory.open && (destination?.sessionId !== session.id || destination.profileId !== snapshot.materialProfileId)) memory.close();
     const { messages, id } = session;
     const locale = getLocale();
     const details = preferences?.showRequestDetails;
@@ -243,8 +294,14 @@ window.createArtemioChatMessages = function createChatMessages({
     messagesKey = key;
   }
 
+  // Keep the text selection while clicking the bookmark next to a reply.
+  container.addEventListener('mousedown', event => {
+    if (event.target.closest('.response-actions > [data-remember]')) event.preventDefault();
+  });
   container.onclick = async event => {
     const state = getState();
+    const remember = event.target.closest('#messages > .message.assistant > .response-actions > [data-remember]');
+    if (remember) return openMemory(state, Number(remember.dataset.remember));
     const provider = event.target.closest('#messages > .message.assistant > .response-actions > [data-timing]');
     if (provider) {
       const popup = provider.nextElementSibling;

@@ -90,6 +90,14 @@ function createSessions(environment, parts) {
   }
 
   function activateSession(session) {
+    const previous = active();
+    if (sessionsState.activeId !== session.id) {
+      recordingState.audio?.discardRefinement?.();
+      recordingState.audioProcessingStatus = '';
+    }
+    if (previous?.codexTarget && previous !== session) {
+      void providersState.codex.releaseCodexThread?.(previous.codexTarget.id);
+    }
     // New links and older records inherited the last local mode. An explicit Plain choice stores false.
     if (session.codexTarget && session.codexModeSelected === undefined) {
       session.modeId = 'general';

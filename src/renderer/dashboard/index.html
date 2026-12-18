@@ -13,12 +13,13 @@
 </head>
 <body>
 <header class="titlebar">
+  <img src="../../../assets/artemio.svg" width="24" height="24" alt="" draggable="false">
   <span>Artёmio</span>
   <button type="button" id="dashboard-quit" data-i18n>Quit Artёmio</button>
 </header>
 <div class="layout" id="dashboard-layout" hidden>
 <nav class="sidebar" id="dashboard-sidebar" aria-label="Dashboard pages" data-i18n-attrs="aria-label">
-  <button data-page="start" class="selected"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9v12h14V9M10 21v-6h4v6"/></svg><span data-i18n>Home</span></button>
+  <button data-page="start" class="selected" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9v12h14V9M10 21v-6h4v6"/></svg><span data-i18n>Home</span></button>
   <button data-page="modes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg><span data-i18n>Modes</span></button>
   <button data-page="materials"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6a9 9 0 0 0-9-1v13a9 9 0 0 1 9 1 9 9 0 0 1 9-1V5a9 9 0 0 0-9 1v13"/></svg><span data-i18n>Materials</span></button>
   <button data-page="history"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg><span data-i18n>History</span></button>
@@ -26,7 +27,10 @@
   <span class="sidebar-status" role="status"><i id="connection-dot" aria-hidden="true"></i><span id="connection" data-i18n>Connecting…</span></span>
 </nav>
 <main>
-  <button type="button" class="secondary" data-goto="general" id="update-ready" hidden data-i18n>Update ready · Open settings</button>
+  <div id="update-banner" hidden>
+    <button type="button" data-goto="general" id="update-ready"></button>
+    <button type="button" id="update-later" data-i18n>Later</button>
+  </div>
   <div id="model-download" class="model-download" hidden>
     <div class="model-download-head"><strong role="status"></strong><span class="model-download-size"></span></div>
     <progress max="100" value="0" aria-label="Speech model download progress" data-i18n-attrs="aria-label"></progress>
@@ -40,41 +44,43 @@
     <div class="start-head">
       <h1 id="start-title" tabindex="-1" data-i18n>Home</h1>
       <button id="close-chat" class="link" type="button" hidden data-i18n>Close current chat</button>
-      <div class="actions">
-        <button id="start" type="button" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg><span data-i18n>Open Artёmio</span></button>
-        <button id="start-new" data-i18n class="primary" type="button" hidden>New meeting</button>
-        <button id="project-chat" type="button" class="secondary" data-i18n>Continue project chat</button>
-      </div>
     </div>
     <p class="lead" data-i18n>Choose a mode and the materials Artёmio can use to suggest replies during your meeting.</p>
-    <div class="card" id="start-options">
-      <label class="row"><span data-i18n>Mode</span><select id="start-mode" aria-controls="start-plain"></select></label>
-      <p id="start-plain" class="hint" hidden data-i18n>Plain sends your text, speech and images without adding Artёmio instructions or saved context.</p>
-      <label class="row"><span data-i18n>Answer with</span><select id="start-provider"></select></label>
-      <div class="actions"><button class="secondary" data-goto="account" data-i18n>Connection settings…</button><span id="start-api-address" class="hint"></span></div>
+    <div class="actions start-actions">
+      <button id="start" type="button" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg><span data-i18n>Open Artёmio</span></button>
+      <button id="start-new" data-i18n class="primary" type="button" hidden>New meeting</button>
+      <button id="project-chat" type="button" class="secondary" data-i18n>Continue project chat</button>
     </div>
-    <div class="card" id="start-codex-profiles" hidden>
-      <label class="row"><span data-i18n>Codex profile</span><select id="start-codex-profile"></select></label>
-      <p class="hint" id="start-codex-profile-status" role="status"></p>
-      <div class="actions">
-        <button id="refresh-start-codex-profiles" class="secondary" data-i18n>Refresh profiles</button>
-        <button id="choose-start-codex-profile-folder" class="secondary" data-i18n>Choose profile folder…</button>
+    <div class="card start-configuration">
+      <div id="start-options">
+        <label class="row"><span data-i18n>Mode</span><select id="start-mode" aria-controls="start-plain"></select></label>
+        <p id="start-plain" class="hint" hidden data-i18n>Plain sends your text, speech and images without adding Artёmio instructions or saved context.</p>
+        <label class="row"><span data-i18n>Answer with</span><select id="start-provider"></select></label>
+        <div class="actions"><button class="link" data-goto="account" data-i18n>Connection settings…</button><span id="start-api-address" class="hint"></span></div>
       </div>
-    </div>
-    <div class="card" id="start-claude-profiles" hidden>
-      <label class="row"><span data-i18n>Claude profile</span><select id="start-claude-profile"></select></label>
-      <p class="hint" id="start-claude-profile-status" role="status"></p>
-      <div class="actions">
-        <button id="refresh-start-claude-profiles" class="secondary" data-i18n>Refresh profiles</button>
-        <button id="choose-start-claude-profile-folder" class="secondary" data-i18n>Choose profile folder…</button>
+      <div class="start-profile" id="start-codex-profiles" hidden>
+        <label class="row"><span data-i18n>Codex profile</span><select id="start-codex-profile"></select></label>
+        <p class="hint" id="start-codex-profile-status" role="status"></p>
+        <div class="actions">
+          <button id="refresh-start-codex-profiles" class="link" data-i18n>Refresh profiles</button>
+          <button id="choose-start-codex-profile-folder" class="link" data-i18n>Choose profile folder…</button>
+        </div>
       </div>
-    </div>
-    <div class="card" id="start-antigravity-profiles" hidden>
-      <label class="row"><span data-i18n>Antigravity profile</span><select id="start-antigravity-profile"></select></label>
-      <p class="hint" id="start-antigravity-profile-status" role="status"></p>
-      <div class="actions">
-        <button id="refresh-start-antigravity-profiles" class="secondary" data-i18n>Refresh profiles</button>
-        <button id="choose-start-antigravity-profile-folder" class="secondary" data-i18n>Choose profile folder…</button>
+      <div class="start-profile" id="start-claude-profiles" hidden>
+        <label class="row"><span data-i18n>Claude profile</span><select id="start-claude-profile"></select></label>
+        <p class="hint" id="start-claude-profile-status" role="status"></p>
+        <div class="actions">
+          <button id="refresh-start-claude-profiles" class="link" data-i18n>Refresh profiles</button>
+          <button id="choose-start-claude-profile-folder" class="link" data-i18n>Choose profile folder…</button>
+        </div>
+      </div>
+      <div class="start-profile" id="start-antigravity-profiles" hidden>
+        <label class="row"><span data-i18n>Antigravity profile</span><select id="start-antigravity-profile"></select></label>
+        <p class="hint" id="start-antigravity-profile-status" role="status"></p>
+        <div class="actions">
+          <button id="refresh-start-antigravity-profiles" class="link" data-i18n>Refresh profiles</button>
+          <button id="choose-start-antigravity-profile-folder" class="link" data-i18n>Choose profile folder…</button>
+        </div>
       </div>
     </div>
     <details class="card" id="provider-chats">
@@ -83,7 +89,34 @@
       <p id="provider-chat-current" class="hint" hidden></p>
       <p id="provider-chat-unavailable" class="hint" hidden></p>
       <form id="provider-chat-form">
-        <div class="row"><label for="provider-chat-recent" data-i18n>Recent chats</label><select id="provider-chat-recent" disabled></select></div>
+        <div class="chat-search">
+          <input id="provider-chat-search" type="search" aria-controls="provider-chat-recent" placeholder="Search chats by title" aria-label="Search chats by title" data-i18n-attrs="aria-label,placeholder" autocomplete="off" spellcheck="false">
+          <button type="button" class="link" id="provider-chat-reset" data-i18n hidden>Reset filters</button>
+        </div>
+        <div class="chat-filters">
+          <select id="provider-chat-period" aria-label="Last activity" data-i18n-attrs="aria-label">
+            <option value="" data-i18n>All time</option>
+            <option value="1" data-i18n>Today</option>
+            <option value="7" data-i18n>Last 7 days</option>
+            <option value="30" data-i18n>Last 30 days</option>
+          </select>
+          <select id="provider-chat-project" aria-label="Project" data-i18n-attrs="aria-label" hidden></select>
+          <select id="provider-chat-source" aria-label="Chat source" data-i18n-attrs="aria-label" hidden>
+            <option value="" data-i18n>All sources</option>
+            <option value="desktop">Desktop</option>
+            <option value="cli">CLI</option>
+          </select>
+          <select id="provider-chat-sort" aria-label="Sort chats" data-i18n-attrs="aria-label">
+            <option value="recent" data-i18n>Most recent first</option>
+            <option value="oldest" data-i18n>Oldest first</option>
+            <option value="title" data-i18n>By title</option>
+          </select>
+        </div>
+        <fieldset id="provider-chat-recent" hidden>
+          <legend data-i18n>Recent chats</legend>
+          <div id="provider-chat-rows"></div>
+          <button type="button" class="link" id="provider-chat-more" hidden data-i18n>Show more chats</button>
+        </fieldset>
         <p id="provider-chat-list-status" class="hint" role="status" hidden></p>
         <details id="provider-chat-manual" class="stack">
           <summary data-i18n>Enter manually</summary>
@@ -102,8 +135,8 @@
   </section>
 
   <section id="page-materials" class="page" hidden>
-    <h1 data-i18n>Materials</h1>
-    <p class="lead" data-i18n>Each profile has its own user context and knowledge base. Choose a profile next to the mode in each chat.</p>
+    <h1 tabindex="-1" data-i18n>Materials</h1>
+    <p class="lead" data-i18n>Each profile has its own user context, memory and knowledge base. Choose a profile next to the mode in each chat.</p>
     <div class="card">
       <div class="material-profile-controls">
         <label class="stack"><span data-i18n>Materials profile</span><select id="materials-select"></select></label>
@@ -158,6 +191,23 @@
       <p id="context-total" role="status" class="hint"></p>
       <p class="hint" data-i18n>Linked files are refreshed when you reopen Artёmio.</p>
     </section>
+    <section class="materials-section" aria-labelledby="profile-memory-title">
+      <h2 id="profile-memory-title" data-i18n>Profile memory</h2>
+      <p class="hint" data-i18n>Save decisions and facts here or use the bookmark under a reply. Only matching entries are sent with the knowledge base on. Untick an entry to pause it. Removing it does not erase earlier messages.</p>
+      <div class="actions">
+        <button id="add-memory" type="button" class="secondary" aria-controls="profile-memory-editor" data-i18n>Add memory…</button>
+      </div>
+      <form class="card" id="profile-memory-editor" hidden>
+        <label class="stack"><span data-i18n>Name (optional)</span><input id="profile-memory-name" type="text" maxlength="80"></label>
+        <label class="stack"><span data-i18n>Memory</span><textarea id="profile-memory-body" class="editor" maxlength="1200" required aria-describedby="profile-memory-count"></textarea></label>
+        <div class="actions">
+          <button type="submit" class="primary" id="profile-memory-save" data-i18n>Save</button>
+          <button type="button" class="secondary" id="profile-memory-cancel" data-i18n>Cancel</button>
+          <span id="profile-memory-count" class="hint"></span>
+        </div>
+      </form>
+      <div class="list" id="profile-memory-list"></div>
+    </section>
     <section class="materials-section" aria-labelledby="materials-knowledge-title">
       <h2 id="materials-knowledge-title" data-i18n>Knowledge base</h2>
       <p id="materials-knowledge-help" class="hint" data-i18n>Add manuals or reference guides. When the knowledge base is on, the model receives only passages relevant to your question. Artёmio searches these documents on your device.</p>
@@ -178,7 +228,7 @@
   </section>
 
   <section id="page-modes" class="page" hidden>
-    <h1 data-i18n>Modes</h1>
+    <h1 tabindex="-1" data-i18n>Modes</h1>
     <p class="lead" data-i18n>Edit how Artёmio answers, start from a copy, or create a mode from scratch.</p>
     <div class="card">
       <label class="stack"><span data-i18n>Mode</span><select id="mode-select"></select></label>
@@ -220,11 +270,12 @@
   </section>
 
   <section id="page-history" class="page" hidden>
-    <h1 data-i18n>History</h1>
+    <h1 tabindex="-1" data-i18n>History</h1>
     <p class="lead" data-i18n>Choose a conversation to pick up where you left off.</p>
     <div role="search">
       <div class="history-toolbar">
-        <input id="history-search" aria-controls="history-list" type="search" placeholder="Find text in chats, notes or transcripts" aria-label="Search history" data-i18n-attrs="aria-label,placeholder">
+        <input id="history-search" aria-controls="history-list" aria-keyshortcuts="Meta+F Control+F" type="search" placeholder="Find text in chats, notes or transcripts" aria-label="Search history" data-i18n-attrs="aria-label,placeholder">
+        <button id="history-reset" type="button" class="link" data-i18n hidden>Reset filters</button>
         <div class="history-actions">
           <button id="export" class="secondary" title="Export current chat" data-i18n-attrs="title" data-i18n>Current chat · TXT</button>
           <button id="history-export" class="secondary" data-i18n>Export JSON…</button>
@@ -277,7 +328,7 @@
           <p id="mic-permission-help" class="hint" hidden></p>
         </div>
         <span class="permission-state" id="mic-state" role="status"></span>
-        <button id="microphone-permission" type="button" class="secondary"></button>
+        <button id="microphone-permission" aria-describedby="mic-state mic-permission-help" type="button" class="secondary"></button>
       </div>
       <div class="permission-row">
         <div>
@@ -286,7 +337,7 @@
           <p id="screen-permission-help" class="hint" hidden></p>
         </div>
         <span class="permission-state" id="screen-state" role="status"></span>
-        <button id="permissions" type="button" class="secondary"></button>
+        <button id="permissions" aria-describedby="screen-state screen-permission-help" type="button" class="secondary"></button>
       </div>
     </div>
     <p id="mac-audio-permission" class="hint" data-i18n hidden>macOS may ask for access to computer audio when you first start listening. You can manage this under Screen &amp; System Audio Recording.</p>
@@ -302,23 +353,34 @@
   </section>
 
   <section id="page-settings" class="page" hidden>
-    <div class="settings-head"><h1 data-i18n>Settings</h1><button id="close-settings" class="secondary" data-i18n>Back to Artёmio</button></div>
-    <nav class="settings-tabs" aria-label="Settings sections" data-i18n-attrs="aria-label">
-      <button data-settings="general" class="selected" data-i18n>General settings</button>
-      <button data-settings="account" data-i18n>Account</button>
-      <button data-settings="shortcuts" data-i18n>Keyboard shortcuts</button>
-      <button data-settings="guide" data-i18n>Guide</button>
-    </nav>
+    <div class="settings-head"><h1 tabindex="-1" data-i18n>Settings</h1><button id="close-settings" class="secondary" data-i18n>Back to Artёmio</button></div>
+    <div class="settings-navigation">
+      <nav class="settings-tabs" aria-label="Settings sections" data-i18n-attrs="aria-label">
+        <button data-settings="general" class="selected" data-i18n>General settings</button>
+        <button data-settings="account" data-i18n>Account</button>
+        <button data-settings="shortcuts" data-i18n>Keyboard shortcuts</button>
+        <button data-settings="guide" data-i18n>Guide</button>
+      </nav>
+    </div>
     <div data-settings-page="general">
       <div class="card" id="app-updates">
-        <h2 data-i18n>Application updates</h2>
-        <label class="row"><span data-i18n>Automatically check and download updates</span><input id="auto-updates" type="checkbox"></label>
+        <div class="card-head">
+          <h2 data-i18n>Application updates</h2>
+          <span id="installed-version"></span>
+        </div>
+        <label class="row"><span id="auto-updates-label"></span><input id="auto-updates" type="checkbox"></label>
         <p id="update-status" class="hint" role="status"></p>
+        <progress id="update-progress" max="100" value="0" aria-label="Update download progress" data-i18n-attrs="aria-label" hidden></progress>
         <div class="actions">
-          <button type="button" class="secondary" id="check-updates" data-i18n>Check for updates</button>
           <button type="button" class="primary" id="install-update" hidden></button>
+          <button type="button" class="secondary" id="check-updates" data-i18n>Check for updates</button>
+          <button type="button" class="link" id="open-releases" data-i18n hidden>GitHub Releases ↗</button>
         </div>
       </div>
+      <details class="card" id="release-history" hidden>
+        <summary data-i18n>Version history</summary>
+        <div id="release-list"></div>
+      </details>
       <div class="card">
         <h2 data-i18n>Interface</h2>
         <label class="row"><span data-i18n>Interface language</span><select id="ui-locale"></select></label>
@@ -403,7 +465,13 @@
         <label class="row"><span data-i18n>Echo suppression</span><input type="checkbox" id="echo-suppression" aria-describedby="echo-suppression-help"></label>
         <p id="echo-suppression-help" class="hint" data-i18n>Reduce computer playback picked up by the microphone.</p>
         <label class="row"><span data-i18n>Speaker diarization</span><input type="checkbox" id="diarization" aria-describedby="diarization-help"></label>
-        <p id="diarization-help" class="hint" data-i18n>Label speakers in computer audio. The first use downloads about 33 MB.</p>
+        <p id="diarization-help" class="hint" data-i18n>Label voices in computer audio. Models run locally and download on first use.</p>
+        <div id="diarization-options" hidden>
+          <label class="row"><span data-i18n>Speaker model</span><select id="diarization-engine" aria-describedby="diarization-engine-help"></select></label>
+          <p id="diarization-engine-help" class="hint"></p>
+          <label class="row"><span data-i18n>Refine speakers after the meeting</span><input type="checkbox" id="refine-speakers" aria-describedby="refine-speakers-help"></label>
+          <p id="refine-speakers-help" class="hint" data-i18n>Community-1 reviews longer clips in memory and updates speaker numbers before notes are generated. No extra recording is saved.</p>
+        </div>
         <p id="audio-processing-status" class="hint" role="status" hidden></p>
         <p id="audio-locked" class="hint" hidden data-i18n>Pause Listen in Artёmio to change audio sources.</p>
       </div>
@@ -561,5 +629,5 @@
 <script src="../shared/controls.js"></script>
 <script src="../shared/file-icon-theme.js"></script>
 <script src="../shared/file-icons.js"></script>
-<script src="transfer-view.js"></script><script src="history-view.js"></script><script src="mode-editor.js"></script><script src="materials-view.js"></script><script src="dashboard.js"></script>
+<script src="transfer-view.js"></script><script src="history-view.js"></script><script src="mode-editor.js"></script><script src="materials-view.js"></script><script src="provider-chat-picker.js"></script><script src="dashboard.js"></script>
 </body></html>

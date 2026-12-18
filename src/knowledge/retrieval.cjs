@@ -1,4 +1,5 @@
 const { prompt } = require('../prompts/registry.cjs');
+const { queryTerms } = require('./library.cjs');
 const RESULT_LIMIT = 5;
 const RANK_OFFSET = 20;
 const MIN_LOCAL_MATCHES = 2;
@@ -20,17 +21,19 @@ async function refineQuery(query, complete) {
 }
 
 async function retrieveKnowledge(library, semantic, query, complete, profileId) {
-  if (!query?.trim() || !library.documents.size) return [];
-  const documentIds = profileId === undefined ? undefined : new Set(
-    [...library.documents.values()].filter(document => document.profileId === profileId).map(document => document.id),
-  );
-  if (documentIds?.size === 0) return [];
+  if (!query?.trim() || !library.documents.size || !queryTerms(query).length) return [];
+  const documentIds = library.searchableIds(profileId);
+  if (!documentIds.size) return [];
   const keywords = library.rank(query, documentIds);
   const vector = semantic ? await semantic.search(query, documentIds) : [];
   const rankings = [[keywords, 1], [vector, 1]];
   if (complete && keywords.length < MIN_LOCAL_MATCHES && vector.length < MIN_LOCAL_MATCHES && query.trim().length >= 12) {
     const variants = await refineQuery(query, complete);
-    for (const variant of variants) rankings.push([library.rank(variant, documentIds), 0.8 / variants.length]);
+    // A provider's suggested search terms alone must not disclose a personal note.
+    for (const variant of variants) {
+      const documents = library.rank(variant, documentIds).filter(chunk => !library.documents.get(chunk.documentId)?.memory);
+      rankings.push([documents, 0.8 / variants.length]);
+    }
   }
   // Reciprocal rank fusion combines two rankings without comparing BM25 scores to cosine similarity.
   const scores = new Map();
@@ -39,9 +42,18 @@ async function retrieveKnowledge(library, semantic, query, complete, profileId) 
       scores.set(chunk, (scores.get(chunk) || 0) + weight / (RANK_OFFSET + index + 1));
     }
   }
-  return Array.from(scores.keys()).filter(chunk => library.documents.has(chunk.documentId))
-    .sort((a, b) => scores.get(b) - scores.get(a)).slice(0, RESULT_LIMIT)
-    .map(({ name, number, text }) => ({ name, number, text }));
+  const results = [], seen = new Set();
+  for (const chunk of Array.from(scores.keys()).sort((a, b) => scores.get(b) - scores.get(a))) {
+    const document = library.documents.get(chunk.documentId);
+    if (!document || document.enabled === false || document.chunks[chunk.number - 1] !== chunk || !documentIds.has(document.id)) continue;
+    const { name, number, text } = chunk;
+    const key = text.toLowerCase().replace(/\s+/gu, ' ').trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    results.push({ name, number, text, ...(document.memory && { memory: true }) });
+    if (results.length === RESULT_LIMIT) break;
+  }
+  return results;
 }
 
 module.exports = { retrieveKnowledge };

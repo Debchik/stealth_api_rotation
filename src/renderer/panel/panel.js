@@ -313,12 +313,15 @@ function render(s) {
   const indicator = $('connection-dot');
   indicator.classList.toggle('ready', s.connected);
   $('connection').textContent = s.status;
+  $('connection').title = s.status;
   const provider=providerName(s.selectedProvider);
   const target=s.session.codexTarget || s.session.claudeTarget || s.session.antigravityTarget;
   renderProviderControls(s, provider, target);
   renderModelDownload($('model-download'), s.speechModelDownload, locale);
   $('audio-status').hidden = s.speechModelDownload?.phase === 'downloading';
-  $('audio-status').textContent = s.listening && s.browserMicrophoneWaiting ? t('Connecting to the browser microphone…') : s.audioStatus; renderProblem(s.problem);
+  $('audio-status').textContent = s.listening && s.browserMicrophoneWaiting ? t('Connecting to the browser microphone…') : s.audioStatus;
+  $('audio-status').title = $('audio-status').textContent;
+  renderProblem(s.problem);
   renderModel(s, provider, target);
   renderComposer(s);
   $('active-mode').textContent=modeName(t,s.modes?.find(m=>m.id===s.modeId))+(s.preferences.transcribeMode?' · '+t('Transcribe'):'');
@@ -641,16 +644,23 @@ const chatMessages = window.createArtemioChatMessages({
   },
 });
 
+const copyTimers = new WeakMap();
 async function copyWithFeedback(button, text, label, copiedLabel) {
   if (!await copyText(text)) return;
-  button.innerHTML = copiedIcon;
-  button.title = t('Copied');
-  button.setAttribute('aria-label', t(copiedLabel));
-  setTimeout(() => {
+  clearTimeout(copyTimers.get(button));
+  const iconOnly = Boolean(copiedLabel);
+  if (iconOnly) {
+    button.innerHTML = copiedIcon;
+    button.title = t('Copied');
+    button.setAttribute('aria-label', t(copiedLabel));
+  } else button.textContent = t('Copied');
+  copyTimers.set(button, setTimeout(() => {
     if (!button.isConnected) return;
-    button.innerHTML = copyIcon;
-    labelButton(button, t(label));
-  }, 2000);
+    if (iconOnly) {
+      button.innerHTML = copyIcon;
+      labelButton(button, t(label));
+    } else button.textContent = t(label);
+  }, 2000));
 }
 
 bindActions(act, {
@@ -739,7 +749,7 @@ function stopComposer() {
 }
 $('send').onclick = stopComposer;
 $('command-stop').onclick = stopComposer;
-question.onpointerdown = () => {
+question.closest('.question-field').onpointerdown = () => {
   const preferences = state?.preferences;
   if (preferences?.contentProtection && preferences.noFocusWhenPrivate) act('type-question');
 };
@@ -953,6 +963,11 @@ document.addEventListener('keydown', event => {
   if (outgoingDialog.open || event.isComposing || imagePreview.active || codeBlocks.open || $('audio-check-dialog').open || explanationDialog.open) return;
   if (event.key === 'Escape' && chatMessages.timingOpen) return;
   if (event.key === 'Escape' && quickSettings.cancelDisplayPreview()) return;
+  if (event.key === 'Escape' && !$('quick-settings').hidden) {
+    event.preventDefault();
+    quickSettings.close();
+    return;
+  }
   if (!chatSearch.handleKey(event) && event.key === 'Escape') quickSettings.close();
 });
 const draftActions = new Set(['assist', 'screen', 'screen-transcript']);
@@ -985,7 +1000,8 @@ $('attachment').onclick=event=>{
     return imagePreview.show(state.attachments[index],index);
   }
 };
-$('copy-transcript').onclick=()=>copyText(state.session.transcriptGroups.map(line=>transcriptLine(t, line)).join('\n'));
+$('copy-transcript').onclick = () => copyWithFeedback($('copy-transcript'),
+  state.session.transcriptGroups.map(line => transcriptLine(t, line)).join('\n'), 'Copy transcript');
 $('transcript-lines').onclick = event => {
   const answer = event.target.closest('[data-transcript-answer]');
   if (answer) {
@@ -1030,7 +1046,8 @@ function renderNotes(s) {
   }
   notesKey = key;
 }
-$('copy-notes').onclick=()=>copyText(state.session.notes.replace(/[ \t]*\[\[T\d+\]\]/g, ''));
+$('copy-notes').onclick = () => copyWithFeedback($('copy-notes'),
+  state.session.notes.replace(/[ \t]*\[\[T\d+\]\]/g, ''), 'Copy notes');
 const panelCommands = new Map([
   ['focus-question', () => question.focus()],
   ['find-chat', () => openChatControl(() => {
@@ -1057,7 +1074,8 @@ window.artemio.onNavigate?.(async view => {
 });
 function scrollContent(top) {
   const content = explanationDialog.open ? $('explanation-content') : $('content');
-  content.scrollBy({ top, behavior: 'smooth' });
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  content.scrollBy({ top, behavior: reduced ? 'instant' : 'smooth' });
 }
 window.artemio.onScroll?.(scrollContent);
 window.artemio.onState(render);

@@ -9,6 +9,7 @@ const { storePrompts, restorePrompts, PROFILE_VERSION } = require('../conversati
 const { transcriptKey } = require('../conversation/transcript-groups.cjs');
 const { markEdit } = require('../prompts/overrides.cjs');
 const { compileVocabulary } = require('../speech/vocabulary.cjs');
+const { MEMORY_LIMIT } = require('../knowledge/library.cjs');
 
 const FORMAT = 'artemio';
 const VERSION = 1;
@@ -120,9 +121,9 @@ function chatData(chat, image, ui) {
 }
 
 function portableSettings(input) {
-  const result = strings(record(input), ['theme', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'replyPace'], 60);
+  const result = strings(record(input), ['theme', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'replyPace', 'diarizationEngine'], 60);
   for (const flag of ['autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes',
-    'contentProtection', 'noFocusWhenPrivate', 'autoReply', 'speakAnswers', 'echoSuppression', 'diarization',
+    'contentProtection', 'noFocusWhenPrivate', 'autoReply', 'speakAnswers', 'echoSuppression', 'diarization', 'refineSpeakers',
     'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot', 'showRequestDetails']) {
     if (typeof input[flag] === 'boolean') result[flag] = input[flag];
   }
@@ -170,6 +171,10 @@ function portableMaterials(data) {
   const documents = list(data.documents, 10000).map(row => {
     const document = item(row);
     check(document.text.trim());
+    if (row.memory === true) {
+      check(document.text.length <= MEMORY_LIMIT);
+      return { ...document, memory: true, enabled: row.enabled !== false };
+    }
     return document;
   });
   return { profiles, context, documents, vocabulary: string(data.vocabulary ?? '', 20000) };

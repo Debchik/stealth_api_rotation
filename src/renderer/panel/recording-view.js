@@ -31,7 +31,7 @@ window.createArtemioRecordingView = function createRecordingView({ $, t, getLoca
       const total = snapshot.session?.transcriptGroups.length;
       return total
         ? t('Listening stopped · {segments}', { segments: count(getLocale(), total, 'segments') })
-        : t('Start Listen to follow the transcript here.');
+        : t('Speech appears here after a short pause.');
     }
     const sources = [];
     for (const [source, at] of lastSignal) {
@@ -47,9 +47,10 @@ window.createArtemioRecordingView = function createRecordingView({ $, t, getLoca
     const parts = [status(snapshot, now)];
     if (snapshot.listening) {
       if (snapshot.browserMicrophoneWaiting) parts.push(t('Connecting to the browser microphone…'));
-      parts.push(snapshot.audioProcessingStatus);
     }
-    $('capture-status').textContent = parts.filter(Boolean).join(' · ');
+    parts.push(snapshot.audioProcessingStatus);
+    const text = parts.filter(Boolean).join(' · ');
+    if ($('capture-status').textContent !== text) $('capture-status').textContent = text;
     listen.title = listenTitle(snapshot, now);
   }
 
@@ -76,15 +77,21 @@ window.createArtemioRecordingView = function createRecordingView({ $, t, getLoca
     listen.querySelector('span').textContent = label;
     labelButton(listen, label);
 
-    let title = listening ? 'Listening…' : 'Ready to listen';
+    let title = 'Listening…';
     let hint = 'Speak or play a video. The transcript updates after a brief pause.';
     if (audioBusy) {
       const remote = preferences.speechToText === 'codex';
       title = remote ? 'Starting Codex dictation…' : 'Starting on-device transcription…';
       hint = remote ? 'Artёmio is connecting to Codex and opening the audio inputs.' : 'Loading the speech model and opening your audio inputs.';
+    } else if (!listening && snapshot.pendingAudio) {
+      title = 'Transcribing audio…';
+      hint = 'The transcript will appear here when processing is complete.';
+    } else if (!listening) {
+      title = sessionRunning ? 'Recording paused' : 'Recording is off';
+      hint = 'Choose “{action}” to transcribe speech from your meeting.';
     }
     $('transcript-empty-title').textContent = t(title);
-    $('transcript-empty-hint').textContent = t(hint);
+    $('transcript-empty-hint').textContent = t(hint, { action: sessionRunning ? label : sessionText });
     refresh(snapshot);
   }
 

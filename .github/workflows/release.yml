@@ -292,7 +292,7 @@ jobs:
           # Read the template from the built commit and keep the notes out of the assets.
           repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           download="$repository/releases/download/v$VERSION"
-          notes="$RUNNER_TEMP/release-notes.md"
+          notes="$RUNNER_TEMP/release-template.md"
           unzip -p "artemio-$VERSION-source.zip" docs/release-notes.md |
             sed -e "s|{{version}}|$VERSION|g" -e "s|{{repository}}|$repository|g" -e "s|{{download}}|$download|g" > "$notes"
           test -s "$notes"
@@ -326,8 +326,23 @@ jobs:
             echo "::error::$TAG is missing or points to a different commit"
             exit 1
           fi
+          # Insert GitHub's generated Markdown before the banner, preserving multiline notes verbatim.
+          notes="$RUNNER_TEMP/release-notes.md"
+          gh api --method POST "$repo/releases/generate-notes" -f tag_name="$TAG" |
+            jq -er --rawfile template "$RUNNER_TEMP/release-template.md" \
+              --arg commits "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commits/$TAG" '
+              ($template | split("{{changelog}}")) as $parts |
+              if ($parts | length) != 2 then error("Expected one {{changelog}} in release template") else
+                (.body // "") |
+                if contains("**Full Changelog**") then .
+                else . + "\n\n**Full Changelog**: " + $commits end |
+                $parts[0] + . + $parts[1]
+              end' > "$notes"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "Artёmio $TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes ./*
+            --title "Artёmio $TAG" --notes-file "$notes" ./*
           release=$(releases)
           jq -e '.draft and (.assets | length == 10) and all(.assets[]; .state == "uploaded")' <<< "$release" >/dev/null
           diff -u <(printf '%s\n' * | sort) <(jq -r '.assets[].name' <<< "$release" | sort)
+          # The in-app updater relies on GitHub's digest for the selected package.
+          jq -er '.assets[] | ((.digest | ltrimstr("sha256:")) + "  " + .name)' <<< "$release" |
+            sha256sum --strict --check

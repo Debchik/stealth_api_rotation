@@ -8,9 +8,19 @@
 
 ### Key features
 
-- Run a local model with Ollama or LM Studio.
-- Add documents and project files to give your assistant context.
-- Export selected chats or transfer your settings, history and attachments in a JSON file.
+- Real-time transcription with GigaAM, Whisper and Parakeet.
+- AI-powered answers based on conversations, screenshots and documents.
+- Step-by-step solutions to coding problems from photos or screenshots, with code and complexity analysis.
+- Support for Codex, Claude Code, Antigravity, Gemini, OpenAI and more.
+- Resume existing AI conversations and switch models within the same chat.
+- Fully offline mode with Ollama and LM Studio.
+- 19 built-in modes for interviews, meetings, lectures and more.
+- Interactive architecture diagrams and code generation.
+- Personal knowledge base with semantic search.
+- Automatic meeting notes and searchable conversation history.
+- Customizable floating overlay with Privacy Mode.
+- Two-way voice conversations with GPT Live.
+- Chat export and import.
 
 ### Downloads
 
@@ -26,10 +36,14 @@
 
 ### Before installing
 
-**macOS.** The app is self-signed and Apple hasn’t notarized it. If macOS can’t verify the app on first launch and you trust this download, go to **System Settings → Privacy & Security** and click **Open Anyway** next to Artёmio. Don’t open the app if macOS reports damage or malware. [First launch on macOS](https://avslyv.github.io/getartemio/guide/#first-launch-on-macos) · [Первый запуск на macOS](https://avslyv.github.io/getartemio/ru/guide/#first-launch-on-macos)
-
-**Windows.** The builds are unsigned. Windows may warn you or block the app on first launch.
-
-Automatic updates are disabled.
+The macOS app is self-signed and has not been notarized by Apple. The Windows builds are unsigned. Your system may warn you or block the app on first launch. Artёmio checks GitHub Releases automatically and asks before downloading an update.
 
 [Website](https://avslyv.github.io/getartemio/) · [User guide](https://avslyv.github.io/getartemio/guide/) · [Руководство на русском](https://avslyv.github.io/getartemio/ru/guide/) · [Report a bug]({{repository}}/issues/new) · [AGPL-3.0-only]({{repository}}/blob/v{{version}}/LICENSE)
+
+<!-- artemio:changes -->
+{{changelog}}
+<!-- /artemio:changes -->
+
+<a href="https://avslyv.github.io/getartemio/">
+  <img width="100%" alt="Artёmio — AI assistant for meetings and interviews" src="https://raw.githubusercontent.com/avslyv/artemio/v{{version}}/docs/media/banner-en.png">
+</a>

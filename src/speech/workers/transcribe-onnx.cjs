@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { SpeechModel, localEngine } = require('../speech-model.cjs');
+const { timedWords } = require('../speaker-words.cjs');
 const { textMessage } = require('../../shared/i18n.js');
 
 const emit = message => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -55,8 +56,10 @@ async function main() {
       const stream = recognizer.createStream();
       stream.acceptWaveform(waveform);
       recognizer.decode(stream);
+      const result = recognizer.getResult(stream);
       emit({ type: 'transcript', id: request.id, source: request.source || 'Computer',
-        text: recognizer.getResult(stream).text.trim(), seconds: Math.round(performance.now() - start) / 1000 });
+        words: engine === 'gigaam' && request.source === 'Computer' ? timedWords(result, waveform.samples.length / 16000) : undefined,
+        text: result.text.trim(), seconds: Math.round(performance.now() - start) / 1000 });
     } catch (error) {
       emit({ type: 'error', id: request?.id, message: error.message });
     }

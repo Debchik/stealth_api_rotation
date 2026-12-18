@@ -119,8 +119,9 @@ function messageTitle(input, speech, selected) {
 
 function knowledgeQuery({ mode, text, screenText }, speech) {
   if (mode.id === 'plain') return '';
-  const excerpts = [text.slice(0, 4000), speech.text.slice(-1600), screenText.slice(0, 2400)];
-  return excerpts.filter(Boolean).join('\n');
+  // Keep the full transcript and OCR in the request, but search for the current
+  // question without speaker labels or the lead-in to a selected utterance.
+  return text.trim().slice(0, 4000) || speech.lines.at(-1)?.text.trim().slice(-1600) || screenText.slice(0, 2400);
 }
 
 function requestDetails({ mode, preferences, hasImage, screenText, documents }, speech, library) {

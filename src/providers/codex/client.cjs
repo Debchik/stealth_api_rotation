@@ -1,4 +1,5 @@
 const { EventEmitter } = require('node:events');
+const { UiError } = require('../../shared/errors.cjs');
 const { prompt } = require('../../prompts/registry.cjs');
 const { codexLaunches } = require('./profiles.cjs');
 const { RpcProcess, startCodexRpc, findCodex } = require('./rpc-process.cjs');
@@ -245,16 +246,57 @@ class CodexClient extends EventEmitter {
   }
 
   async listThreads() {
-    const { data } = await this.rpc.request('thread/list', {
-      limit: 30, archived: false, modelProviders: [], sourceKinds: ['cli', 'vscode', 'appServer', 'exec', 'unknown'],
-    });
-    return data.filter(thread => !thread.ephemeral && codexThreadId(thread.id)).map(threadSummary);
+    const rpc = this.rpc;
+    const chats = new Map(), visited = new Set();
+    let cursor;
+    do {
+      const { data, nextCursor } = await rpc.request('thread/list', {
+        cursor, limit: 100, sortKey: 'updated_at', sortDirection: 'desc',
+        archived: false, modelProviders: [], sourceKinds: ['cli', 'vscode', 'appServer', 'exec', 'unknown'],
+      });
+      for (const thread of data) {
+        if (thread.ephemeral || !codexThreadId(thread.id) || chats.has(thread.id)) continue;
+        const updated = thread.updatedAt ?? thread.createdAt;
+        const title = thread.name?.trim() || threadSummary(thread).title;
+        chats.set(thread.id, { id: thread.id, title, cwd: thread.cwd, updatedAt: Number.isFinite(updated) ? updated * 1000 : undefined });
+      }
+      if (visited.has(nextCursor)) break;
+      visited.add(nextCursor);
+      cursor = nextCursor;
+    } while (cursor);
+    return [...chats.values()];
   }
   async readThread(threadId) {
     const { thread } = await this.rpc.request('thread/read', { threadId, includeTurns: false });
     if (thread.id !== threadId || thread.ephemeral) throw new Error('This Codex chat is unavailable.');
     return { ...threadSummary(thread), model: thread.model || undefined, ...(thread.cwd && { cwd: thread.cwd }) };
   }
+
+  releaseThread(threadId) {
+    const { rpc } = this;
+    if (this.busy || !rpc || rpc.closed || !threadId ||
+        (this.thread !== threadId && !this.instructionProfiles.has(threadId))) return this.closingThread;
+    if (this.thread === threadId) this.thread = null;
+    this.instructionProfiles.delete(threadId);
+    this.threadUsage.delete(threadId);
+    // The writer is released on thread/closed, shortly after unsubscribe returns.
+    const closed = Promise.withResolvers();
+    const onClosed = ({ method, params }) => {
+      if (method === 'thread/closed' && params.threadId === threadId) closed.resolve();
+    };
+    rpc.on('notification', onClosed);
+    const timer = setTimeout(closed.resolve, 1500);
+    this.closingThread = rpc.request('thread/unsubscribe', { threadId }, 1500)
+      .then(result => result.status === 'unsubscribed' ? closed.promise : undefined)
+      .catch(() => {}) // Older servers may not support unsubscribe.
+      .finally(() => {
+        clearTimeout(timer);
+        rpc.off('notification', onClosed);
+        this.closingThread = null;
+      });
+    return this.closingThread;
+  }
+
   contextBudget(request) {
     const { threadId, model, instructions } = request;
     const usage = this.threadUsage.get(threadId);
@@ -272,10 +314,45 @@ class CodexClient extends EventEmitter {
     return runShortCompletion(this.rpc, this, request);
   }
 
+  async #resumeThread(options, onConflict) {
+    const { rpc } = this;
+    const { threadId } = options;
+    if (this.closingThread) await this.closingThread;
+    // Only resume can be retried safely. No instructions or user input have been sent yet.
+    for (;;) {
+      try {
+        const result = await rpc.request('thread/resume', options);
+        if (result.thread.id !== threadId) throw new Error('This Codex chat is unavailable.');
+        return result;
+      } catch (error) {
+        if (!error.message?.includes(`thread ${threadId} already has an active writer`)) throw error;
+        const choice = this.cancelRequested ? undefined : await onConflict?.();
+        if (rpc !== this.rpc || rpc.closed) throw new Error('Reconnect to Codex to resume this chat.');
+        if (this.cancelRequested || !['retry', 'fork'].includes(choice)) {
+          throw new UiError('This Codex chat is open in another client. Close it there and retry the request.', {}, { cause: error });
+        }
+        if (choice === 'retry') continue;
+        break;
+      }
+    }
+    try {
+      const result = await rpc.request('thread/fork', { ...options, deferGoalContinuation: true });
+      const { id, forkedFromId, ephemeral } = result.thread;
+      if (!id || codexThreadId(id) !== id || id === threadId || ephemeral || (forkedFromId && forkedFromId !== threadId)) {
+        throw new Error('This Codex chat is unavailable.');
+      }
+      return result;
+    } catch (cause) {
+      throw new UiError('Codex could not create a copy. Close the original chat in the other client and try again.', {}, { cause });
+    }
+  }
+
   async #openThread(request, profile, live = false) {
     const { threadId, existingCodexChat, smart, model, serviceTier = 'default', instructions } = request;
     const config = { ...this.threadConfig, web_search: smart && !existingCodexChat ? 'live' : 'disabled' };
+    if (existingCodexChat) config.thread_unload_delay_secs = 0;
     const options = { approvalPolicy: 'never', sandbox: 'read-only', config };
+    if (threadId && !live) options.excludeTurns = true;
     if (!existingCodexChat) {
       Object.assign(options, {
         model, serviceTier, cwd: this.cwd,
@@ -285,16 +362,17 @@ class CodexClient extends EventEmitter {
     }
     if (threadId) options.threadId = threadId;
     else if (request.ephemeral) options.ephemeral = true;
-    const result = await this.rpc.request(threadId ? 'thread/resume' : 'thread/start', options);
+    const result = threadId
+      ? await this.#resumeThread(options, existingCodexChat && !live ? request.onThreadConflict : undefined)
+      : await this.rpc.request('thread/start', options);
     const { id, status } = result.thread;
-    if ((existingCodexChat || (live && threadId)) && id !== threadId) throw new Error('This Codex chat is unavailable.');
     this.threadModel = result.model;
     this.threadCwd = existingCodexChat ? result.thread.cwd : this.cwd;
     this.profile = profile;
     this.thread = id;
     if ((existingCodexChat || live) && status?.type === 'active') throw new Error('Wait for the current turn in that Codex chat to finish.');
     if (options.ephemeral) this.ephemeralThread = id;
-    else if (!live) this.emit('thread', id);
+    else if (!live) this.emit('thread', id, threadId && id !== threadId ? threadId : undefined);
     if (!threadId) this.instructionProfiles.set(id, instructions);
     return result;
   }

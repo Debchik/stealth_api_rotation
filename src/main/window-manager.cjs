@@ -293,6 +293,7 @@ function createWindows(environment, parts) {
     applyPrivacy();applyAppearance();
     windowsState.dashboard.on('focus',()=>{
       parts.presentation.update();
+      parts.updates.onFocus();
       if (!lifecycleState.quitting) parts.providers.refreshOnDashboardFocus();
     });
     for (const event of ['display-added','display-removed','display-metrics-changed']) screen.on(event, () => {

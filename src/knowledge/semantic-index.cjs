@@ -3,11 +3,37 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { Worker } = require('node:worker_threads');
 const { DIMENSIONS, REVISION } = require('./embedding-model.cjs');
+const { queryTerms, overlap } = require('./library.cjs');
 
 const BATCH_SIZE = 8;
 const SEARCH_LIMIT = 12;
 const MIN_SIMILARITY = 0.785;
 const MAX_DISTANCE_FROM_BEST = 0.025;
+// E5 often gives unrelated passages similar scores. Require a clear lead over
+// the whole profile, corroborating words or a very high absolute similarity.
+const STRONG_SIMILARITY = 0.89;
+
+// A lone keyword can help with a paraphrase when the same word occurs in
+// a majority of the nearest passages and the passage itself stands out.
+function supportedTerms(candidates, words) {
+  const nearest = candidates.slice(0, 8);
+  if (nearest.length < 8) return [];
+  return words.filter(word => nearest.filter(({ chunk }) => chunk.frequencies.has(word)).length > nearest.length / 2);
+}
+
+function relevant({ chunk, similarity, memory }, words, mean, supported) {
+  if (similarity >= STRONG_SIMILARITY) return true;
+  const lift = similarity - mean;
+  const shared = overlap(chunk, words);
+  if (shared && shared === words.length) return true;
+  // Short personal notes can stand out from long reference texts even on an
+  // unrelated topic. Require stronger evidence before sending a partial match.
+  if (memory && similarity < 0.865) return false;
+  if (similarity >= 0.82 && lift >= 0.05) return true;
+  if (!shared) return false;
+  if (similarity >= 0.8 && lift >= 0.03 && shared >= Math.min(3, words.length * 0.4)) return true;
+  return similarity >= 0.82 && lift >= 0.035 && overlap(chunk, supported) > 0;
+}
 
 class SemanticIndex {
   constructor({ documents, directory, onChange }) {
@@ -124,20 +150,27 @@ class SemanticIndex {
       const vector = await Promise.race([this.embed([query], true), deadline]);
       if (!vector) return [];
       const candidates = [];
+      let total = 0, count = 0;
       for (const [id, vectors] of this.vectors) {
         if (documentIds && !documentIds.has(id)) continue;
         const document = this.documents.get(id);
-        if (!document) continue;
+        if (!document || document.enabled === false) continue;
         for (const [index, chunk] of document.chunks.entries()) {
           const offset = index * DIMENSIONS;
           let similarity = 0;
           for (let column = 0; column < DIMENSIONS; column++) similarity += vectors[offset + column] * vector[column];
-          if (similarity >= MIN_SIMILARITY) candidates.push({ chunk, similarity });
+          total += similarity;
+          count++;
+          if (similarity >= MIN_SIMILARITY) candidates.push({ chunk, similarity, memory: document.memory });
         }
       }
+      if (!candidates.length) return [];
+      const words = queryTerms(query);
       candidates.sort((a, b) => b.similarity - a.similarity);
-      const cutoff = (candidates[0]?.similarity ?? 0) - MAX_DISTANCE_FROM_BEST;
-      return candidates.slice(0, SEARCH_LIMIT).filter(({ similarity }) => similarity >= cutoff).map(({ chunk }) => chunk);
+      const supported = supportedTerms(candidates, words);
+      const ranked = candidates.filter(candidate => relevant(candidate, words, total / count, supported));
+      const cutoff = (ranked[0]?.similarity ?? 0) - MAX_DISTANCE_FROM_BEST;
+      return ranked.slice(0, SEARCH_LIMIT).filter(({ similarity }) => similarity >= cutoff).map(({ chunk }) => chunk);
     } catch {
       if (!this.closed) this.setStatus('unavailable');
       return [];

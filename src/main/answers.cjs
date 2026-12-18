@@ -130,6 +130,20 @@ function createAnswers(environment, parts) {
     finally { timing.paused += performance.now() - start; }
   }
 
+  async function resolveCodexConflict(session, timing) {
+    const { ui } = parts.presentation;
+    const { response } = await waitForUser(timing, dialog.showMessageBox(parts.windows.dialogParent(), {
+      type: 'warning',
+      message: ui('This Codex chat is open in another client.'),
+      detail: ui('Close the chat in the other client and retry, or send this message to a copy of the saved history. Artёmio will use the copy for future messages. The original chat will stay unchanged.'),
+      buttons: [ui('Retry in original chat'), ui('Continue in a copy'), ui('Cancel')],
+      defaultId: 0, cancelId: 2,
+    }));
+    if (lifecycleState.quitting || session !== parts.sessions.active() || !providersState.connected) return;
+    if (response === 0) return 'retry';
+    if (response === 1) return 'fork';
+  }
+
   function measureSpeech(timing, session, prepared, entry) {
     const included = new Set(entry ? [entry] : prepared.transcriptKeys);
     if (!included.size) return;
@@ -293,6 +307,9 @@ function createAnswers(environment, parts) {
         return false;
       }
       if (autoReply && !followups.consumeAutomaticReply(autoReply)) return;
+      if (linkedProvider === 'codex' && chatTurn && !automatic) {
+        outgoing.onThreadConflict = () => resolveCodexConflict(s, timing);
+      }
       const answerEntry = prepared.transcriptEntry ?? autoReply?.end ?? s.messages[retryIndex]?.transcriptEntry;
       const answer = { role: 'assistant', text: '', state: 'working', kind, provider: providersState.selectedProvider,
         model: selection.selectedModel || undefined, ...(answerEntry ? { transcriptEntry: answerEntry } : {}) };
@@ -329,10 +346,11 @@ function createAnswers(environment, parts) {
         if (retryIndex >= 0) {
           carryAnswerVersions(messages[retryIndex], answer);
           messages[retryIndex] = answer;
-          if (projectFolders?.length || messages[retryIndex - 1]?.context?.projectFolders) {
-            messages[retryIndex - 1].context = requestContext;
+          const question = messages[retryIndex - 1];
+          if (question?.role === 'user' && !question.transcriptQuote) {
+            question.context = requestContext;
+            if (restoredImage) question.images = prepared.images;
           }
-          if (restoredImage) messages[retryIndex - 1].images = prepared.images;
         } else {
           messages.push({role:'user',text:prepared.label,labelKey:prepared.labelKey,transcriptLabel:prepared.transcriptLabel,
             images:prepared.images,context:requestContext,prompt:prepared.prompt,knowledgeQuery:prepared.knowledgeQuery}, answer);
@@ -682,9 +700,15 @@ function createAnswers(environment, parts) {
       parts.presentation.report(error);
     });
     client.on('notice', parts.presentation.report);
-    client.on('thread', id => {
+    client.on('thread', (id, forkedFromId) => {
       if (answersState.transcription || activeAnswer?.chatTurn === false) return;
       const session = parts.sessions.active();
+      if (forkedFromId && session.codexTarget?.id === forkedFromId) {
+        const title = parts.presentation.ui('Copy of {title}', { title: session.title }).slice(0, 120);
+        session.codexTarget = { ...session.codexTarget, id, title };
+        session.title = title;
+        parts.presentation.update();
+      }
       updateThread(session, routeState(session, providersState.selectedProvider), id);
       parts.persistence.save();
     });

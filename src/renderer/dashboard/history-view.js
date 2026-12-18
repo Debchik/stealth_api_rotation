@@ -7,6 +7,9 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     onStatus(key) { historyStatus = key; renderHistory(snapshot); },
     onImport(result) {
       editingHistory = false;
+      searchSequence++;
+      searchStatus = '';
+      hits.clear();
       selectedChats.clear();
       profileId = '';
       transcriptOrNotes.checked = false;
@@ -27,7 +30,7 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     selectedChats.clear();
     renderHistory(snapshot);
   };
-  let searchSequence = 0;
+  let searchSequence = 0, searchStatus = '';
   let timingSequence = 0, visibleIds = [], visibleChats = [], timingKey;
   const timing = $('history-timing');
   timing.ontoggle = loadTiming;
@@ -69,11 +72,13 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     const query = $('history-search').value.trim();
     selectedChats.clear();
     hits.clear();
+    searchStatus = query ? 'Searching history…' : '';
     renderHistory(snapshot);
     if (!query) return;
     const result = await act('search-history', { query, profileId });
-    if (sequence !== searchSequence || !result.ok) return;
-    for (const hit of result.value) hits.set(hit.id, hit);
+    if (sequence !== searchSequence) return;
+    searchStatus = result.ok ? '' : 'Could not search history. Try again.';
+    if (result.ok) for (const hit of result.value) hits.set(hit.id, hit);
     renderHistory(snapshot);
   }
 
@@ -93,11 +98,14 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     transcriptOrNotes.parentElement.hidden = !transcriptOrNotes.checked &&
       (!scoped.some(hasTranscriptOrNotes) || scoped.every(hasTranscriptOrNotes));
     transcriptOrNotes.disabled = historyPending;
+    const filtered = Boolean(query || profileId || transcriptOrNotes.checked);
+    $('history-reset').hidden = !filtered;
+    $('history-reset').disabled = historyPending;
     const chats = scoped.filter(chat =>
       (!transcriptOrNotes.checked || hasTranscriptOrNotes(chat)) && (!query || hits.has(chat.id)));
     const visible = new Set(chats.map(chat => chat.id));
     for (const id of selectedChats) if (!visible.has(id)) selectedChats.delete(id);
-    const key = JSON.stringify([chats, s.session?.id, locale, editingHistory, query, profileId, transcriptOrNotes.checked, [...hits.values()]]);
+    const key = JSON.stringify([chats, s.session?.id, locale, editingHistory, query, searchStatus, profileId, transcriptOrNotes.checked, [...hits.values()]]);
     visibleIds = [...visible];
     visibleChats = chats;
     if (timing.open) {
@@ -116,13 +124,13 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
         const hit = hits.get(chat.id);
         const source = hit && t(({speech:'Transcript', notes:'Notes', chat:'Chat', title:'Title'})[hit.source]);
         const snippet = hit ? '<small class="meeting-hit">' + escape(source + ' · ' + hit.snippet) + '</small>' : '';
-        const copy = `<span class="history-copy"><span>${escape(title)}</span><small>${escape(meta)}</small>${snippet}</span>`;
+        const copy = `<span class="history-copy"><span title="${escape(title)}">${escape(title)}</span><small>${escape(meta)}</small>${snippet}</span>`;
         const id = escape(chat.id);
         const open = (chat.externalProviders || []).map(provider => `<button class="secondary history-external" data-history-open="${id}" data-provider="${escape(provider)}">${t('Open in {provider}', {provider:providerName(provider)})}</button>`).join('');
         return `<div class="history-row${current ? ' current' : ''}">${editingHistory
           ? `<label class="history-pick"><input type="checkbox" data-history-select="${id}" aria-label="${escape(t('Select {chat}', {chat:title}))}">${copy}</label>`
           : `<button class="history-open" data-session="${id}"${current ? ' aria-current="true"' : ''}>${copy}</button>${open}`}</div>`;
-      }).join('') || `<p class="empty">${t(query || profileId || transcriptOrNotes.checked ? 'No matching chats.' : 'No saved chats.')}</p>`;
+      }).join('') || `<p class="empty" role="status">${t(searchStatus || (filtered ? 'No matching chats.' : 'No saved chats.'))}</p>`;
     }
     $('history-edit').textContent = t(editingHistory ? 'Done' : 'Edit');
     $('history-edit').disabled = historyPending || (!editingHistory && !s.sessions.length);
@@ -148,6 +156,21 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
   }
 
   $('history-search').oninput = search;
+  document.addEventListener('keydown', event => {
+    if ($('page-history').hidden || $('transfer-dialog').open || historyPending || event.isComposing ||
+        !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
+        (event.code !== 'KeyF' && event.key?.toLowerCase() !== 'f')) return;
+    event.preventDefault();
+    $('history-search').focus();
+    $('history-search').select();
+  });
+  $('history-reset').onclick = () => {
+    profileId = '';
+    transcriptOrNotes.checked = false;
+    $('history-search').value = '';
+    $('history-search').focus();
+    return search();
+  };
   $('history-edit').onclick = () => {
     editingHistory = !editingHistory;
     selectedChats.clear(); historyStatus = '';

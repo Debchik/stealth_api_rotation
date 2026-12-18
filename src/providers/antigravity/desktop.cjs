@@ -81,7 +81,7 @@ async function desktopDirectory(home) {
   if (await isDirectory(root) && await isDirectory(path.join(root, 'conversations'))) return root;
 }
 
-async function listDesktopChats(home, limit) {
+async function listDesktopChats(home) {
   const root = await desktopDirectory(home);
   if (!root) return [];
   const directory = path.join(root, 'conversations');
@@ -93,10 +93,11 @@ async function listDesktopChats(home, limit) {
     const [, id, extension] = match;
     if (chats.has(id) && extension === 'pb') continue;
     const stat = await fs.lstat(path.join(directory, file.name)).catch(ignoreMissing);
-    if (stat?.isFile() && stat.size) chats.set(id, { id, updated: stat.mtimeMs });
+    if (stat?.isFile() && stat.size) chats.set(id, {
+      id: `${DESKTOP_PREFIX}${id}`, title: titles.get(id) || id, source: 'desktop', updatedAt: stat.mtimeMs,
+    });
   }
-  return [...chats.values()].sort((a, b) => b.updated - a.updated).slice(0, limit)
-    .map(({ id }) => ({ id: `${DESKTOP_PREFIX}${id}`, title: titles.get(id) || id, source: 'desktop' }));
+  return [...chats.values()];
 }
 
 async function copyTrajectory(source, destination, extension) {

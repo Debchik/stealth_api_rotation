@@ -127,7 +127,7 @@ function prepareSessionRequest({
 }
 
 function routeSessionRequest(session, provider, prepared, { acceptsImages, excerpts, codePrompt }) {
-  const knowledgeSources = excerpts.map(({ name, number }, index) => ({ id: index + 1, name, number }));
+  const knowledgeSources = excerpts.map(({ name, number, memory }, index) => ({ id: index + 1, name, number, ...(memory && { memory }) }));
   const knowledgePrompt = excerpts.length
     ? template('system/knowledge') + '\n'
       + JSON.stringify(excerpts.map(({ name, text }, index) => ({ sourceId: index + 1, name, text })))

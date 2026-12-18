@@ -178,7 +178,11 @@ class ClaudeClient extends EventEmitter {
     }
   }
   async listThreads() {
-    return (await this.sessionInfo()).filter(s => claudeSessionId(s.sessionId)).map(threadSummary);
+    return (await this.sessionInfo()).filter(s => claudeSessionId(s.sessionId))
+      .map(session => ({
+        id: session.sessionId, title: session.customTitle?.trim() || threadSummary(session).title,
+        cwd: session.cwd, updatedAt: session.lastModified ?? session.createdAt,
+      }));
   }
   async readThread(id) {
     const info = id && claudeSessionId(id) === id && await this.sessionInfo(id);

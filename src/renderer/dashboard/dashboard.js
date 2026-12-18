@@ -51,12 +51,6 @@ let voiceOutputs = null;
 let exportingBrowserExtension = false;
 let shortcutRecording;
 let finishingPermissions = false;
-const recentChats = { codex: { chats: [] }, claude: { chats: [] }, antigravity: { chats: [] } };
-const providerChatIds = {
-  codex: { label: 'Codex chat ID or link', placeholder: 'codex://threads/…', home: 'connectedCodexProfile' },
-  claude: { label: 'Claude chat ID', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', home: 'connectedClaudeProfile' },
-  antigravity: { label: 'Antigravity chat ID', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', home: 'connectedAntigravityProfile' },
-};
 const defaultProviders = [{ id: 'codex', name: 'Codex', externalChats: true }, { id: 'claude', name: 'Claude Code', externalChats: true }];
 const providerId = s => s.selectedProvider || 'codex';
 const providersFor = s => s?.providers || defaultProviders;
@@ -64,16 +58,6 @@ const providerDetails = (s, id = providerId(s)) => providersFor(s).find(provider
 const providerName = id => t(providerDetails(state, id)?.name || id);
 const profileLocked = (s, busy) => !!(busy || s.connecting || s.capturing || s.audioBusy || s.listening || s.pendingAudio);
 let apiFormSignature;
-
-function recentFor(s, id = providerId(s)) {
-  const recent = recentChats[id];
-  const home = s[providerChatIds[id].home];
-  const account = s.account?.email;
-  if (recent.home !== home || recent.account !== account) {
-    recentChats[id] = { home, account, chats:[] };
-  }
-  return recentChats[id];
-}
 
 const number = n => Number(n || 0).toLocaleString(locale);
 const chars = n => count(locale, n, 'characters');
@@ -88,8 +72,10 @@ const materialsView = window.createArtemioMaterialsView({
   $, act, setOptions, escape, chars, t: (key, values) => t(key, values),
   getState: () => state, getLocale: () => locale, isVisible: () => page === 'materials', onChange: render,
 });
-const providerChatsDisabled = s => !s.connected || s.connecting || s.busy || s.requesting || s.capturing || s.audioBusy;
-const providerChatSelection = () => ($('provider-chat-manual').open && $('provider-chat-id').value.trim()) || $('provider-chat-recent').value || '';
+const chatPicker = window.createArtemioChatPicker({
+  $, act, setOptions, escape, t: (key, values) => t(key, values), providerId, providerName,
+  getLocale: () => locale, isVisible: () => page === 'start', onChange: render,
+});
 function showPage(name) {
   if (state?.permissionsOnboarding) return;
   cancelShortcutRecording();
@@ -102,14 +88,14 @@ function showPage(name) {
   if (name === 'materials') void act('reload-context');
   selectPage(name);
   if (name === 'settings') showSettings(section);
-  if (chooseProviderChat) $('provider-chats').open = true;
+  if (chooseProviderChat) chatPicker.open();
   if (state) render(state);
   if (name === 'history' && state) historyView.refresh();
   if (name === 'permissions') setupStep('access');
   if (chooseProviderChat) {
     $('provider-chats').scrollIntoView?.({ block: 'nearest' });
-    const recent = $('provider-chat-recent');
-    (recent.disabled ? $('provider-chat-heading') : recent).focus();
+    const search = $('provider-chat-search');
+    (search.disabled ? $('provider-chat-heading') : search).focus();
   }
 }
 function selectPage(name) {
@@ -120,7 +106,10 @@ function selectPage(name) {
     section.hidden = section.id !== destination;
   }
   for (const link of document.querySelectorAll('[data-page]')) {
-    link.classList.toggle('selected', selectedTab === link.dataset.page);
+    const active = selectedTab === link.dataset.page;
+    link.classList.toggle('selected', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
   }
   document.querySelector('main').scrollTop = 0;
 }
@@ -166,7 +155,7 @@ $('setup-model').onchange = () => {
   const id = $('setup-model').value;
   $('setup-help').textContent = t(['ollama', 'lmstudio'].includes(id)
     ? 'Start your local server and download a model first. You can check the connection on the next screen.'
-    : Object.hasOwn(recentChats, id) ? 'Use the existing CLI login on this computer.'
+    : chatPicker.supports(id) ? 'Use the existing CLI login on this computer.'
     : 'Enter the server address or API key in the next step.');
 };
 $('setup-access').onclick = () => setupStep('access');
@@ -211,7 +200,6 @@ function render(s) {
   modeEditor.render(s);
   historyView.render(s);
   renderSettings(s, busy);
-  if (page === 'start' && !$('provider-chats').hidden && $('provider-chats').open) void loadRecentChats(true);
 }
 function renderPermissions(s, onboarding) {
   const { microphone, screen } = s.permissions || {};
@@ -249,6 +237,7 @@ function renderPermissions(s, onboarding) {
     const text = t(labels[status] || 'Unknown');
     if (label.textContent !== text) label.textContent = text;
     label.dataset.granted = String(ready(status));
+    label.dataset.blocked = String(['denied', 'restricted', 'check-failed', 'no-device', 'unavailable'].includes(status));
     const button = $(buttonId);
     button.textContent = t(buttonLabel);
     button.disabled = status === 'checking';
@@ -266,7 +255,7 @@ function renderStart(s, busy) {
   renderProfiles(s, busy, 'codex', 'Codex');
   renderProfiles(s, busy, 'claude', 'Claude');
   renderProfiles(s, busy, 'antigravity', 'Antigravity');
-  const id = providerId(s), provider = providerName(id);
+  const id = providerId(s);
   const target = s.session?.[`${id}Target`];
   $('start-options').hidden = !s.supportsModes;
   $('start-provider').parentElement.hidden = !!target;
@@ -293,47 +282,14 @@ function renderStart(s, busy) {
   const newButton = $('start-new');
   newButton.disabled = locked;
   newButton.hidden = !continuing;
-  const externalChats = Object.hasOwn(recentChats, id);
+  const externalChats = chatPicker.supports(id);
   $('project-chat').disabled = !!locked;
   $('project-chat').onclick = () => {
     if (externalChats && s.connected && !s.connecting) return showPage('provider-chats');
     showPage('history');
     return historyView.openProject(s.materialProfileId);
   };
-  $('provider-chats').hidden = !externalChats;
-  if (!externalChats) return;
-  const available = s.connected && !s.connecting;
-  const disabled = providerChatsDisabled(s);
-  const recentState = recentFor(s, id);
-  const { chats, loading, attempted, failed } = recentState;
-  const input = $('provider-chat-id');
-  const recent = $('provider-chat-recent');
-  const scope = `${id}:${recentState.home || ''}`;
-  const sameScope = input.dataset.scope === scope;
-  if (!sameScope) { input.value = ''; input.dataset.scope = scope; }
-  $('provider-chat-heading').textContent = t('Continue in an existing {provider} chat', {provider});
-  const { label, placeholder } = providerChatIds[id];
-  $('provider-chat-id-label').textContent = t(label);
-  input.placeholder = placeholder;
-  $('provider-chat-help').textContent = t(id === 'antigravity'
-    ? 'Choose a chat from the connected profile. Artёmio imports Antigravity Desktop chats automatically when you open them.'
-    : 'Choose a local chat on this Mac. Artёmio displays the messages you send from this window.');
-  $('provider-chat-current').hidden = !target;
-  $('provider-chat-current').textContent = target ? t('Sending to {provider}: {title}', {provider,title:target.title}) : '';
-  $('provider-chat-unavailable').hidden = available;
-  $('provider-chat-unavailable').textContent = t('Connect to {provider} to choose a chat.', {provider});
-  const listStatus = loading ? 'Loading recent chats…' : failed ? 'Could not load recent chats.'
-    : attempted && !chats.length ? 'No recent chats found.' : '';
-  $('provider-chat-list-status').hidden = !listStatus;
-  $('provider-chat-list-status').textContent = listStatus ? t(listStatus) : '';
-  const options = chats.map(chat => [chat.id, chat.source === 'desktop' ? t('{title} (Antigravity Desktop)', { title: chat.title }) : chat.title]);
-  setOptions(recent, [['', t('Choose a recent chat')], ...options], sameScope ? recent.value || '' : '');
-  if (!recent.value) recent.selectedIndex = 0;
-  recent.disabled = disabled || !chats.length;
-  input.disabled = disabled;
-  $('use-provider-chat').disabled = disabled || !providerChatSelection();
-  $('load-provider-chats').hidden = !attempted;
-  $('load-provider-chats').disabled = disabled || loading;
+  chatPicker.render(s);
 }
 function renderProfiles(s, busy, id, provider) {
   const profiles = s[`${id}Profiles`] || [];
@@ -364,22 +320,88 @@ function renderProfiles(s, busy, id, provider) {
     $(prefix === 'account' && id === 'codex' ? 'choose-codex-profile-folder' : `choose-${prefix}-${id}-profile-folder`).disabled=locked;
   }
 }
-function renderSettings(s, busy) {
+let postponedUpdate, historyKey;
+$('update-later').onclick = () => {
+  postponedUpdate = state.updates.next;
+  $('update-banner').hidden = true;
+};
+$('install-update').onclick = () => act('install-update', state.updates.next);
+
+function renderReleases(update) {
+  const box = $('release-history');
+  const list = $('release-list');
+  const history = update.history || [];
+  box.hidden = !history.length;
+  const key = JSON.stringify([locale, history]);
+  if (key === historyKey) return;
+  historyKey = key;
+  const first = history[0]?.version;
+  const showLatest = first && first === update.next;
+  if (showLatest) box.open = true;
+  list.replaceChildren();
+  for (const { version, notes, published } of history) {
+    const [, minor, patch] = version.split('.').map(Number);
+    const entry = document.createElement('details');
+    entry.open = showLatest && version === first;
+    const heading = document.createElement('summary');
+    const label = document.createElement('strong');
+    label.textContent = version;
+    const type = document.createElement('span');
+    type.textContent = t(version === '0.1.0' ? 'First release' : patch ? 'Fixes' : minor ? 'New features' : 'Major update');
+    const date = document.createElement('time');
+    date.dateTime = published;
+    date.textContent = new Date(published).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+    heading.append(label, type, date);
+    const description = document.createElement('p');
+    description.textContent = notes || t(version === '0.1.0' ? 'First public release of Artёmio.' : 'No release notes.');
+    entry.append(heading, description);
+    list.append(entry);
+  }
+}
+
+function renderUpdates(s, busy) {
   const update = s.updates || { phase: 'disabled' };
-  const ready = update.phase === 'ready';
-  $('update-ready').hidden = !ready || page === 'settings';
-  $('auto-updates').parentElement.hidden = update.phase === 'disabled';
-  $('check-updates').disabled = !['idle', 'current', 'error'].includes(update.phase);
-  $('install-update').hidden = !ready;
-  $('install-update').disabled = !!(busy || s.audioBusy || s.sessionRunning || s.pendingAudio || s.live || s.capturing);
-  $('install-update').textContent = t(['zip', 'tar'].includes(update.kind) ? 'Show verified archive'
-    : update.kind === 'deb' ? 'Open installer' : 'Restart and install');
+  const { phase, github, kind, next, size } = update;
+  const ready = phase === 'ready';
+  const available = phase === 'available';
+  const portable = ['zip', 'tar'].includes(kind);
+  const locked = !!(busy || s.audioBusy || s.sessionRunning || s.pendingAudio || s.live || s.capturing);
+  const banner = ready || available || phase === 'manual';
+  $('update-banner').hidden = !banner || page === 'settings' || (!!next && postponedUpdate === next);
+  $('update-ready').textContent = ready ? t('Update ready · Open settings')
+    : t('Version {version} available · See changes', { version: next });
+  $('installed-version').textContent = update.version ? t('Installed {version}', { version: update.version }) : '';
+  $('auto-updates').parentElement.hidden = phase === 'disabled' || update.manualChecks;
+  $('auto-updates-label').textContent = t(github ? 'Automatically check GitHub for updates' : 'Automatically check and download updates');
+  $('open-releases').hidden = !github;
+  $('check-updates').disabled = !['idle', 'current', 'error', 'install-error', 'available', 'manual'].includes(phase) && !(github && ready);
+  $('install-update').hidden = !ready && !available;
+  $('install-update').disabled = locked;
+  $('install-update').textContent = available
+    ? t(portable ? 'Download archive' : kind === 'deb' ? 'Download and open installer' : 'Update to {version} and restart', { version: next })
+    : t(portable ? 'Show verified archive' : kind === 'deb' ? 'Open installer' : 'Restart and install');
   const phases = { disabled: 'No update feed configured for this build.', checking: 'Checking for updates…',
     current: 'Up to date', error: 'Update failed. Check your connection and try again.',
+    'install-error': 'Could not install the update. Try again or install manually from GitHub.',
+    available: 'Version {version} is available', manual: 'Version {version} is available on GitHub for manual installation.',
     downloading: 'Downloading update…', ready: 'Update ready. Finish active sessions before installing.', installing: 'Installing update…' };
-  const staged = ready && (update.kind === 'mac' || (update.kind === 'setup' && s.preferences.autoUpdates !== false));
-  const status = staged ? 'Ready for the next launch. You can also restart now after finishing your session.' : phases[update.phase];
-  $('update-status').textContent = [update.version, update.next, t(status || '')].filter(Boolean).join(' · ');
+  const staged = ready && !github && (kind === 'mac' || (kind === 'setup' && s.preferences.autoUpdates !== false));
+  const status = staged ? 'Ready for the next launch. You can also restart now after finishing your session.' : phases[phase];
+  const progress = $('update-progress');
+  progress.hidden = !github || phase !== 'downloading';
+  progress.value = update.progress || 0;
+  $('update-status').textContent = [
+    ready && next, t(status || '', { version: next }),
+    available && size && t('{size} MB', { size: Math.ceil(size / 1024 ** 2) }),
+    available && locked && t('Finish your session before installing.'),
+    !progress.hidden && progress.value + '%',
+  ].filter(Boolean).join(' · ');
+  $('update-status').hidden = !$('update-status').textContent;
+  renderReleases(update);
+}
+
+function renderSettings(s, busy) {
+  renderUpdates(s, busy);
   const p = s.preferences || {};
   const id = providerId(s), claude = id === 'claude', provider = providerName(id);
   const antigravity = id === 'antigravity';
@@ -472,10 +494,21 @@ function renderSettings(s, busy) {
   setOptions($('audio-source'), [['',t(s.linux ? 'Default output device' : 'All applications')],...applications.map(a=>[String(a.pid),a.name])], s.audioPid || '');
   for (const { control, field, audio } of preferenceSwitches) {
     control.checked = Boolean(p[field]);
-    control.disabled = audio ? audioLocked : busy;
+    control.disabled = audio ? audioLocked || !!s.pendingAudio : busy;
   }
   $('echo-suppression').parentElement.hidden = $('echo-suppression-help').hidden = !!browser;
   $('diarization').parentElement.hidden = $('diarization-help').hidden = !!browser;
+  $('diarization-options').hidden = !!browser || !p.diarization;
+  const speakerModels = {
+    'community-1': ['Pyannote Community-1', 'Uses several overlapping windows to identify speakers. About 34 MB.'],
+    sherpa: ['Sherpa-ONNX', 'Fast CPU processing. About 33 MB.'],
+    fluidaudio: ['FluidAudio / Core ML', 'Uses Core ML on Apple silicon. About 14 MB.'],
+  };
+  const engines = s.diarizationEngines || ['community-1', 'sherpa'];
+  const engine = engines.includes(p.diarizationEngine) ? p.diarizationEngine : 'community-1';
+  setOptions($('diarization-engine'), engines.map(key => [key, speakerModels[key][0]]), engine);
+  $('diarization-engine').disabled = audioLocked || !!s.pendingAudio;
+  $('diarization-engine-help').textContent = t(speakerModels[engine][1]);
   $('auto-reply').checked = !!p.autoReply;
   $('voice-output-settings').hidden = !!(s.windows || s.linux);
   if (!$('voice-output-settings').hidden) {
@@ -488,7 +521,7 @@ function renderSettings(s, busy) {
     if (voiceOutputHelp.textContent !== voiceOutputHint) voiceOutputHelp.textContent = voiceOutputHint;
   }
   $('audio-processing-status').textContent = s.audioProcessingStatus || '';
-  $('audio-processing-status').hidden = !s.listening || !s.audioProcessingStatus;
+  $('audio-processing-status').hidden = !!browser || !s.audioProcessingStatus;
   $('no-focus').disabled = busy || !p.contentProtection;
   $('protection-warning').hidden = !!p.contentProtection || !!s.linux;
   const languageControl = $('language');
@@ -603,6 +636,7 @@ const preferenceSwitches = [
   bindSwitch('request-details', 'showRequestDetails'),
   bindSwitch('echo-suppression', 'echoSuppression', true),
   bindSwitch('diarization', 'diarization', true),
+  bindSwitch('refine-speakers', 'refineSpeakers', true),
 ];
 
 function renderShortcuts(shortcuts) {
@@ -679,6 +713,11 @@ function navigateDashboard({ target }) {
   if (pageLink) {
     const { page, goto } = pageLink.dataset;
     showPage(page || goto);
+    // Links inside a page can disappear on navigation. Give keyboard users
+    // a point of entry in the new page instead of returning to the title bar.
+    if (goto && goto !== 'permissions' && goto !== 'provider-chats') {
+      document.querySelector('.page:not([hidden]) h1')?.focus({ preventScroll: true });
+    }
   }
   const tab = target.closest('[data-settings]');
   if (!tab) return;
@@ -689,7 +728,7 @@ function navigateDashboard({ target }) {
 document.addEventListener('click', navigateDashboard);
 bindActions(act, {
   'check-updates': 'check-updates',
-  'install-update': 'install-update',
+  'open-releases': 'open-releases',
   'dashboard-quit': 'quit',
   'dismiss-error': 'dismiss-error',
   'download-speech-model': 'download-speech-model',
@@ -724,57 +763,6 @@ for (const provider of ['codex', 'claude', 'antigravity']) {
     $(`refresh-${prefix}-${provider}-profiles`).onclick = () => act(`refresh-${provider}-profiles`);
   }
 }
-$('provider-chats').ontoggle = () => {
-  if (page === 'start' && $('provider-chats').open) return loadRecentChats(true);
-};
-$('provider-chat-manual').ontoggle = () => {
-  if (state) renderStart(state, state.busy || state.requesting);
-};
-$('provider-chat-id').oninput = () => {
-  $('provider-chat-recent').selectedIndex = 0;
-  renderStart(state, state.busy || state.requesting);
-};
-$('provider-chat-recent').onchange = () => {
-  $('provider-chat-id').value = '';
-  renderStart(state, state.busy || state.requesting);
-};
-async function loadRecentChats(automatic = false) {
-  if (!state || providerChatsDisabled(state)) return;
-  const id = providerId(state);
-  if (!Object.hasOwn(recentChats, id)) return;
-  const recent = recentFor(state, id);
-  if (recent.loading || (automatic && recent.attempted)) return;
-  recent.attempted = recent.loading = true;
-  renderStart(state, state.busy || state.requesting);
-  try {
-    const result = await act(`list-${id}-chats`, id === 'antigravity' ? recent.home : undefined);
-    recent.failed = !result.ok;
-    if (result.ok) recent.chats = result.value;
-  } catch {
-    recent.failed = true;
-  } finally {
-    recent.loading = false;
-    renderStart(state, state.busy || state.requesting);
-  }
-}
-$('load-provider-chats').onclick = () => loadRecentChats();
-$('provider-chat-form').onsubmit = async event => {
-  event.preventDefault();
-  const selection = providerChatSelection();
-  if (!state || !Object.hasOwn(recentChats, providerId(state)) || $('use-provider-chat').disabled || !selection) return;
-  const provider = providerId(state);
-  const expected = recentFor(state, provider);
-  $('use-provider-chat').disabled = true;
-  const result = await act(`use-${provider}-chat`, provider === 'antigravity' ? { id: selection, home: expected.home } : selection);
-  if (result.ok) {
-    $('provider-chat-id').value = '';
-    $('provider-chat-recent').selectedIndex = 0;
-    $('provider-chat-manual').open = false;
-    render(result.value);
-  }
-  else render(state);
-};
-
 const providerSelect = $('provider');
 providerSelect.onchange = () => act('provider', providerSelect.value);
 async function saveApiConnection(removeKey = false) {
@@ -874,6 +862,7 @@ bindSetting('voice-output', 'voiceOutput', 'value', 'widget-preferences');
 $('refresh-voice-outputs').onclick = loadSources;
 bindSetting('language', 'language', 'value');
 bindSetting('speech-to-text', 'speechToText', 'value');
+bindSetting('diarization-engine', 'diarizationEngine', 'value');
 bindSetting('whisper-language', 'whisperLanguage', 'value');
 
 $('save-shortcuts').onclick = () => {

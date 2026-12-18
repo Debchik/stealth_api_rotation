@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
+const { splitAtWords } = require('./speaker-words.cjs');
 
-async function* transcribeCapturedSegment({ path: file, source, at, duration, voicedDuration, speechEndedAt }, { processing, echo, diarization, transcribe }) {
+async function* transcribeCapturedSegment({ path: file, source, at, duration, voicedDuration, speechEndedAt }, { processing, echo, diarization, transcribe, wordAligned }) {
   const temporary = [];
   try {
     let parts = [{}];
@@ -10,15 +11,26 @@ async function* transcribeCapturedSegment({ path: file, source, at, duration, vo
       if (cleaned?.audio) parts = [{ audio: cleaned.audio }];
     }
     if (diarization && source === 'Computer') {
-      const labeled = await processing?.process('diarization', file, at);
+      const labeled = await processing?.process('diarization', file, at, wordAligned);
       if (labeled?.turns.length) parts = labeled.turns;
+      if (wordAligned && parts.length > 1) {
+        const result = await transcribe(file, source);
+        if (!result.text?.trim()) return;
+        const groups = splitAtWords(result, parts);
+        for (const group of groups) {
+          const end = at + group.offset + (group.duration ?? duration);
+          yield { ...result, ...group, source, at: at + group.offset, duration: group.duration ?? duration,
+            ...(Number.isFinite(speechEndedAt) && { speechEndedAt: Math.min(speechEndedAt, end) }) };
+        }
+        return;
+      }
     }
     try {
       for (const [index, part] of parts.entries()) {
         if (!part.audio) continue;
         part.file = `${file}.processed-${index}.wav`;
         temporary.push(part.file);
-        await fs.writeFile(part.file, part.audio);
+        await fs.writeFile(part.file, part.audio, { mode: 0o600 });
       }
     } catch {
       parts = [{}];

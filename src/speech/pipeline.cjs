@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 const { AudioProcessing } = require('./processing.cjs');
+const { MeetingRefinement } = require('./meeting-refinement.cjs');
 const { CaptureProcess } = require('./capture-process.cjs');
 const { AnswerPlayback } = require('./answer-playback.cjs');
 const { transcribeCapturedSegment } = require('./captured-segment.cjs');
@@ -87,7 +88,11 @@ class AudioPipeline extends EventEmitter {
     const duringVoicePlayback = segment.source === 'Me' && (this.micDuringPlayback || this.voiceActive);
     const hint = this.engine === 'whisper' ? this.speechHint?.(sessionId) : undefined;
     const transcribe = (file, source) => this.transcribe(file, source, hint);
-    for await (const transcript of transcribeCapturedSegment(segment, { ...options, transcribe })) {
+    if (segment.source === 'Computer' && this.refinement && this.refinement.sessionId === sessionId) {
+      await this.refinement.capture(segment.path, segment.at);
+    }
+    const wordAligned = this.engine === 'gigaam';
+    for await (const transcript of transcribeCapturedSegment(segment, { ...options, transcribe, wordAligned })) {
       this.emit('transcript', { ...transcript, sessionId, ...(duringVoicePlayback && { duringVoicePlayback: true }) });
     }
   }
@@ -163,10 +168,32 @@ class AudioPipeline extends EventEmitter {
     this.emit('problem', this.lastError);
   }
 
-  async start({ microphone = '', microphoneBrowser = '', pid = '', sessionId, echo = false, diarization = false, speaker = 1 } = {}) {
+  processingFor(engine) {
+    if (!this.processing || this.processing.closed || this.processing.engine !== engine) {
+      this.processing?.close();
+      this.processing = new AudioProcessing(path.join(this.directory, '../models'),
+        message => this.emit('processing', message), engine, path.join(path.dirname(this.helper), 'ArtemioDiarize'));
+    }
+    return this.processing;
+  }
+
+  prepareSpeakers(engine) {
+    if (this.closed || this.capture || this.starting) return;
+    if (!engine) {
+      this.processing?.close();
+      this.processing = null;
+      this.emit('processing', '');
+      return;
+    }
+    try { this.processingFor(engine).prepare(); }
+    catch { this.emit('processing', 'Could not load the speaker model. Start recording to retry.'); }
+  }
+
+  async start({ microphone = '', microphoneBrowser = '', pid = '', sessionId, echo = false, diarization = false,
+    diarizationEngine = 'community-1', refineSpeakers = false, speaker = 1 } = {}) {
     if (this.capture || this.starting) throw new Error('Audio capture has already started or is starting.');
     if (microphoneBrowser && !this.browserMicrophone) throw new Error('Browser microphones require macOS.');
-    if (microphoneBrowser) echo = false;
+    if (microphoneBrowser) echo = diarization = false;
     this.starting = true;
     this.transcription.cancelIdleUnload();
     try {
@@ -184,13 +211,16 @@ class AudioPipeline extends EventEmitter {
       const args = [...prefix, '--listen', this.directory, ...inputs, '--pid', String(pid)];
       const status = message => this.emit('processing', message);
       status('');
+      const cache = path.join(this.directory, '../models');
+      if (!diarization || !refineSpeakers || this.refinement?.sessionId !== sessionId) this.discardRefinement();
+      if (diarization && refineSpeakers && !this.refinement) {
+        try { this.refinement = new MeetingRefinement(cache, sessionId); }
+        catch { status('Speaker refinement unavailable. Recording continues.'); }
+      }
       let processing;
       if (echo || diarization) {
         try {
-          if (!this.processing || this.processing.closed) {
-            this.processing = new AudioProcessing(path.join(this.directory, '../models'), status);
-          }
-          processing = this.processing;
+          processing = this.processingFor(diarizationEngine);
           processing.start({ diarization, speaker, sessionId });
         } catch {
           status('Audio processing unavailable. Recording continues.');
@@ -241,6 +271,33 @@ class AudioPipeline extends EventEmitter {
 
   async drain() { await Promise.all(this.jobs); }
 
+  trackSpeaker(sessionId, entry) {
+    if (entry.source === 'Computer' && this.refinement && !this.refinement.closed && this.refinement.sessionId === sessionId) {
+      this.refinement.entries.add(entry);
+    }
+  }
+
+  discardRefinement() {
+    this.refinement?.close();
+    this.refinement = null;
+  }
+
+  async finishRefinement(sessionId, nextSpeaker) {
+    const refinement = this.refinement;
+    if (!refinement || refinement.sessionId !== sessionId) return;
+    this.emit('processing', 'Refining speakers with Community-1…');
+    let updated = false;
+    try { updated = await refinement.finish(nextSpeaker); }
+    catch { /* An optional review must never prevent session notes. */ }
+    finally {
+      this.discardRefinement();
+      // The final pass can renumber voices. Never reuse stale live centroids.
+      this.processing?.close();
+      this.processing = null;
+      this.emit('processing', updated ? 'Speaker labels updated.' : 'Could not refine speakers. Original labels kept.');
+    }
+  }
+
   async stop() {
     this.stopBrowserMicrophone();
     this.stopVoice();
@@ -251,6 +308,7 @@ class AudioPipeline extends EventEmitter {
 
   close() {
     this.closed = true;
+    this.discardRefinement();
     this.stopBrowserMicrophone();
     this.stopVoice();
     this.captureProcess?.kill();

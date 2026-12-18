@@ -68,7 +68,10 @@ test('Antigravity lists saved CLI chats and resumes an older chat in its origina
   const client = new AntigravityClient(directory, (args, options) => new RpcProcess(process.execPath, [fixture], options));
   t.after(() => client.disconnect());
   await client.connect(path.join(directory, 'personal'));
-  assert.deepEqual(await client.listThreads(), [{ id: 'recent-chat', title: 'Recent chat' }, { id: 'old-chat', title: 'old-chat' }]);
+  assert.deepEqual(await client.listThreads(), [
+    { id: 'recent-chat', title: 'Recent chat', updatedAt: Date.parse('2026-03-01T10:00:00Z') },
+    { id: 'old-chat', title: 'old-chat' },
+  ]);
   const existing = await client.readThread('old-chat');
   assert.deepEqual(existing, { id: 'old-chat', title: 'old-chat', cwd: path.join(directory, 'outside-project') });
   await assert.rejects(client.readThread('another-profile-chat'), /unavailable in the selected Antigravity profile/);
@@ -103,6 +106,7 @@ test('a saved Antigravity Desktop chat opens from the selected profile and reope
   const selected = chats.find(chat => chat.title === 'Desktop project');
   assert.ok(selected, 'the Desktop conversation is selectable by title');
   assert.equal(selected.source, 'desktop');
+  assert.equal(selected.updatedAt, (await fs.stat(trajectory)).mtimeMs);
   assert.ok(chats.some(chat => chat.id === 'recent-chat'));
   assert.deepEqual(await fs.readdir(profile), ['antigravity'], 'listing does not import any conversations');
   const target = await client.readThread(selected.id);

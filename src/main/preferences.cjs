@@ -10,6 +10,8 @@ const { SUPPORTED_ENGINES, WHISPER_LANGUAGES } = require('../speech/speech-model
 const { BROWSER_MICROPHONE_APPS } = require('../speech/browser-microphone.cjs');
 
 const macOS = process.platform === 'darwin';
+const DIARIZATION_ENGINES = ['community-1', 'sherpa'];
+if (macOS && process.arch === 'arm64') DIARIZATION_ENGINES.push('fluidaudio');
 const SHORTCUT_DEFAULTS_VERSION = 1;
 const LEGACY_SHORTCUT_DEFAULTS = { assist: 'F16', screenshot: 'F19', previousAnswer: 'F13', nextAnswer: 'F14' };
 function shortcutDefaults(apple) {
@@ -41,6 +43,7 @@ function defaultPreferences() {
     autoUpdates: true, previewRequests: false, conversationVersion: 2, speechToText: 'gigaam', whisperLanguage: 'auto', microphoneBrowser: '', screenUse: false, transcribeMode: false, smart: false,
     language: 'Auto', uiLocale: 'en', theme: DEFAULT_THEME, autoNotes: false, autoNotesVersion: 1, contentProtection: false, noFocusWhenPrivate: false,
     permissionsOnboardingComplete: false, replyPace: 'off', liveVoice: '',
+    diarizationEngine: 'community-1', refineSpeakers: false,
     baseInstructions: BASE_INSTRUCTIONS, transcribeInstructions: TRANSCRIBE_INSTRUCTIONS,
     shortcutDefaultsVersion: SHORTCUT_DEFAULTS_VERSION, shortcuts: {...DEFAULT_SHORTCUTS},
     autoReply: false, speakAnswers: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', panelOpacity: 100, answerFontSize: 14,
@@ -98,6 +101,9 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
     shortcuts: mergeShortcuts(saved?.shortcuts, saved?.shortcutDefaultsVersion !== SHORTCUT_DEFAULTS_VERSION),
   };
   delete preferences.knowledgeBase;
+  if (!DIARIZATION_ENGINES.includes(preferences.diarizationEngine)) preferences.diarizationEngine = defaults.diarizationEngine;
+  preferences.diarization = saved?.diarization === true;
+  preferences.refineSpeakers = saved?.refineSpeakers === true;
   if (!SUPPORTED_ENGINES.includes(preferences.speechToText)) preferences.speechToText = defaults.speechToText;
   if (!WHISPER_LANGUAGES.includes(preferences.whisperLanguage)) preferences.whisperLanguage = defaults.whisperLanguage;
   if (!macOS || !BROWSER_MICROPHONE_APPS.includes(preferences.microphoneBrowser)) preferences.microphoneBrowser = '';
@@ -127,4 +133,4 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
   return preferences;
 }
 
-module.exports = { defaultPreferences, restorePreferences, DEFAULT_SHORTCUTS, THEMES, shortcutKey, mergeShortcuts };
+module.exports = { defaultPreferences, restorePreferences, DEFAULT_SHORTCUTS, THEMES, DIARIZATION_ENGINES, shortcutKey, mergeShortcuts };

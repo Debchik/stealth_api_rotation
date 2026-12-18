@@ -40,15 +40,19 @@ function validateRelease(platform, env = process.env) {
 }
 
 function configureRelease(resources, platform, arch, kind) {
-  if (!process.env.ARTEMIO_UPDATE_URL) return;
-  const url = baseURL(process.env.ARTEMIO_UPDATE_URL);
   const channel = [platform, arch, kind].join('-');
+  const settings = path.join(resources, 'updates.json');
+  if (!process.env.ARTEMIO_UPDATE_URL) {
+    fs.writeFileSync(settings, JSON.stringify({ provider: 'github', channel, kind }));
+    return;
+  }
+  const url = baseURL(process.env.ARTEMIO_UPDATE_URL);
   const config = { url, channel, kind };
   const key = validateRelease(platform);
   // The Linux package step moves the app directory before writing the feed.
   const source = fs.readFileSync(path.join(resources, 'app', SOURCE_ARCHIVE));
   if (key) config.publicKey = createPublicKey(key).export({ type: 'spki', format: 'pem' });
-  fs.writeFileSync(path.join(resources, 'updates.json'), JSON.stringify(config));
+  fs.writeFileSync(settings, JSON.stringify(config));
   return async artifact => {
     const file = path.basename(artifact);
     const version = APP_VERSION;

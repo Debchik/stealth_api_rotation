@@ -1,7 +1,7 @@
 const { copyRecord, markEdit, hasEdit } = require('../prompts/overrides.cjs');
 const { screen, nativeTheme } = require('electron');
 const { randomUUID } = require('node:crypto');
-const { defaultPreferences, THEMES, mergeShortcuts } = require('./preferences.cjs');
+const { defaultPreferences, THEMES, DIARIZATION_ENGINES, mergeShortcuts } = require('./preferences.cjs');
 const { isDirectProvider } = require('../providers/catalog.cjs');
 const { linkedChatProvider } = require('../providers/chat-routing.cjs');
 const { hasLocale, modeName } = require('../shared/i18n.js');
@@ -165,9 +165,10 @@ function createSettings(environment, parts) {
       if (shortcuts) await parts.shortcuts.saveShortcuts(shortcuts);
       const next = copyRecord(settingsState.preferences);
       copyFlags(next, payload, SETTINGS_FLAGS);
-      for (const key of ['echoSuppression', 'diarization']) {
-        if (typeof payload[key] !== 'boolean' || payload[key] === settingsState.preferences[key]) continue;
-        if (recordingState.listening || recordingState.audioBusy) throw new Error('Pause Listen in Artёmio to change audio processing.');
+      for (const key of ['echoSuppression', 'diarization', 'diarizationEngine', 'refineSpeakers']) {
+        const valid = key === 'diarizationEngine' ? DIARIZATION_ENGINES.includes(payload[key]) : typeof payload[key] === 'boolean';
+        if (!valid || payload[key] === settingsState.preferences[key]) continue;
+        if (recordingState.listening || recordingState.audioBusy || parts.recording.pendingAudio()) throw new Error('Pause Listen in Artёmio to change audio processing.');
         next[key]=payload[key];
       }
       const { language, speechToText, whisperLanguage } = payload;
@@ -195,7 +196,15 @@ function createSettings(environment, parts) {
         next.transcribeInstructions = payload.transcribeInstructions.trim() || TRANSCRIBE_INSTRUCTIONS;
       }
       if(Array.isArray(payload.quickReplies)) next.quickReplies=QUICK_REPLY_PROMPTS.map((_,i)=>String(payload.quickReplies[i]||'').trim().slice(0,2000));
+      const resumeUpdates = !settingsState.preferences.autoUpdates && next.autoUpdates;
+      const speakerChanged = next.diarization !== settingsState.preferences.diarization ||
+        next.diarizationEngine !== settingsState.preferences.diarizationEngine;
       settingsState.preferences = next;
+      if (speakerChanged || browserChanged) {
+        recordingState.audio?.prepareSpeakers?.(next.diarization && !next.microphoneBrowser ? next.diarizationEngine : null);
+      }
+      if (!next.diarization || !next.refineSpeakers || next.microphoneBrowser) recordingState.audio?.discardRefinement?.();
+      if (resumeUpdates) parts.updates.automatic();
       if (speechChanged || browserChanged) {
         recordingState.audio.setEngine(parts.recording.speechEngine(next), next.whisperLanguage);
         recordingState.audioStatus = parts.recording.idleAudioStatus();

@@ -10,7 +10,6 @@ const { desktopChatId, listDesktopChats, prepareDesktopChat } = require('./deskt
 const { antigravityEnvironment, findAntigravity } = require('./environment.cjs');
 
 const AGENT = 'artemio-chat';
-const RECENT_CHAT_LIMIT = 20;
 const AGENT_TEXT = `---
 name: ${AGENT}
 description: Answer questions in Artёmio using the supplied conversation and attachments.
@@ -138,7 +137,8 @@ class AntigravityClient extends EventEmitter {
         const id = antigravityThreadId(session.sessionId);
         if (!id || id === this.firstSession || typeof session.cwd !== 'string' || !path.isAbsolute(session.cwd)) continue;
         const title = typeof session.title === 'string' ? session.title.trim() : '';
-        yield { id, title: title || id, cwd: session.cwd };
+        const updatedAt = Date.parse(session.updatedAt);
+        yield { id, title: title || id, cwd: session.cwd, ...(Number.isFinite(updatedAt) && { updatedAt }) };
       }
       cursor = page.nextCursor;
       if (!cursor || visited.has(cursor)) return;
@@ -149,14 +149,12 @@ class AntigravityClient extends EventEmitter {
   async listThreads() {
     const rpc = this.rpc;
     if (!rpc || rpc.closed) throw new Error('Antigravity is disconnected. Reconnect to continue.');
-    const desktop = await listDesktopChats(this.home, RECENT_CHAT_LIMIT);
+    const chats = await listDesktopChats(this.home);
     if (this.rpc !== rpc) throw new Error('The Antigravity profile changed. Choose a chat from the connected profile.');
-    const cli = [];
-    for await (const { id, title } of this.savedThreads()) {
-      cli.push({ id, title });
-      if (cli.length === RECENT_CHAT_LIMIT) break;
+    for await (const { id, title, updatedAt } of this.savedThreads()) {
+      chats.push({ id, title, ...(updatedAt && { updatedAt }) });
     }
-    return [...desktop, ...cli];
+    return chats;
   }
 
   async readThread(id) {
@@ -171,7 +169,7 @@ class AntigravityClient extends EventEmitter {
         if (error.code !== -32002) throw error;
         break;
       }
-      return target;
+      return { id, title: target.title, cwd: target.cwd };
     }
     throw new UiError('This conversation is unavailable in the selected Antigravity profile.');
   }

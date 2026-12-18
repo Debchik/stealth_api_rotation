@@ -17,9 +17,10 @@ window.createArtemioAudioCheckView = function createAudioCheckView({ $, act, t, 
     for (const [source, id, label] of [['Me', 'mic-ready', 'Mic'], ['Computer', 'pc-ready', 'Computer']]) {
       const row = $(id);
       const mic = source === 'Me';
-      const denied = mic && ['denied', 'restricted', 'not-determined'].includes(s.permissions?.microphone);
+      const denied = mic && ['denied', 'restricted'].includes(s.permissions?.microphone);
       const status = mic && browser ? 'Via browser' : denied ? 'No access' : checks.get(source) || 'Not tested';
       row.dataset.ready = String(status === 'Signal detected');
+      row.dataset.blocked = String(status === 'No access');
       row.textContent = t(label) + ' · ' + t(status);
     }
     button.title = [button.title, $('mic-ready').textContent, $('pc-ready').textContent].join(', ');

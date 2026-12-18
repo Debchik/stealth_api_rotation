@@ -119,7 +119,7 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
       renderQuickSettings(getState());
     }
   }
-  function closeQuickSettings(restore = true) {
+  function closeQuickSettings(restore = true, returnFocus = restore) {
     if (!quickSettingsRequest) return;
     quickSettingsRequest = undefined;
     voicePicker = undefined;
@@ -127,9 +127,16 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
     void act('quick-settings', restore ? 'close' : 'dismiss');
     void act('preview-display', null);
     $('quick-toggle').setAttribute('aria-expanded','false');
-    if(restore) $('quick-toggle').focus();
+    if (returnFocus) $('quick-toggle').focus();
   }
 
+  function closeOutside({ target }) {
+    if (!quickSettingsRequest || target.closest('#quick-settings, #quick-toggle, dialog')) return;
+    // Let the new control keep focus. The panel still needs its previous height.
+    closeQuickSettings(true, false);
+  }
+  document.addEventListener('pointerdown', closeOutside);
+  document.addEventListener('focusin', closeOutside);
   window.addEventListener('resize', showQuickSettings);
   $('quick-toggle').onclick = () => quickSettingsRequest ? closeQuickSettings() : openQuickSettings();
   $('quick-close').onclick = () => closeQuickSettings();

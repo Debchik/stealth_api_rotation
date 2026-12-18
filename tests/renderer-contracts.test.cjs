@@ -276,7 +276,8 @@ test('changing a setting sends only the selected typed field on its own channel'
   for (const [id, field, value, channel = 'preferences'] of [
     ['auto-notes', 'autoNotes', false], ['smart', 'smart', true], ['screen-use', 'screenUse', false],
     ['request-details', 'showRequestDetails', true], ['echo-suppression', 'echoSuppression', true],
-    ['diarization', 'diarization', false], ['speech-to-text', 'speechToText', 'whisper'],
+    ['diarization', 'diarization', false], ['diarization-engine', 'diarizationEngine', 'sherpa'],
+    ['refine-speakers', 'refineSpeakers', true], ['speech-to-text', 'speechToText', 'whisper'],
     ['whisper-language', 'whisperLanguage', 'ru'], ['language', 'language', 'Russian'],
     ['voice-output', 'voiceOutput', 'speaker', 'widget-preferences'],
     ['voice-enabled', 'speakAnswers', true, 'widget-preferences'], ['auto-reply', 'autoReply', false, 'widget-preferences'],
@@ -287,6 +288,29 @@ test('changing a setting sends only the selected typed field on its own channel'
     await input.onchange();
     assert.deepEqual(commands.pop(), [channel, { [field]: value }]);
   }
+});
+
+test('speaker engines follow platform support, browser capture and pending transcription', () => {
+  const { get, snapshot, receive } = openView('dashboard');
+  assert.equal(get('diarization-options').hidden, true);
+  snapshot.preferences.diarization = true;
+  snapshot.diarizationEngines = ['community-1', 'sherpa', 'fluidaudio'];
+  snapshot.preferences.uiLocale = 'ru';
+  receive(snapshot);
+  assert.equal(get('diarization-options').hidden, false);
+  assert.match(get('diarization-engine').textContent, /FluidAudio/);
+  assert.match(get('diarization-engine-help').textContent, /34 МБ/);
+  snapshot.diarizationEngines.pop();
+  snapshot.preferences.diarizationEngine = 'sherpa';
+  snapshot.pendingAudio = 1;
+  receive(snapshot);
+  assert.doesNotMatch(get('diarization-engine').textContent, /FluidAudio/);
+  assert.match(get('diarization-engine-help').textContent, /33 МБ/);
+  assert.equal(get('diarization-engine').disabled, true);
+  assert.equal(get('refine-speakers').disabled, true);
+  snapshot.preferences.microphoneBrowser = 'com.google.Chrome';
+  receive(snapshot);
+  assert.equal(get('diarization-options').hidden, true);
 });
 
 test('both audio input selectors send the pair and an empty provider sends nothing', async () => {
@@ -320,6 +344,65 @@ test('context names stay literal, failures revert the checkbox and plain mode di
   snapshot.modeId = 'plain';
   receive(snapshot);
   assert.ok(list.querySelector('input').hasAttribute('disabled'));
+});
+
+test('changing context selections retains the controls on Home and Materials', () => {
+  const { get, snapshot, receive } = openView('dashboard');
+  snapshot.contextItems = [{ id: 'a', name: 'A', kind: 'text', chars: 5, enabled: true }];
+  receive(snapshot);
+  const lists = [get('start-context'), get('context-list')];
+  const boxes = lists.map(list => list.querySelector('[data-toggle]'));
+  snapshot.contextItems[0].enabled = false;
+  receive(snapshot);
+  lists.forEach((list, i) => {
+    assert.ok(list.querySelector('[data-toggle]') === boxes[i]);
+    assert.equal(boxes[i].checked, false);
+  });
+  snapshot.contextItems[0].name = 'Renamed';
+  receive(snapshot);
+  for (const list of lists) assert.match(list.textContent, /Renamed/);
+});
+
+test('history distinguishes loading and failure and ignores old matches after resetting filters', async () => {
+  const pending = Promise.withResolvers();
+  const { get, document, snapshot, receive } = openView('dashboard', (name, value) =>
+    name === 'search-history' && value.query === 'first' ? pending.promise : { ok: false });
+  snapshot.sessions = ['one', 'two'].map((id, i) => ({ id, title: id, createdAt: 1, hasNotes: !i }));
+  receive(snapshot);
+  document.querySelector('[data-page=history]').click();
+  assert.equal(document.querySelector('[data-page][aria-current=page]').dataset.page, 'history');
+  const query = get('history-search');
+  const onlyNotes = get('history-with-transcript-or-notes');
+  onlyNotes.checked = true;
+  onlyNotes.onchange();
+  query.value = 'first';
+  const first = query.oninput();
+  assert.match(get('history-list').textContent, /Searching history/);
+  query.value = 'second';
+  await query.oninput();
+  assert.match(get('history-list').textContent, /Could not search history/);
+  assert.equal(get('history-reset').hidden, false);
+  await get('history-reset').onclick();
+  pending.resolve({ ok: true, value: [{ id: 'one', source: 'chat', snippet: 'old results' }] });
+  await first;
+  assert.equal(query.value, '');
+  assert.equal(onlyNotes.checked, false);
+  assert.equal(get('history-reset').hidden, true);
+  assert.equal(get('history-list').querySelectorAll('[data-session]').length, 2);
+  assert.doesNotMatch(get('history-list').textContent, /old results/);
+});
+
+test('quick settings close when focus moves outside but stay open for the audio dialog', async () => {
+  const { window, get, commands } = openView('panel', name => ({ ok: true, value: name === 'quick-settings' ? 500 : {} }));
+  await get('quick-toggle').onclick();
+  const focus = id => get(id).dispatchEvent(new window.Event('focusin', { bubbles: true }));
+  focus('quick-opacity');
+  focus('audio-check-repeat');
+  assert.equal(get('quick-settings').hidden, false);
+  focus('question');
+  assert.equal(get('quick-settings').hidden, true);
+  assert.equal(get('quick-toggle').getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(commands.filter(([name]) => name === 'quick-settings').map(([, value]) => value), ['open', 'close']);
 });
 
 test('a session update preserves option elements, changing the display list preserves its picker', async () => {
@@ -428,7 +511,9 @@ test('the toolbar and composer switch from sending to stopping together', async 
   const submit = () => form.onsubmit({ preventDefault() {} });
   assert.equal(button.parentElement, form);
   assert.equal(button.previousElementSibling.id, 'live-toggle');
-  assert.equal(input.nextElementSibling.id, 'live-mute');
+  const field = form.querySelector('label.question-field');
+  assert.equal(field.querySelector('textarea'), input);
+  assert.equal(field.nextElementSibling, get('live-mute'));
   assert.equal(button.type, 'submit');
   assert.equal(button.disabled, false);
   assert.equal(get('screen').previousElementSibling, commandStop);
@@ -603,6 +688,22 @@ test('the wave reacts to either source, decays in silence and stops drawing when
   assert.equal(frame, undefined);
 });
 
+test('empty transcript points to the available recording action and reports pending audio', () => {
+  const { receive, get, snapshot } = openView('panel');
+  for (const locale of ['en', 'ru']) {
+    snapshot.preferences.uiLocale = locale;
+    receive({ ...snapshot, sessionRunning: false, listening: false });
+    const hint = get('transcript-empty-hint');
+    assert.ok(hint.textContent.includes(get('session-toggle').querySelector('span').textContent));
+    receive({ ...snapshot, sessionRunning: true, listening: false });
+    assert.ok(hint.textContent.includes(get('listen').querySelector('span').textContent));
+    receive({ ...snapshot, sessionRunning: true, listening: false, pendingAudio: 1 });
+    assert.match(get('transcript-empty-title').textContent, /Transcribing audio|Распознаём речь/);
+    receive({ ...snapshot, sessionRunning: true, listening: true });
+    assert.match(hint.textContent, /Speak or play|Начните говорить/);
+  }
+});
+
 test('meter readings, pending transcription and startup have a stable priority', () => {
   const { receive, meter, get, snapshot: s } = openView('panel');
   Object.assign(s, { listening: true, sessionRunning: true, browserMicrophoneWaiting: true, audioProcessingStatus: 'DSP' });
@@ -675,4 +776,30 @@ test('chat rendering retains escaped sources and only replaces controls for a co
   assert.equal(response.querySelector('.markdown'), content);
   assert.equal(response.querySelector('[data-copy]').dataset.copy, '1');
   assert.equal(response.querySelector('[data-retry]').dataset.retry, '1');
+});
+
+test('the bookmark opens an editable draft for this profile without silently saving a reply', async () => {
+  const { snapshot, get, receive, commands } = openView('panel');
+  snapshot.preferences.uiLocale = 'ru';
+  snapshot.session.messages = [{ role: 'assistant', state: 'completed', text: 'a'.repeat(1300) }];
+  snapshot.materialProfiles.push({ id: 'team', name: 'Work <b>' });
+  snapshot.materialProfileId = 'team';
+  receive(snapshot);
+  const dialog = get('memory-dialog');
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; dialog.onclose(); };
+  await get('messages').onclick({ target: get('messages').querySelector('[data-remember]') });
+  assert.equal(dialog.open, true);
+  assert.match(get('memory-title').textContent, /Work <b>/);
+  assert.equal(get('memory-title').querySelector('b'), null);
+  assert.equal(get('memory-body').value.length, 1300);
+  assert.equal(get('memory-save').disabled, true);
+  assert.equal(commands.length, 0);
+  get('memory-name').value = 'Decision';
+  get('memory-body').value = 'Use SQLite.';
+  get('memory-body').oninput();
+  await get('memory-form').onsubmit({ preventDefault() {} });
+  assert.deepEqual(commands.at(-1), ['save-memory', { sessionId: snapshot.session.id, profileId: 'team', name: 'Decision', text: 'Use SQLite.' }]);
+  assert.equal(dialog.open, false);
+  assert.equal(get('memory-body').value, '');
 });

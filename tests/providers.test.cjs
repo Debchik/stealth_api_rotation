@@ -172,7 +172,10 @@ test('Claude reads only the selected profile and resumes an existing chat from i
   }) + '\n');
   await client.connect(cwd);
   const target = await client.readThread(id);
-  assert.deepEqual(await client.listThreads(), [target]);
+  const modified = (await fs.stat(join(sessions, `${id}.jsonl`))).mtimeMs;
+  const [{updatedAt, ...listed}] = await client.listThreads();
+  assert.deepEqual(listed, target);
+  assert.ok(Math.abs(updatedAt - modified) < 1);
   assert.equal(target.cwd, project);
   const reply = await answer(client, {
     threadId: id, threadCwd: target.cwd, existingClaudeChat: true,

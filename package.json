@@ -34,7 +34,10 @@
   "keywords": [],
   "author": "Artem Vasilyev",
   "maintainers": [
-    { "name": "Artem Vasilyev", "email": "avslyv.io@gmail.com" }
+    {
+      "name": "Artem Vasilyev",
+      "email": "avslyv.io@gmail.com"
+    }
   ],
   "repository": "github:avslyv/artemio",
   "type": "commonjs",
@@ -58,6 +61,7 @@
     "@fontsource-variable/geist": "^5.3.0",
     "@highlightjs/cdn-assets": "11.12.0",
     "@huggingface/tokenizers": "0.2.0",
+    "diarization-js": "0.1.0",
     "dompurify": "^3.5.1",
     "gpt-tokenizer": "4.1.2",
     "katex": "0.19.1",

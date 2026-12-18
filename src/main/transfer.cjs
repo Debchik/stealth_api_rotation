@@ -76,12 +76,12 @@ function createTransfer({ dataDir }, parts) {
     const documents = [];
     let used = 0;
     if (profile) {
-      for (const { id, profileId, name } of knowledgeBase.list()) {
+      for (const { id, profileId, name, memory, enabled } of knowledgeBase.list()) {
         if (materials.pendingKnowledgeRemovals.has(id)) continue;
         check(/^[0-9a-f-]{36}$/.test(id));
         const bytes = await readFile(path.join(knowledgeBase.directory, id + '.json'), used);
         used += bytes.length;
-        documents.push({ profileId, name, text: parseFile(bytes).text });
+        documents.push({ profileId, name, text: parseFile(bytes).text, memory, enabled });
       }
     }
     const sources = new Map();
@@ -194,7 +194,7 @@ function createTransfer({ dataDir }, parts) {
         finally { await handle.close(); }
       }
       for (const doc of added?.documents || []) {
-        documents.push(await knowledgeBase.add(doc.name, doc.text, doc.profileId));
+        documents.push(await knowledgeBase.add(doc.name, doc.text, doc.profileId, doc));
       }
       requireIdle();
       if (selected.has('shortcuts')) {

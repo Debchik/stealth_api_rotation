@@ -6,13 +6,36 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { canonicalHome } = require('../src/providers/cli-paths.cjs');
 const { collectCodexProfiles, chooseCodexProfile, codexLaunches, codexDesktopArgs } = require('../src/providers/codex/profiles.cjs');
-const { startCodexRpc } = require('../src/providers/codex/client.cjs');
+const { CodexClient, startCodexRpc } = require('../src/providers/codex/client.cjs');
 const harness = require('./helpers/workflow-harness.cjs');
 
 async function directory(t) {
   const temp = await testDirectory(t, 'codex-profiles');
   return canonicalHome(temp);
 }
+
+test('Codex lists all pages by latest update and keeps only selectable chats', async () => {
+  const client = new CodexClient('/project');
+  const first = { id: '019ac17c-1234-7000-8000-0123456789ab', name: 'Updated', cwd: '/a', createdAt: 10, updatedAt: 50 };
+  const next = { id: '019ac17c-1234-7000-8000-0123456789ac', preview: ' Earlier ', cwd: '/b', createdAt: 25 };
+  const cursors = [];
+  client.rpc = { async request(method, params) {
+    assert.equal(method, 'thread/list');
+    assert.equal(params.sortKey, 'updated_at');
+    assert.equal(params.sortDirection, 'desc');
+    assert.equal(params.archived, false);
+    cursors.push(params.cursor);
+    return {
+      data: params.cursor ? [first, next] : [first, { ...next, ephemeral: true }, { id: 'invalid' }],
+      nextCursor: 'older',
+    };
+  } };
+  assert.deepEqual(await client.listThreads(), [
+    { id: first.id, title: 'Updated', cwd: '/a', updatedAt: 50_000 },
+    { id: next.id, title: 'Earlier', cwd: '/b', updatedAt: 25_000 },
+  ]);
+  assert.deepEqual(cursors, [undefined, 'older']);
+});
 
 test('Codex discovers Switcher profiles from the desktop data directory and keeps the selected home', async t => {
   const homeDir = await directory(t);

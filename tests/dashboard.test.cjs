@@ -25,7 +25,7 @@ function dashboard() {
     ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
     ArtemioI18n: require('../src/shared/i18n.js'),
   });
-  const scripts = ['../shared/controls', '../shared/file-icon-theme', '../shared/file-icons', 'transfer-view', 'history-view', 'mode-editor', 'materials-view', 'dashboard'];
+  const scripts = ['../shared/controls', '../shared/file-icon-theme', '../shared/file-icons', 'transfer-view', 'history-view', 'mode-editor', 'materials-view', 'provider-chat-picker', 'dashboard'];
   for (const script of scripts) {
     const filename = require.resolve('../src/renderer/dashboard/' + script + '.js');
     new vm.Script(fs.readFileSync(filename, 'utf8'), { filename }).runInContext(context);
@@ -41,8 +41,8 @@ function dashboard() {
 }
 
 // LinkeDOM lacks a setter for select.value.
-function choose(element, value) {
-  Object.defineProperty(element, 'value', { value, configurable: true });
+function choose(element, value, writable = false) {
+  Object.defineProperty(element, 'value', { value, configurable: true, writable });
 }
 
 function last({ actions }) {
@@ -1169,14 +1169,111 @@ for (const provider of ['Codex','Claude','Antigravity']) test(`Dashboard lists a
   d.render(s);
   await loading;
   assert.deepEqual(d.actions.map(action => action.name), [`list-${providerId}-chats`]);
-  assert.equal($('provider-chat-recent').lastElementChild.textContent, antigravity ? '<Project chat> (Antigravity Desktop)' : '<Project chat>');
-  choose($('provider-chat-recent'), target.id);
-  $('provider-chat-recent').onchange();
+  const row = $('provider-chat-rows').firstElementChild;
+  assert.equal(row.textContent, antigravity ? '<Project chat> (Antigravity Desktop)' : '<Project chat>');
+  const radio = row.querySelector('input');
+  assert.equal(radio.value, target.id);
+  $('provider-chat-recent').onchange({ target: radio });
   assert.equal($('provider-chat-id').value, '');
   await $('provider-chat-form').onsubmit({ preventDefault() {} });
   assert.deepEqual(last(d), { name: `use-${providerId}-chat`, value: providerId === 'antigravity' ? { id: target.id, home: '/profile' } : target.id });
   assert.equal($('provider-chat-current').textContent, `Sending to ${providerId === 'claude' ? 'Claude Code' : provider}: <Project chat>`);
   assert.equal($('start-new').hidden, false);
+});
+
+test('The chat picker sorts by activity, searches titles and combines project and calendar filters', async () => {
+  const d = dashboard();
+  const s = d.fixture();
+  const $ = name => d.document.getElementById('provider-chat-' + name);
+  const ids = () => Array.from($('rows').querySelectorAll('input'), radio => radio.value);
+  const change = (name, value) => { choose($(name), value, true); $(name).onchange(); };
+  const daysAgo = days => {
+    const date = new Date();
+    return date.setDate(date.getDate() - days);
+  };
+  const chats = [
+    { id: 'old', title: 'Отчёт 2', cwd: '/a/repo', updatedAt: daysAgo(29) },
+    { id: 'unknown', title: 'Без даты', cwd: '/b/repo' },
+    { id: 'other', title: 'Project', cwd: '/отчет', updatedAt: daysAgo(3) },
+    { id: 'today', title: 'Отчёт 10', cwd: '/b/repo', updatedAt: Date.now() },
+    { id: 'week', title: 'Отчёт 1', cwd: '/a/repo', updatedAt: daysAgo(6) },
+  ];
+  d.window.artemio.action = async name => {
+    d.actions.push(name);
+    return { ok: true, value: chats };
+  };
+  s.preferences.uiLocale = 'ru';
+  d.render(s);
+  const panel = d.document.getElementById('provider-chats');
+  panel.open = true;
+  await panel.ontoggle();
+  assert.deepEqual(ids(), ['today', 'other', 'week', 'old', 'unknown']);
+  assert.equal($('project').hidden, false);
+  assert.match($('project').textContent, /\/a\/repo/);
+  assert.equal($('source').hidden, true);
+  assert.equal($('reset').hidden, true);
+  assert.ok($('rows').querySelector('small').textContent);
+  $('recent').onchange({ target: $('rows').querySelector('input') });
+  $('search').value = ' ОТЧЕТ ';
+  $('search').oninput();
+  assert.deepEqual(ids(), ['today', 'week', 'old']);
+  assert.equal(d.document.getElementById('use-provider-chat').disabled, false);
+  change('period', '7');
+  change('project', '/a/repo');
+  assert.deepEqual(ids(), ['week']);
+  assert.equal(d.document.getElementById('use-provider-chat').disabled, true);
+  await $('form').onsubmit({ preventDefault() {} });
+  change('period', '1');
+  assert.deepEqual(ids(), []);
+  assert.equal($('list-status').textContent, 'Чаты не найдены.');
+  change('period', '30');
+  change('project', '');
+  change('sort', 'title');
+  assert.deepEqual(ids(), ['week', 'old', 'today']);
+  change('sort', 'oldest');
+  assert.deepEqual(ids(), ['old', 'week', 'today']);
+  $('reset').onclick();
+  assert.equal($('search').value, '');
+  assert.deepEqual(ids(), ['today', 'other', 'week', 'old', 'unknown']);
+  assert.equal($('reset').hidden, true);
+  assert.deepEqual(d.actions, ['list-codex-chats']);
+});
+
+test('Chat title search includes unloaded rows and Antigravity mixes both sources by activity', async () => {
+  const d = dashboard();
+  const $ = name => d.document.getElementById('provider-chat-' + name);
+  const s = { ...d.fixture(), selectedProvider: 'antigravity', connectedAntigravityProfile: '/profile' };
+  const chats = Array.from({ length: 60 }, (_, i) => ({
+    id: 'chat-' + i, title: 'Title ' + i, updatedAt: Date.now() - i * 1000, ...(i % 2 && { source: 'desktop' }),
+  }));
+  d.window.artemio.action = async () => ({ ok: true, value: [...chats].reverse() });
+  d.render(s);
+  const panel = d.document.getElementById('provider-chats');
+  panel.open = true;
+  await panel.ontoggle();
+  assert.equal($('rows').firstElementChild.querySelector('input').value, 'chat-0');
+  assert.equal($('source').hidden, false);
+  assert.equal($('more').hidden, false);
+  assert.doesNotMatch($('rows').textContent, /Title 59/);
+  $('search').value = 'title 59';
+  $('search').oninput();
+  assert.match($('rows').textContent, /Title 59/);
+  assert.equal($('more').hidden, true);
+  choose($('source'), 'cli', true);
+  $('source').onchange();
+  assert.equal($('recent').hidden, true);
+  choose($('source'), 'desktop', true);
+  $('source').onchange();
+  assert.equal($('rows').childElementCount, 1);
+  $('reset').onclick();
+  $('more').onclick();
+  assert.equal($('rows').childElementCount, 60);
+  assert.equal($('more').hidden, true);
+  $('search').value = 'Title 10';
+  $('search').oninput();
+  d.render({ ...s, account: { email: 'another@example.org' } });
+  assert.equal($('search').value, '');
+  assert.equal($('rows').childElementCount, 0);
 });
 
 test('Antigravity chat results and manual IDs refresh when the connected profile changes', async () => {
@@ -1310,4 +1407,68 @@ test('history keeps TXT and exports the selected JSON chats, including the Edit 
   element('history-export-selected').onclick();
   assert.equal(boxes().length, 1);
   assert.equal(boxes()[0].checked, true);
+});
+
+test('profile memory controls are separate from imported files and scoped to the edited profile', async () => {
+  const { view, state, render, byId } = materialsView();
+  state.knowledgeDocuments = [{ id: 'note', profileId:'global', memory:true, enabled:true, name:'SQLite <b>', chars:18, updatedAt:Date.now() }];
+  render();
+  view.navigate('materials');
+  const list = byId('profile-memory-list');
+  assert.match(list.textContent, /SQLite <b>/);
+  assert.equal(list.querySelector('b'), null);
+  assert.doesNotMatch(byId('knowledge-list').textContent, /SQLite/);
+  const checkbox = list.querySelector('input');
+  checkbox.checked = false;
+  await list.onchange({target:checkbox});
+  assert.deepEqual(last(view), {name:'save-memory',value:{profileId:'global',id:'note',enabled:false}});
+  byId('add-memory').onclick();
+  byId('profile-memory-body').value = 'We chose SQLite.';
+  await byId('profile-memory-editor').onsubmit({preventDefault() {}});
+  assert.deepEqual(last(view), {name:'save-memory',value:{profileId:'global',name:'',text:'We chose SQLite.'}});
+  await list.onclick({target:list.querySelector('[data-memory-remove]')});
+  assert.deepEqual(last(view), {name:'remove-knowledge-document',value:'note'});
+});
+
+test('GitHub update notice opens localized notes by version, postpones and locks installation during a session', () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  s.updates = { github: true, phase: 'available', kind: 'mac', version: '0.1.0', next: '0.2.0', size: 1024 ** 2,
+    history: [
+      { version: '0.2.0', notes: 'Поиск <img src=x>', published: '2026-03-02' },
+      { version: '0.1.1', notes: 'Запись', published: '2026-03-01' },
+    ] };
+  const $ = id => d.document.getElementById(id);
+  d.render(s);
+  assert.equal($('update-banner').hidden, false);
+  assert.match($('update-ready').textContent, /0\.2\.0/);
+  $('update-later').click();
+  d.render(s);
+  assert.equal($('update-banner').hidden, true);
+  d.render({ ...s, updates: { ...s.updates, next: '0.2.1' } });
+  assert.equal($('update-banner').hidden, false);
+  $('update-ready').click();
+  d.render({ ...s, sessionRunning: true });
+  assert.equal($('page-settings').hidden, false);
+  assert.equal($('update-banner').hidden, true);
+  assert.equal($('install-update').disabled, true);
+  assert.equal($('check-updates').disabled, false);
+  assert.equal($('release-history').open, true);
+  const versions = $('release-list').querySelectorAll('details');
+  assert.match(versions[0].textContent, /0\.2\.0Новые возможности.*Поиск <img src=x>/);
+  assert.match(versions[1].textContent, /0\.1\.1Исправления.*Запись/);
+  assert.equal($('release-list').querySelector('img'), null);
+  versions[1].open = true;
+  d.render(s);
+  assert.equal($('release-list').lastElementChild.open, true);
+  assert.equal($('install-update').disabled, false);
+  $('install-update').click();
+  assert.deepEqual(last(d), { name: 'install-update', value: '0.2.0' });
+  d.render({ ...s, updates: { ...s.updates, phase: 'downloading', progress: 42 } });
+  assert.equal($('install-update').hidden, true);
+  assert.equal($('update-progress').value, 42);
+  d.render({ ...s, updates: { ...s.updates, phase: 'manual' } });
+  assert.equal($('install-update').hidden, true);
+  assert.equal($('open-releases').hidden, false);
 });

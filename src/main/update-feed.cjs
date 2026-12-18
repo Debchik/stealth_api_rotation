@@ -55,9 +55,16 @@ async function downloadUpdate(config, current, directory, signal, request = fetc
   }
   const info = verifyRelease(JSON.parse(body), config, current);
   if (!info) return null;
+  return downloadArtifact(info, config.kind, directory, signal, () => get(info.file));
+}
+
+async function downloadArtifact(info, kind, directory, signal, getBody, progress) {
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-  const file = path.join(directory, info.sha256 + extensions[config.kind]);
-  const valid = async () => (await fs.stat(file)).size === info.size && await digest(file) === info.sha256;
+  const file = path.join(directory, info.sha256 + extensions[kind]);
+  const valid = async () => {
+    const stat = await fs.lstat(file);
+    return stat.isFile() && stat.size === info.size && await digest(file) === info.sha256;
+  };
   if (await valid().catch(() => false)) return { ...info, file };
   const stage = await fs.mkdtemp(path.join(directory, 'pending-'));
   const temp = path.join(stage, 'download');
@@ -65,10 +72,11 @@ async function downloadUpdate(config, current, directory, signal, request = fetc
     let count = 0;
     const hash = createHash('sha256');
     async function* checked() {
-      for await (const chunk of await get(info.file)) {
+      for await (const chunk of await getBody()) {
         count += chunk.length;
         if (count > info.size) throw new Error('Size mismatch.');
         hash.update(chunk);
+        progress?.(Math.floor(100 * count / info.size));
         yield chunk;
       }
     }
@@ -79,4 +87,4 @@ async function downloadUpdate(config, current, directory, signal, request = fetc
   } finally { await fs.rm(stage, { recursive: true, force: true }); }
 }
 
-module.exports = { baseURL, digest, isNewer, verifyRelease, downloadUpdate };
+module.exports = { baseURL, digest, isNewer, verifyRelease, downloadUpdate, downloadArtifact };

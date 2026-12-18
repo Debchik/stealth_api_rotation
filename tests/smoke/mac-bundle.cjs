@@ -15,6 +15,8 @@ const python = path.join(runtime, 'bin', 'python3.12');
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'artemio-bundle-'));
 try {
   assert.ok(!fs.existsSync(path.join(app, 'runtime.json')), 'Build machine reference in packaged app');
+  fs.accessSync(path.join(resources, 'ArtemioDiarize'), fs.constants.X_OK);
+  fs.accessSync(path.join(app, 'node_modules/diarization-js/dist/index.js'));
   const executable = path.join(bundle, 'Contents', 'MacOS', APP_ID);
   execFileSync(executable, ['-e', [
     'const load = require("node:module").createRequire(process.argv[1])',
