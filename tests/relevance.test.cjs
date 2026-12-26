@@ -102,7 +102,7 @@ test('a partial keyword match needs a semantic lead and support from nearby pass
   const query = 'What matters when choosing an apartment?';
   const results = await retrieveKnowledge(library, index, query, undefined, 'work');
   assert.deepEqual(results.map(row => row.name), ['0.md']);
-  await library.remove('4');
+  library.documents.delete('4');
   assert.deepEqual(await retrieveKnowledge(library, index, query, undefined, 'work'), []);
 });
 
@@ -113,4 +113,222 @@ test('a short memory does not win by standing out from unrelated documents alone
   assert.deepEqual(await retrieveKnowledge(library, index, 'Как зовут кота?', undefined, 'work'), []);
   const matches = await retrieveKnowledge(library, index, 'Как зовут собаку?', undefined, 'work');
   assert.equal(matches[0].memory, true);
+});
+
+test('a paraphrase below the document cutoff needs two independent concepts in one passage', async t => {
+  const library = new KnowledgeBase('/tmp');
+  const relevant = 'При отмене заказа возврат средств на карту занимает две недели.';
+  library.indexDocument('a', 'policy.txt', relevant + ' ' + 'Доставка работает ежедневно. '.repeat(17), 'work');
+  library.indexDocument('b', 'shipping.txt', 'Почтовые отправления с описью.', 'work');
+  library.indexDocument('c', 'hours.txt', 'Часы работы магазина.', 'work');
+  library.indexDocument('d', 'support.txt', 'Телефон горячей линии.', 'work');
+  const query = 'When is my money back after cancellation?';
+  assert.deepEqual(library.rank(query), []);
+  const index = indexFor(library, { a: 0.776, b: 0.745, c: 0.73, d: 0.72 });
+  let includeCancellation = true;
+  index.embed = async (texts, isQuery) => {
+    const data = new Float32Array(texts.length * DIMENSIONS);
+    texts.forEach((text, i) => {
+      const row = data.subarray(i * DIMENSIONS, (i + 1) * DIMENSIONS);
+      if (text === query) row[0] = 1;
+      else if (isQuery) {
+        const agrees = text.includes('money') || (includeCancellation && text.includes('cancellation'));
+        row[agrees ? 0 : 2] = 1;
+      } else {
+        row[0] = text.includes(relevant) ? 0.99 : 0.7;
+        row[1] = Math.sqrt(1 - row[0] ** 2);
+      }
+    });
+    return data;
+  };
+  const refine = t.mock.fn(async () => '["Доставка"]');
+  const results = await retrieveKnowledge(library, index, query, refine, 'work');
+  assert.equal(refine.mock.callCount(), 0);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].name, 'policy.txt');
+  assert.match(results[0].text, /возврат средств/);
+  assert.ok(results[0].text.length < library.documents.get('a').chunks[0].text.length);
+  includeCancellation = false;
+  assert.deepEqual(await retrieveKnowledge(library, index, query, undefined, 'work'), []);
+});
+
+test('a follow-up about the assistant’s own context does not inject new reference material', async () => {
+  const library = corpus();
+  library.indexDocument('d', 'glossary.md', 'Контекст проекта включает роли и цели.', 'work');
+  const index = indexFor(library, { a: 0.79, b: 0.8, c: 0.81, d: 0.86 });
+  assert.deepEqual(await retrieveKnowledge(library, index, 'Какой у тебя контекст?', undefined, 'work'), []);
+  assert.equal((await retrieveKnowledge(library, index, 'Контекст проекта', undefined, 'work'))[0].name, 'glossary.md');
+});
+
+test('the wider paraphrase search excludes personal notes, other profiles and stale excerpts', async () => {
+  const library = corpus();
+  library.indexDocument('note', 'Home', 'Private text.', 'work', { memory: true });
+  library.indexDocument('other', 'Other', 'Other profile.', 'elsewhere');
+  const index = indexFor(library, { a: 0.776, b: 0.73, c: 0.72, note: 0.76, other: 0.79 });
+  const embedded = [];
+  const original = index.embed;
+  index.embed = async (texts, query) => {
+    if (!query) embedded.push(...texts);
+    if (texts.length === 1) return original();
+    return new Float32Array(texts.length * DIMENSIONS);
+  };
+  await retrieveKnowledge(library, index, 'What are the delivery rates?', undefined, 'work');
+  assert.ok(embedded.length > 0);
+  assert.doesNotMatch(embedded.join(' '), /Private text|Other profile/);
+  const stale = library.documents.get('a').chunks[0];
+  const delayed = { search: async () => {
+    library.documents.delete('a');
+    return [{ sourceChunk: stale, text: 'Outdated' }];
+  } };
+  assert.deepEqual(await retrieveKnowledge(library, delayed, 'What are the delivery rates?', undefined, 'work'), []);
+});
+
+test('inflected short nouns can support a semantic match but a different topic cannot', async () => {
+  const library = corpus();
+  const index = indexFor(library, { a: 0.77, b: 0.75, c: 0.812 });
+  const results = await retrieveKnowledge(library, index, 'Какие есть ограничения по шуму?', undefined, 'work');
+  assert.deepEqual(results.map(item => item.name), ['interviews.md']);
+  assert.deepEqual(await retrieveKnowledge(library, index, 'Какие есть ограничения по весу?', undefined, 'work'), []);
+});
+
+test('a partial phrase about a different subject is insufficient on its own', async () => {
+  const library = corpus();
+  library.indexDocument('d', 'notes.txt', 'Правила тишины для гостей отеля. База знаний проекта.', 'work');
+  for (const q of ['Правила тишины в библиотеке университета', 'Где хранится база знаний Artёmio?']) {
+    assert.deepEqual(await retrieveKnowledge(library, null, q, undefined, 'work'), []);
+  }
+});
+
+test('weak passage scores need distinct supporting words in a top-ranked statement', async () => {
+  const library = new KnowledgeBase('/tmp');
+  const answer = 'Курьер доставит посылку в пятницу.';
+  library.indexDocument('a', 'schedule.md', answer, 'work');
+  library.indexDocument('b', 'other.md', 'Условия оплаты за заказ.', 'work');
+  library.indexDocument('c', 'unrelated.md', 'Бухгалтерия закрывается в шесть.', 'work');
+  const index = indexFor(library, { a: 0.77, b: 0.73, c: 0.72 });
+  const query = 'Когда привезут отправление?';
+  let duplicate = false;
+  index.embed = async (texts, isQuery) => {
+    const data = new Float32Array(texts.length * DIMENSIONS);
+    texts.forEach((text, i) => {
+      const row = data.subarray(i * DIMENSIONS, (i + 1) * DIMENSIONS);
+      if (text === query) row[0] = 1;
+      else if (isQuery) {
+        if (/привезут|доставит/u.test(text)) row[2] = 1;
+        if (/отправление/u.test(text)) row[duplicate ? 2 : 3] = 1;
+        if (/посылку/u.test(text)) row[3] = 1;
+      } else {
+        row[0] = text === answer ? 0.79 : 0.72;
+        row[1] = 0.59;
+        row[4] = Math.sqrt(1 - row[0] ** 2 - row[1] ** 2);
+      }
+    });
+    return data;
+  };
+  assert.deepEqual(library.rank(query), []);
+  const hits = await retrieveKnowledge(library, index, query, undefined, 'work');
+  assert.deepEqual(hits.map(item => item.text), [answer]);
+  duplicate = true;
+  assert.deepEqual(await retrieveKnowledge(library, index, query, undefined, 'work'), []);
+});
+
+test('a questionnaire alone is not evidence but an answered question can be a source', async () => {
+  const library = new KnowledgeBase('/tmp');
+  const question = 'Что постояльцы хотят выяснить до заезда?';
+  library.indexDocument('a', 'questions.md', question, 'work');
+  const index = indexFor(library, { a: 0.97 });
+  for (const search of [index, null]) {
+    assert.deepEqual(await retrieveKnowledge(library, search, question, undefined, 'work'), []);
+  }
+  library.indexDocument('b', 'answers.md', question + ' Ответы гостей упоминают парковку и время выдачи ключей.', 'work');
+  const sources = await retrieveKnowledge(library, index, question, undefined, 'work');
+  assert.deepEqual(sources.map(source => source.name), ['answers.md']);
+});
+
+test('a prominent passage mentioning one common subject still needs support for the rest of the question', async () => {
+  const library = new KnowledgeBase('/tmp');
+  const scores = {};
+  for (let i = 0; i < 16; ++i) {
+    library.indexDocument(String(i), i + '.md', i < 5 ? 'Ограничения по времени' : 'Другие сведения', 'work');
+    scores[i] = i === 0 ? 0.83 : i < 8 ? 0.8 : 0.74;
+  }
+  const index = indexFor(library, scores);
+  assert.deepEqual(await retrieveKnowledge(library, index, 'Какие ограничения по весу багажа?', undefined, 'work'), []);
+  assert.ok((await retrieveKnowledge(library, index, 'Ограничения по времени', undefined, 'work')).length);
+});
+
+test('exact values need the requested kind of evidence, even when keywords match', async () => {
+  for (const [question, related, answer] of [
+    ['Сколько человек в группе?', 'Группа номер 2 занимается по вторникам.', 'В группе 12 человек.'],
+    ['Сколько ждали решения комиссии?', 'Решения комиссии ждали в кабинете 12.', 'Решения комиссии ждали 3 недели.'],
+    ['Сколько стоил вход в музей?', 'Вход в музей со двора, дверь 3.', 'Вход в музей был бесплатным.'],
+    ['Сколько стоил стол для переезда?', 'Стол для переезда выбрали за 3 дня.', 'Стол для переезда стоил 4500 рублей.'],
+    ['Как звали местного блогера?', 'Фотографии местного блогера понравились паре.', 'Местного блогера звали Олег.'],
+    ['Как называлось кафе у офиса?', 'У офиса было кафе рядом с парковкой.', 'У офиса было кафе «Волна».'],
+    ['Сколько минут заняла сверка адреса?', 'Сверка адреса заняла часть дня.', 'Сверка адреса заняла 15 минут.'],
+  ]) {
+    const library = new KnowledgeBase('/tmp');
+    library.indexDocument('a', 'story.md', related, 'work');
+    library.indexDocument('b', 'answer.md', answer, 'work');
+    const index = indexFor(library, { a: 0.94, b: 0.93 });
+    for (const engine of [index, null]) {
+      const hits = await retrieveKnowledge(library, engine, question, undefined, 'work');
+      assert.deepEqual(hits.map(item => item.text), [answer], question);
+    }
+  }
+});
+
+test('reranking can recover a paraphrase and rejects weaker keyword matches instead of appending them', async () => {
+  const library = new KnowledgeBase('/tmp');
+  library.indexDocument('a', 'research.md', 'Удержание покупателей измерялось в рублях.', 'work');
+  library.indexDocument('b', 'calls.md', 'Повторные звонки клиентов сократились на 15 процентов.', 'work');
+  library.indexDocument('c', 'noise.md', 'Покупатели получили меньше уведомлений.', 'work');
+  library.indexDocument('d', 'personal', 'Покупатели звонили на мой телефон.', 'work', { memory: true });
+  library.indexDocument('e', 'other.md', 'Private text.', 'other');
+  const index = indexFor(library, { a: 0.83, b: 0.82, c: 0.81, d: 0.8, e: 0.95 });
+  index.scorePairs = async (query, texts) => {
+    assert.doesNotMatch(texts.join(' '), /мой телефон|Private text/u);
+    return texts.map(text => text.includes('15 процентов') ? 4 : -6);
+  };
+  const lookup = query => retrieveKnowledge(library, index, query, undefined, 'work');
+  for (const query of ['Стали ли клиенты реже перезванивать?', 'Почему покупатели получили меньше повторных звонков?']) {
+    assert.deepEqual((await lookup(query)).map(row => row.name), ['calls.md']);
+  }
+  index.scorePairs = async (query, texts) => texts.map(() => -7);
+  assert.deepEqual(await lookup('Стали ли клиенты реже перезванивать?'), []);
+  index.scorePairs = async () => null;
+  assert.equal((await lookup('Удержание покупателей'))[0].name, 'research.md');
+});
+
+test('a topic, one side of a comparison or an excluded example cannot answer the question alone', async () => {
+  for (const [question, related, answer, modelScore] of [
+    ['Чем отличаются REST и SOAP?', 'Описание REST и примеры запросов.', 'REST использует ресурсы. SOAP обменивается XML-сообщениями.', 3],
+    ['Как в Atlas отбирают идеи для развития?', 'Atlas используется в проекте.', 'В Atlas идеи для развития ранжируют по охвату.', 0.1],
+    ['Как искать клиентов для CRM помимо выставок?', 'Подготовка к выставкам в CRM.', 'Клиентов для CRM ищут через рекомендации и на конференциях.', 2.5],
+  ]) {
+    const library = new KnowledgeBase('/tmp');
+    library.indexDocument('a', 'mention.md', related, 'work');
+    library.indexDocument('b', 'answer.md', answer, 'work');
+    const index = indexFor(library, { a: 0.95, b: 0.94 });
+    index.scorePairs = async (q, texts) => texts.map(text => text === answer ? 6 : modelScore);
+    const lookup = () => retrieveKnowledge(library, index, question, undefined, 'work');
+    assert.deepEqual((await lookup()).map(item => item.text), [answer], question);
+    library.documents.get('b').enabled = false;
+    assert.deepEqual(await lookup(), [], question);
+  }
+});
+
+test('cold model initialization gets extra time without extending warm search deadlines', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const index = indexFor(corpus(), { a: 0.97 });
+  const vector = await index.embed();
+  index.embed = () => new Promise(resolve => setTimeout(() => resolve(vector), 3500));
+  const search = () => index.search('Оценка жилья', new Set(['a']), false);
+  const cold = search();
+  t.mock.timers.tick(3500);
+  assert.equal((await cold).length, 1);
+  index.worker = {};
+  const warm = search();
+  t.mock.timers.tick(3500);
+  assert.deepEqual(await warm, []);
 });

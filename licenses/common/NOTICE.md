@@ -12,6 +12,7 @@ See `THIRD_PARTY_NOTICES.md` in the project root or the packaged application's `
 - Lucide and Feather icons retain both notices in src/renderer/panel/diagram-icons.LICENSE.txt.
 - [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) provides file icons. Its MIT license is included in node_modules/material-icon-theme/LICENSE.
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime) includes onnxruntime-node and onnxruntime-common. See ONNX-Runtime-LICENSE.txt.
+- [sqlite-vec 0.1.9](https://github.com/asg017/sqlite-vec/tree/v0.1.9) by Alex Garcia includes the JavaScript loader and, on supported platforms, the native SQLite extension. See [sqlite-vec-LICENSE.txt](sqlite-vec-LICENSE.txt) (MIT).
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), including its Node bindings and platform package, is distributed under Apache-2.0. See Apache-2.0.txt.
 - [diarization-js 0.1.0](https://github.com/briox/diarization-js) by Brieuc Lambert, Apache-2.0. See diarization-js-NOTICE.txt and Apache-2.0.txt.
 - The macOS helper uses [FluidAudio 0.15.0](https://github.com/FluidInference/FluidAudio/tree/v0.15.0), Apache-2.0. See Apache-2.0.txt and the macOS fastcluster and VBx notices.

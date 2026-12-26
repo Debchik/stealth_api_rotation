@@ -5,23 +5,31 @@
   "license": "AGPL-3.0-only",
   "description": "Open-source AI assistant for meetings and interviews",
   "main": "src/main/index.cjs",
+  "bin": {
+    "artemio-cli": "src/cli/index.cjs"
+  },
   "desktopName": "local.artemio.desktop",
   "directories": {
     "test": "tests"
   },
   "scripts": {
+    "prestart": "npm run locales:build",
     "start": "electron .",
+    "cli": "node src/cli/index.cjs",
+    "locales:add": "node scripts/locales.cjs --add",
+    "locales:check": "node scripts/locales.cjs --check",
+    "locales:build": "node scripts/locales.cjs --build",
     "prompts:check": "node scripts/sync-prompts.cjs --check",
     "prompts:watch": "node scripts/sync-prompts.cjs --watch",
     "prompts:sync": "node scripts/sync-prompts.cjs --sync",
     "prompts:apply": "node scripts/sync-prompts.cjs --apply",
-    "prebuild": "npm run prompts:check",
+    "prebuild": "npm run locales:check && npm run prompts:check && npm run locales:build",
     "build": "node scripts/build.cjs",
-    "prebuild:linux": "npm run prompts:check",
+    "prebuild:linux": "npm run prebuild",
     "build:linux": "node scripts/build-linux.cjs",
-    "prebuild:windows": "npm run prompts:check",
+    "prebuild:windows": "npm run prebuild",
     "build:windows": "node scripts/build-windows.cjs",
-    "prebuild:windows:installer": "npm run prompts:check",
+    "prebuild:windows:installer": "npm run prebuild",
     "build:windows:installer": "node scripts/build-windows.cjs x64 --installer",
     "test": "node --test tests/*.test.cjs",
     "test:antigravity:live": "node --test tests/smoke/antigravity-live.cjs",
@@ -69,9 +77,10 @@
     "material-icon-theme": "5.41.0",
     "onnxruntime-node": "1.30.0",
     "prism-code-editor": "5.4.0",
-    "sherpa-onnx-node": "2.0.3"
+    "sherpa-onnx-node": "2.0.3",
+    "sqlite-vec": "0.1.9"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.16.0"
   }
 }

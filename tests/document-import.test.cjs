@@ -55,6 +55,25 @@ test('the file picker imports extensionless context and custom chat files while 
   assert.match(h.calls[0].text, /Срок поставки: 14 дней\./);
 });
 
+test('only the active panel can read a teleprompter file and it never queues an attachment', async t => {
+  const directory = await temporaryDirectory(t);
+  const h = harness({ dataDir: directory, fileSystem: fs });
+  const panel = { sender: h.run('win.webContents') };
+  const id = h.snapshot().session.id;
+  const read = h.ipc.get('read-teleprompter-file');
+  const file = { name: '../plan.txt', bytes: Buffer.from('План\r\nПерерыв') };
+  assert.equal(await read({}, id, file), null);
+  assert.equal(await read(panel, 'another-chat', file), null);
+  assert.equal((await read(panel, id, file)).text, 'План\nПерерыв');
+  assert.deepEqual(await fs.readdir(directory), []);
+  const large = await read(panel, id, { ...file, size: 21 * 1024 * 1024 });
+  assert.match(large.notice.key, /20 MB/);
+  const path = '/not-a-file';
+  assert.equal((await h.ipc.get('action')(panel, 'read-teleprompter-file', { path })).ok, false);
+  assert.deepEqual(h.snapshot().attachments, []);
+  assert.equal(h.snapshot().session.teleprompter, undefined);
+});
+
 const python = process.platform === 'win32' ? ['py.exe', '-3'] : ['python3'];
 
 test('the Python worker extracts ordered office and EPUB text from local packages', async t => {

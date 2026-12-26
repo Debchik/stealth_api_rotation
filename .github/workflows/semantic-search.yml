@@ -1,0 +1,29 @@
+name: Semantic search model tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  relevance:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the application
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare Node.js for the test runner
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies without the desktop runtime
+        run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Check retrieval and abstention with multilingual E5 and MiniLM
+        run: node --test tests/smoke/knowledge-relevance.cjs
