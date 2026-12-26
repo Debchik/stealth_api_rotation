@@ -1,5 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const vm = require('node:vm');
+const { parseHTML } = require('linkedom');
+const { Marked } = require('marked');
 const { setImmediate: settle } = require('node:timers/promises');
 const { signature, classify } = require('../src/conversation/question-intent.cjs');
 const { detectQuestion, planAutomaticReply } = require('../src/conversation/automatic-replies.cjs');
@@ -314,6 +319,66 @@ test('resuming speech during preview invalidates the first request before it rea
   assert.equal(app.calls.length, 1);
   assert.equal(answer().detectedQuestion, 'What are the limits of Redis? What are the risks?');
   app.complete();
+});
+
+function renderer(name, app) {
+  const directory = join(__dirname, '../src/renderer', name);
+  const { window, document } = parseHTML(readFileSync(join(directory, 'index.html'), 'utf8'));
+  let receive;
+  window.artemio = {
+    snapshot: async () => ({}), onState(fn) { receive = fn; },
+    onNavigate() {}, onShortcutModifiers() {}, onLevel() {}, onAnswerDelta() {},
+    async action(action, payload) {
+      const value = action === 'widget-preferences' ? await app.action(action, payload) : undefined;
+      return { ok: true, value };
+    },
+  };
+  const ctx = vm.createContext({
+    window, document, console, setTimeout, clearTimeout, marked: new Marked(),
+    ArtemioI18n: require('../src/shared/i18n.js'),
+    ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
+    DOMPurify: { sanitize: value => value },
+  });
+  for (const script of document.querySelectorAll('script[src]')) {
+    const file = script.getAttribute('src');
+    if (file.startsWith('../../') || /^(diagram|code-highlight|chat-math)/.test(file)) continue;
+    const filename = join(directory, file);
+    vm.runInContext(readFileSync(filename, 'utf8'), ctx, { filename });
+  }
+  const refresh = () => receive(app.snapshot());
+  refresh();
+  return { document, refresh };
+}
+
+test('panel shows a single escaped question and confidence while streaming and removes it on revision', async t => {
+  const { app, turn } = await listening(t);
+  const text = 'How does <cache> work?';
+  await turn(text, 1);
+  const { document, refresh } = renderer('panel', app);
+  const label = () => document.querySelector('#messages .assistant .detected-question');
+  assert.ok(label());
+  assert.equal(label().querySelector('cache'), null);
+  assert.match(label().textContent, /How does <cache> work\?/);
+  assert.ok(label().textContent.includes(detectQuestion(text).confidence + '%'));
+  app.complete({ text: 'It stores previous results.' });
+  refresh();
+  for (const selector of ['#messages', '#transcript-lines']) {
+    const labels = document.querySelectorAll(selector + ' .detected-question');
+    assert.equal(labels.length, 1);
+    assert.equal(labels[0].querySelector('cache'), null);
+    assert.ok(labels[0].textContent.includes(text));
+  }
+  const message = app.chat().messages.at(-1);
+  message.detectedQuestion = 'What is caching?';
+  message.questionConfidence = 81;
+  refresh();
+  assert.match(label().textContent, /81%/);
+  assert.match(label().textContent, /What is caching/);
+  delete message.detectedQuestion;
+  delete message.questionConfidence;
+  refresh();
+  assert.equal(label(), null);
+  assert.equal(document.querySelector('#transcript-lines .detected-question'), null);
 });
 
 test('late ASR insertion keeps the classification of the chronologically latest utterance', async t => {

@@ -18,6 +18,39 @@ input[type="checkbox"] {
     border-color: var(--accent);
     background: var(--accent) url("checkbox-check.svg") center / 12px 12px no-repeat;
   }
+
+  /* Switches take effect immediately. Lists and bulk selection keep checkmarks. */
+  input[type="checkbox"][role="switch"] {
+    display: inline-flex;
+    align-items: center;
+    width: 36px;
+    height: 22px;
+    border: 0;
+    border-radius: 12px;
+    padding: 2px;
+    background: rgb(var(--ink) / .38);
+    box-shadow: inset 0 0 0 1px rgb(var(--ink) / .15);
+  }
+  input[role="switch"]::before {
+    content: "";
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 1px 3px #0004, 0 0 0 .5px #0001;
+  }
+  input[type="checkbox"][role="switch"]:checked { background: var(--accent); }
+  input[role="switch"]:checked::before {
+    transform: translateX(14px);
+    background: var(--accent-text);
+  }
+  input[role="switch"]:enabled { cursor: pointer; }
+  @media (prefers-reduced-motion: no-preference) {
+    input[role="switch"]::before { transition: transform 150ms ease-out, background-color 120ms; }
+  }
+  @media (prefers-contrast: more) {
+    input[type="checkbox"][role="switch"] { box-shadow: inset 0 0 0 1px currentColor; }
+  }
 }
 
 input[type="checkbox"]:focus-visible {

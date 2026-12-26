@@ -73,6 +73,29 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
     $('answer-nav').hidden = !count || !isCurrentView();
   }
 
+  // After scrolling by hand, the arrows should continue from the turn being read.
+  // Measure only at rest, and include each question in its answer's reading area.
+  function syncVisibleAnswer() {
+    if (!visible() || needsPosition || !scroller.clientHeight) return;
+    const replies = answers();
+    if (replies.length < 2) return;
+    const top = scroller.getBoundingClientRect().top;
+    const startOf = i => (questionFor(replies[i]) || replies[i]).getBoundingClientRect().top;
+    // A short answer aligned by the previous/next buttons still owns the counter.
+    if (replies[index] && Math.abs(startOf(index) - top - inset) < 1) return;
+    const readingLine = top + Math.min(scroller.clientHeight / 3, 80);
+    let low = 0, high = replies.length;
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (startOf(mid) <= readingLine) low = mid;
+      else high = mid;
+    }
+    if (index !== low) {
+      index = low;
+      renderAnswerNav();
+    }
+  }
+
   function showAnswer(answer) {
     if (!answer?.classList.contains('assistant')) return;
     ensureChatView();
@@ -113,6 +136,7 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
     scroller.scrollTo({ behavior: reduced ? 'instant' : 'smooth', top: scroller.scrollHeight });
   };
   scroller.addEventListener('scroll', updateMessageScroll);
+  scroller.addEventListener('scrollend', syncVisibleAnswer);
   list.addEventListener('load', layout, true);
   if (typeof ResizeObserver === 'function') {
     const observer = new ResizeObserver(layout);

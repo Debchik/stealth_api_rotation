@@ -33,11 +33,53 @@ function createPresentation(environment, parts) {
     renderTimer: undefined,
   });
 
+  // Stream identities stay out of saved messages, version history and provider requests.
+  const streams = new WeakMap();
+  let nextStream = 0;
+  let pendingChunk;
+
+  const visible = new WeakSet();
+
+  function streamEvent(channel, payload) {
+    const win = windowsState.win;
+    if (!lifecycleState.quitting && win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+
+  function startStream(message, index, list) {
+    const session = parts.sessions.active();
+    if (session?.[list]?.[index] !== message) return; // Private notes and internal OCR.
+    const streamId = ++nextStream;
+    streams.set(message, streamId);
+    streamEvent('answer-start', { sessionId: session.id, streamId, list, index });
+    return status => {
+      if (!streams.delete(message)) return;
+      if (pendingChunk?.message === message) pendingChunk = undefined;
+      streamEvent('answer-complete', { sessionId: session.id, streamId, list, index, status, length: message.text.length });
+    };
+  }
+
+  function streamText(message, index, list, offset) {
+    if (lifecycleState.quitting) return;
+    const session = parts.sessions.active();
+    if (session?.[list]?.[index] !== message) return;
+    if (!visible.has(message)) {
+      if (!message.text.trim()) return;
+      visible.add(message);
+      // First text also changes the loading state and first-paint measurement.
+      update();
+      return;
+    }
+    if (presentationState.renderTimer) return; // A full state or the pending slice covers this text.
+    pendingChunk = { session, list, index, message, offset };
+    presentationState.renderTimer = setTimeout(renderPendingState, 25);
+  }
+
   function presentMessage(message, session) {
     if (message.role !== 'assistant') return message;
     const { answerVersions: _versions, selectedAnswerVersion: _selected, ...answer } = selectedAnswer(message);
     const evaluation = answersState.evaluations?.get(selectedAnswer(message));
     if (evaluation && !answer.codeVersions?.[0]?.selected) answer.codeEvaluation = evaluation;
+    if (message.state === 'working' && streams.has(message)) answer.streamId = streams.get(message);
     if (typeof answer.error === 'string') {
       answer.error = parts.answers.answerError(answer.error, answer.provider || chatProvider(session));
     }
@@ -128,6 +170,17 @@ function createPresentation(environment, parts) {
     presentationState.renderTimer = null;
     if (lifecycleState.quitting) return;
     const available = target => target && !target.isDestroyed();
+    const delta = pendingChunk;
+    pendingChunk = undefined;
+    if (delta && available(windowsState.win)) {
+      const { session, list, index, message, offset } = delta;
+      if (session === parts.sessions.active() && session[list][index] === message && message.state === 'working') {
+        windowsState.win.webContents.send('answer-delta', {
+          sessionId: session.id, streamId: streams.get(message), list, index, offset, chunk: message.text.slice(offset),
+        });
+        return;
+      }
+    }
     if (available(windowsState.win)) parts.panelLayout.fitPanelControls();
 
     const { win, dashboard } = windowsState;
@@ -143,6 +196,7 @@ function createPresentation(environment, parts) {
   }
 
   function update() {
+    pendingChunk = undefined;
     if (lifecycleState.quitting) return;
     presentationState.renderTimer ||= setTimeout(renderPendingState, 25);
   }
@@ -157,6 +211,7 @@ function createPresentation(environment, parts) {
   }
 
   function cancelPendingUpdate() {
+    pendingChunk = undefined;
     clearTimeout(presentationState.renderTimer);
     presentationState.renderTimer = undefined;
   }
@@ -170,7 +225,7 @@ function createPresentation(environment, parts) {
   };
 
   return {
-    snapshot, update, report, panelControls, cancelPendingUpdate,
+    snapshot, update, startStream, streamText, report, panelControls, cancelPendingUpdate,
     ui, showMessage, actions,
   };
 }

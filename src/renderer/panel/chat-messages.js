@@ -1,5 +1,5 @@
 window.createArtemioChatMessages = function createChatMessages({
-  $, act, getLocale, getState, t, escape, markdown, providerName, imageThumbnail, imagePreview, codeBlocks, copyWithFeedback, copyIcon, onRender,
+  $, act, getLocale, getState, t, escape, markdown, renderStream, providerName, imageThumbnail, imagePreview, codeBlocks, copyWithFeedback, copyIcon, onRender,
 }) {
   const { modeName, count, renderMessage, chatMessageText } = ArtemioI18n;
   const container = $('messages');
@@ -8,10 +8,13 @@ window.createArtemioChatMessages = function createChatMessages({
   let destination;
 
   function updateMemoryCounter() {
-    const length = body.value.trim().length;
-    $('memory-count').textContent = length + ' / 1200';
-    $('memory-count').classList.toggle('over-limit', length > 1200);
-    $('memory-save').disabled = !length || length > 1200;
+    window.ArtemioControls.updateNoteLength(body, $('memory-count'), $('memory-limit'), $('memory-save'));
+  }
+
+  function copyableText(message) {
+    if (message.role !== 'assistant') return message.text;
+    const { text, choices } = ArtemioAnswerVoice.answerParts(message.text);
+    return choices.length ? [text, ...choices.map((choice, index) => (index + 1) + '. ' + choice)].filter(Boolean).join('\n') : message.text;
   }
 
   function openMemory(state, index) {
@@ -21,40 +24,45 @@ window.createArtemioChatMessages = function createChatMessages({
       ? selection.toString().trim() : '';
     const profile = state.materialProfiles.find(p => p.id === state.materialProfileId);
     destination = { sessionId: state.session.id, profileId: profile.id };
-    $('memory-title').textContent = t('Save to “{name}”', { name: profile.name });
+    $('memory-title').textContent = t('Save to the knowledge base for “{name}”', { name: profile.name });
     $('memory-name').value = '';
     $('memory-error').textContent = '';
-    body.value = selected || state.session.messages[index].text;
+    body.value = selected || copyableText(state.session.messages[index]);
     updateMemoryCounter();
     memory.showModal();
     body.focus();
   }
-  body.oninput = updateMemoryCounter;
+  body.oninput = () => {
+    $('memory-error').textContent = '';
+    updateMemoryCounter();
+  };
   $('memory-cancel').onclick = () => memory.close();
   memory.onclose = () => {
     destination = undefined;
+    body.readOnly = $('memory-name').readOnly = false;
     body.value = $('memory-name').value = '';
   };
   $('memory-form').onsubmit = async event => {
     event.preventDefault();
     if (!destination || $('memory-save').disabled) return;
     const target = destination;
-    $('memory-save').disabled = true;
+    body.readOnly = $('memory-name').readOnly = $('memory-save').disabled = true;
     const result = await act('save-memory', { ...target, name: $('memory-name').value, text: body.value });
     if (target !== destination) return;
     if (result.ok) memory.close();
     else {
+      body.readOnly = $('memory-name').readOnly = false;
       $('memory-error').textContent = result.error;
       updateMemoryCounter();
     }
   };
-  let displayedSession, messagesKey = '', timingPopup;
+  let displayedSession, messagesKey = '', popup;
 
-  function closeTiming() {
-    if (timingPopup?.isConnected) timingPopup.hidePopover();
-    timingPopup = undefined;
+  function closePopup() {
+    if (popup?.isConnected) popup.hidePopover();
+    popup = undefined;
   }
-  $('content').addEventListener('scroll', closeTiming);
+  $('content').addEventListener('scroll', closePopup);
 
   function messageImages(message) {
     return message?.images?.length ? message.images : message?.image ? [{ preview: message.image, source: 'screen' }] : [];
@@ -126,7 +134,7 @@ window.createArtemioChatMessages = function createChatMessages({
       const title = t('Copy response');
       buttons.push(`<button class="response-copy" data-copy="${index}" title="${title}" aria-label="${title}">${copyIcon}</button>`);
       if (message.state === 'completed') {
-        const label = escape(t('Save to profile memory…'));
+        const label = escape(t('Save to knowledge base…'));
         const icon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"/></svg>';
         buttons.push(`<button type="button" class="response-memory" data-remember="${index}" title="${label}" aria-label="${label}" aria-haspopup="dialog">${icon}</button>`);
       }
@@ -138,9 +146,14 @@ window.createArtemioChatMessages = function createChatMessages({
     }
     if (retry) {
       const title = t('Response actions');
-      const menu = `<summary aria-label="${title}" title="${title}">···</summary>`;
-      const button = `<button type="button" data-retry="${index}">${t('Retry request')}</button>`;
-      buttons.push(`<details class="response-more">${menu}${button}</details>`);
+      const id = 'response-actions-' + index;
+      buttons.push(`<div class="response-more">
+        <button type="button" popovertarget="${id}" aria-label="${title}" title="${title}">···</button>
+        <div id="${id}" popover="auto" role="group" aria-label="${title}">
+          <button type="button" data-retry="${index}">${t('Retry request')}</button>
+          <button type="button" data-fulfill="${index}">${t('Fulfill request anyway')}</button>
+        </div>
+      </div>`);
     }
     buttons.push(responseProvider(message, index));
     return `<div class="response-actions">${buttons.join('')}</div>`;
@@ -151,9 +164,13 @@ window.createArtemioChatMessages = function createChatMessages({
     const pending = state === 'working';
     const stopped = state === 'failed' || state === 'interrupted';
     let body = '';
-    if (text) body = markdown(text, pending);
+    if (pending && text && message.streamId && renderStream) body = '';
+    else if (text) body = markdown(ArtemioAnswerVoice.answerParts(text, pending).text, pending);
     else if (!pending && !stopped) body = `<p>${t('Nothing to add right now.')}</p>`;
-    const content = `<div class="markdown">${body}</div>`;
+    const detection = message.detectedQuestion && Number.isInteger(message.questionConfidence)
+      ? '<div class="detected-question"><strong>' + escape(t('Question · {score}% confidence', { score: message.questionConfidence })) +
+        '</strong> ' + escape(message.detectedQuestion) + '</div>' : '';
+    const content = detection + `<div class="markdown">${body}</div>`;
     if (pending) return content;
     let notice = '';
     if (stopped) {
@@ -198,7 +215,7 @@ window.createArtemioChatMessages = function createChatMessages({
 
     if (context?.knowledgeSources?.length) {
       const sources = context.knowledgeSources.map(({ id, name, number, memory }) => {
-        const label = t(memory ? '[{id}] {name} · profile memory' : '[{id}] {name} · excerpt {number}', { id, name, number });
+        const label = t(memory ? '[{id}] {name} · note' : '[{id}] {name} · excerpt {number}', { id, name, number });
         return `<li>${escape(label)}</li>`;
       });
       const heading = `<summary>${t('Knowledge base sources')}</summary>`;
@@ -218,7 +235,7 @@ window.createArtemioChatMessages = function createChatMessages({
 
   function updateResponseControls(article, replacement) {
     // The Markdown subtree owns selection, scroll and code controls across updates.
-    for (const selector of ['.message-state', '.response-actions', '.code-evaluation']) {
+    for (const selector of ['.message-state', '.response-actions', '.response-choices', '.code-evaluation']) {
       const current = article.querySelector(selector);
       const incoming = replacement.querySelector(selector);
       current?.remove();
@@ -275,11 +292,42 @@ window.createArtemioChatMessages = function createChatMessages({
     holder.innerHTML = assistantMarkup(message, index, options.retry, options.voice);
     if (message.state === 'completed') {
       if (message.codeEvaluation) holder.append(evaluationView(message.codeEvaluation));
+      const choices = ArtemioAnswerVoice.validSuggestions(message.suggestions)
+        ? message.suggestions : ArtemioAnswerVoice.answerParts(message.text || '').choices;
+      if (choices.length) {
+        const group = document.createElement('div');
+        group.className = 'response-choices';
+        choices.forEach((value, slot) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'response-choice';
+          button.textContent = (slot + 1) + '. ' + value;
+          button.title = (getState().linux || getState().windows ? 'Alt+' : 'Ctrl+') + (slot + 1);
+          button.onclick = () => {
+            const s = getState();
+            if (s.session.id === options.sessionId && !s.busy && !s.requesting && s.connected && !s.live) {
+              return act('ask', { kind: 'assist', fromAnswer: true, text: value });
+            }
+          };
+          group.appendChild(button);
+        });
+        holder.appendChild(group);
+      }
     }
     const current = article.querySelector('.markdown');
     const incoming = holder.querySelector('.markdown');
+    if (message.state === 'working' && message.text && message.streamId && renderStream) {
+      if (!current) article.replaceChildren(...holder.childNodes);
+      else {
+        updateResponseControls(article, holder);
+        const detection = holder.querySelector('.detected-question');
+        if (detection && !article.querySelector('.detected-question')) current.before(detection);
+      }
+      renderStream(current || incoming, ArtemioAnswerVoice.answerParts(message.text, true).text, message.streamId);
+      return;
+    }
     const key = options.locale + '\n' + incoming.innerHTML;
-    const changed = codeBlocks.prepare(article, incoming, key, options.sessionId, index, message, current !== null);
+    const changed = codeBlocks.prepare(article, incoming, key, options.sessionId, index, message, current !== null && !current.querySelector('.stream-tail'));
     if (changed) window.renderArtemioMath?.(incoming);
     if (!current) {
       article.replaceChildren(...holder.childNodes);
@@ -289,6 +337,12 @@ window.createArtemioChatMessages = function createChatMessages({
     const after = holder.querySelector('.response-version-count');
     const switched = before && after && before.textContent !== after.textContent;
     const focus = article.contains(document.activeElement) ? document.activeElement.dataset.answerVersionStep : undefined;
+    const beforeQuestion = article.querySelector('.detected-question');
+    const nextQuestion = holder.querySelector('.detected-question');
+    if (beforeQuestion?.textContent !== nextQuestion?.textContent) {
+      beforeQuestion?.remove();
+      if (nextQuestion) current.before(nextQuestion);
+    }
     if (changed) current.replaceChildren(...incoming.childNodes);
     updateResponseControls(article, holder);
     if (switched) restoreVersionFocus(after.parentElement, focus);
@@ -340,20 +394,25 @@ window.createArtemioChatMessages = function createChatMessages({
     const state = getState();
     const remember = event.target.closest('#messages > .message.assistant > .response-actions > [data-remember]');
     if (remember) return openMemory(state, Number(remember.dataset.remember));
-    const provider = event.target.closest('#messages > .message.assistant > .response-actions > [data-timing]');
-    if (provider) {
-      const popup = provider.nextElementSibling;
-      if (!popup.hasChildNodes()) {
-        popup.innerHTML = timingContent(state.session.messages[Number(provider.dataset.timing)], popup.id);
-        popup.onbeforetoggle = event => { timingPopup = event.newState === 'open' ? popup : undefined; };
+    const trigger = event.target.closest('#messages > .message.assistant > .response-actions > [data-timing], ' +
+      '#messages > .message.assistant > .response-actions > .response-more > [popovertarget]');
+    if (trigger) {
+      const target = trigger.nextElementSibling;
+      if (trigger.hasAttribute('data-timing') && !target.hasChildNodes()) {
+        target.innerHTML = timingContent(state.session.messages[Number(trigger.dataset.timing)], target.id);
       }
+      target.onbeforetoggle = event => { popup = event.newState === 'open' ? target : undefined; };
       return;
     }
     if (codeBlocks.openFor(event.target.closest('.code-language-button'))) return;
-    const retry = event.target.closest('#messages > .message.assistant > .response-actions > .response-more > [data-retry]');
+    const retry = event.target.closest('#messages > .message.assistant > .response-actions > .response-more > [popover] > button');
     if (retry) {
-      retry.closest('details').open = false;
-      return act('retry', { sessionId: state.session.id, messageIndex: Number(retry.dataset.retry) });
+      closePopup();
+      const { fulfill } = retry.dataset;
+      return act('retry', {
+        sessionId: displayedSession, messageIndex: Number(fulfill ?? retry.dataset.retry),
+        ...(fulfill !== undefined && { fulfill: true }),
+      });
     }
     const version = event.target.closest('[data-answer-version-step]');
     if (version && !version.disabled) return act('select-answer-version', {
@@ -371,8 +430,30 @@ window.createArtemioChatMessages = function createChatMessages({
     const copyCode = codeBlocks.copyFor(event.target.closest('.code-copy'));
     if (copyCode) return copyCode;
     const button = event.target.closest('[data-copy]');
-    if (button) return copyWithFeedback(button, state.session.messages[Number(button.dataset.copy)].text, 'Copy response', 'Response copied');
+    if (button) return copyWithFeedback(button, copyableText(state.session.messages[Number(button.dataset.copy)]), 'Copy response', 'Response copied');
   };
 
-  return { render, closeTiming, get timingOpen() { return !!timingPopup?.isConnected; } };
+  function choiceShortcut(event) {
+    const useAlt = getState()?.windows || getState()?.linux;
+    if (event.repeat || event.metaKey || event.shiftKey || (useAlt ? !event.altKey || event.ctrlKey : !event.ctrlKey || event.altKey)) return;
+    if (event.target?.closest?.('input,textarea,select,[contenteditable],dialog')) return;
+    const slot = /^(?:Digit|Numpad)?([1-9])$/.exec(event.code || event.key)?.[1];
+    if (!slot) return;
+    const choice = container.lastElementChild?.querySelectorAll('.response-choice')[Number(slot) - 1];
+    if (choice && !choice.disabled) { event.preventDefault(); choice.click(); }
+  }
+
+  function renderDelta(snapshot, index) {
+    const article = container.children[index];
+    if (!article) return render(snapshot);
+    const message = snapshot.session.messages[index];
+    messagesKey = '';
+    delete article.dataset.signature;
+    const body = article.querySelector('.markdown');
+    if (renderStream && body) renderStream(body, ArtemioAnswerVoice.answerParts(message.text, true).text, message.streamId);
+    else renderResponse(article, message, index, { locale: getLocale(), sessionId: snapshot.session.id });
+    onRender(snapshot.session);
+  }
+
+  return { render, renderDelta, choiceShortcut, closePopup, get popupOpen() { return !!popup?.isConnected; } };
 };

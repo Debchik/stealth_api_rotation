@@ -23,7 +23,7 @@ test('preload keeps its channel allowlist and passes only the payload to each li
     searchFileMentions: ['file-mention-search', null],
   };
   const events = {
-    onState: 'state', onCommand: 'command', onNavigate: 'navigate', onScroll: 'scroll',
+    onState: 'state', onAnswerStart: 'answer-start', onAnswerDelta: 'answer-delta', onAnswerComplete: 'answer-complete', onCommand: 'command', onNavigate: 'navigate', onScroll: 'scroll',
     onShortcutModifiers: 'shortcut-modifiers', onLevel: 'level', onAudioCheck: 'audio-check',
     onFileMentionResults: 'file-mention-results',
   };

@@ -23,6 +23,43 @@ function markdown(text, working = false) {
     walkTokens(token) { if (token.type === 'code') token.artemioCodeIndex = codeIndex++; },
   }), { FORBID_TAGS: ['img', 'iframe', 'style', 'form', 'input'] });
 }
+// Freeze complete blocks and only reparse the open suffix. Final state always
+// runs the full renderer to resolve cross-block references, lists and controls.
+const streamBlocks = new WeakMap();
+function renderStream(body, text, identity) {
+  let live = streamBlocks.get(body);
+  if (!live || live.identity !== identity || live.locale !== locale || live.offset > text.length || live.tail.parentNode !== body) {
+    const tail = document.createElement('div');
+    tail.className = 'stream-tail';
+    body.replaceChildren(tail);
+    live = { identity, locale, tail, offset: 0 };
+    streamBlocks.set(body, live);
+  }
+  let rest = text.slice(live.offset);
+  let split = 0;
+  // A blank line can be part of a list, a quote, or an unfinished fence.
+  // Freeze only complete top-level tokens followed by another real block.
+  // Raw token lengths need to agree with the stream before advancing offset.
+  if (/\n[ \t]*\n/.test(rest) && !rest.includes('\r') && !/^ {0,3}\$\$/m.test(rest)) {
+    const tokens = marked.lexer(rest);
+    const open = tokens.findLastIndex(token => token.type !== 'space');
+    for (let i = 0; i < open; i++) {
+      if (!rest.startsWith(tokens[i].raw, split)) break;
+      split += tokens[i].raw.length;
+    }
+  }
+  const { tail } = live;
+  if (split) {
+    const stable = document.createElement('div');
+    stable.innerHTML = markdown(rest.slice(0, split), true);
+    window.renderArtemioMath?.(stable);
+    tail.before(...stable.childNodes);
+    live.offset += split;
+    rest = rest.slice(split);
+  }
+  tail.innerHTML = rest ? markdown(rest, true) : '';
+}
+
 async function act(name, value) {
   if (name === 'dismiss-error') renderProblem('');
   try { return await window.artemio.action(name, value); }
@@ -67,19 +104,37 @@ async function copyText(text) {
 function providerName(id) {
   return t(state?.providers?.find(provider => provider.id === id)?.name || ({ codex: 'Codex', claude: 'Claude Code' })[id] || id || 'Codex');
 }
-function showView(view) {
+
+function updateChatActions(s) {
+  if (currentView !== 'chat') return;
+  const disabled = !!(s.busy || s.requesting || s.capturing || !s.connected || s.live);
+  for (const button of $('messages').querySelectorAll('.response-choices > button, .code-action, .code-explain')) {
+    if (button.disabled !== disabled) button.disabled = disabled;
+  }
+}
+
+// All three views share one scroll container. Only tab switches resume reading.
+const readingPositions = new Map();
+function showView(view, resume = false) {
   const name = view === 'notes' ? 'transcript' : view;
+  const content = $('content');
+  if (name !== currentView) {
+    readingPositions.set(currentView, content.scrollTop);
+  } else if (resume) return;
   if (name !== 'transcript' && explanationDialog.open) explanationDialog.close();
   if (name !== 'chat') {
     chatSearch.close();
-    chatMessages.closeTiming();
+    chatMessages.closePopup();
   }
-  if(currentView!==name) $('content').scrollTop=0;
+  const saved = resume ? readingPositions.get(name) : undefined;
+  if (currentView !== name) content.scrollTop = 0;
   currentView = name;
   changeClickRegion(false);
   const panels = document.querySelectorAll('.view');
   for (const panel of panels) panel.hidden = panel.id !== currentView;
   if (state) {
+    renderQuickActions(state);
+    updateChatActions(state);
     assistantWave.render(state);
     projectFolders.render(state, currentView);
   }
@@ -90,7 +145,12 @@ function showView(view) {
   }
   imagePreview.close(false);
   codeBlocks.close();
-  if(name==='chat') chatViewport.followLatestMessage(); else chatViewport.updateMessageScroll();
+  if (saved !== undefined) {
+    chatViewport.cancelFollow();
+    content.scrollTop = saved;
+  }
+  if (name === 'chat' && saved === undefined) chatViewport.followLatestMessage();
+  else chatViewport.updateMessageScroll();
   if (view === 'notes') $('session-notes-title').scrollIntoView?.({ block: 'nearest' });
   chatViewport.renderAnswerNav();
 }
@@ -117,6 +177,73 @@ function setShortcutBadge(id, shortcut) {
   const keyLabel = key.toLowerCase() === 'enter' ? '↩' : key;
   badge.textContent = modifiers + keyLabel;
 }
+const quickBar = $('quick-actions');
+const previousActions = $('quick-previous');
+const nextActions = $('quick-next');
+
+function updateQuickScroll() {
+  if (quickBar.hidden) return;
+  // Measure against the full strip so showing the arrows can't cause overflow by itself.
+  $('quick-scroll').hidden = quickBar.scrollWidth <= quickBar.parentElement.clientWidth;
+  previousActions.disabled = quickBar.scrollLeft < 1;
+  nextActions.disabled = quickBar.scrollLeft + quickBar.clientWidth >= quickBar.scrollWidth - 1;
+}
+
+const quickResize = typeof ResizeObserver === 'function' && new ResizeObserver(updateQuickScroll);
+if (quickResize) quickResize.observe(quickBar);
+quickBar.addEventListener('scroll', updateQuickScroll);
+function scrollActions(direction) {
+  // Prefer one button of overlap, but keep moving even in the shortest layout.
+  const overlap = Math.max(...Array.from(quickBar.children, button => button.offsetWidth));
+  quickBar.scrollBy({ left: direction * Math.max(quickBar.clientWidth * .7, quickBar.clientWidth - overlap) });
+}
+previousActions.onclick = () => scrollActions(-1);
+nextActions.onclick = () => scrollActions(1);
+quickBar.onkeydown = event => {
+  if (event.isComposing || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+  const target = {
+    ArrowLeft: event.target.previousElementSibling, ArrowRight: event.target.nextElementSibling,
+    Home: quickBar.firstElementChild, End: quickBar.lastElementChild,
+  }[event.key];
+  if (!target || target.disabled) return;
+  event.preventDefault();
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+};
+
+function renderQuickActions(s) {
+  const bar = quickBar;
+  bar.hidden = currentView !== 'chat' || s.compact || !!s.live ||
+    !(s.sessionRunning || s.session.messages.length) || !s.quickReplyDefaults?.length;
+  if (bar.hidden) return;
+  const disabled = !s.connected || s.busy || s.requesting || s.capturing || s.audioBusy;
+  s.quickReplyDefaults.forEach((defaultPrompt, index) => {
+    let button = bar.children[index];
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.quickReply = String(index);
+      const badge = document.createElement('kbd');
+      badge.id = 'action-key-' + index;
+      button.append(document.createElement('span'), badge);
+      button.onclick = () => {
+        if (!button.disabled) return act('quick-reply', index);
+      };
+      bar.appendChild(button);
+      if (quickResize) quickResize.observe(button);
+    }
+    const mode = s.modes?.find(mode => mode.id === s.modeId);
+    const local = mode?.quickActions?.[index];
+    const custom = local?.prompt || s.preferences.quickReplies?.[index]?.trim();
+    const label = local?.label || window.ArtemioControls.quickActionLabel(t, index, custom, s.modeActions?.[index]);
+    const files = s.quickReplyAttachments?.[index] || [];
+    button.disabled = !!disabled;
+    button.firstElementChild.textContent = label + (files.length ? ' +' + files.length : '');
+    button.title = [custom || s.modeActions?.[index]?.prompt || defaultPrompt, ...files.map(file => file.name)].join('\n');
+    setShortcutBadge('action-key-' + index, s.preferences.shortcuts?.['quickReply' + (index + 1)]);
+  });
+}
+
 function renderReplyPace(s) {
   const button = $('reply-pace-toggle');
   const pace = s.preferences.replyPace || 'off';
@@ -174,6 +301,7 @@ function renderModel(s, provider, target) {
   }
   const toggle = $('model-toggle');
   toggle.title = sections.filter(Boolean).join(' · ');
+  toggle.setAttribute('aria-label', toggle.title);
   toggle.disabled = s.busy || s.requesting || !models.length;
 }
 
@@ -236,7 +364,6 @@ function renderRequestPreview(s) {
 function renderComposer(s) {
   renderRequestPreview(s);
   const send = $('send');
-  const commandSend = $('command-send');
   const commandStop = $('command-stop');
   const { assist, screenshot } = s.preferences.shortcuts || {};
   const paused = (s.requesting && s.live?.phase !== 'connected') || s.capturing || importingFiles;
@@ -248,8 +375,6 @@ function renderComposer(s) {
   $('send-icon').toggleAttribute('hidden', !!stopLabel);
   $('stop-icon').toggleAttribute('hidden', !stopLabel);
   labelButton(send, t(stopLabel || (liveFiles ? 'Send files to GPT Live' : 'Send')));
-  commandSend.hidden = !!stopLabel;
-  commandSend.disabled = !canSend;
   commandStop.hidden = !stopLabel;
   if (stopLabel) commandStop.querySelector('span').textContent = t(stopLabel);
   const progress = $('answer-progress');
@@ -263,11 +388,9 @@ function renderComposer(s) {
 
   const withShortcut = (label, key) => t(label) + (key ? ' · ' + formatShortcut(key, s).replaceAll('+', '–') : '');
   const liveAction = liveFiles ? 'Send files to GPT Live' : 'End Live and send as text';
-  commandSend.title = withShortcut(s.live ? liveAction : 'Send message, attached files and new speech', assist);
-  if (!stopLabel) send.title = commandSend.title;
+  if (!stopLabel) send.title = withShortcut(s.live ? liveAction : 'Send message, attached files and new speech', assist);
   const canadian = !s.windows && !s.linux && screenshot === "Control+Alt+'";
   $('screen').title = withShortcut('Attach screenshot', screenshot) + (canadian ? ' ' + t('(è on Canadian–CSA)') : '');
-  setShortcutBadge('send-key', assist);
   setShortcutBadge('screen-key', screenshot);
 }
 
@@ -288,12 +411,15 @@ function render(s) {
   const expanding = state?.compact && !s.compact;
   const collapsing = state?.compact === false && s.compact;
   if (state?.session?.id !== s.session?.id) {
+    readingPositions.clear();
+    $('content').scrollTop = 0;
     setNotesExpanded(false);
     currentTranscriptEntry = undefined;
     expandedTranscriptReplies.clear();
     pendingExplanation = undefined;
     if (explanationDialog.open) explanationDialog.close();
   }
+  if (state?.session?.messages.length !== s.session.messages.length) readingPositions.delete('chat');
   restoreDraft(s.session);
   state = s;
   document.body.toggleAttribute('inert', !!s.interactionLocked);
@@ -304,7 +430,7 @@ function render(s) {
   projectFolders.render(s, currentView);
   if (s.compact) {
     chatSearch.close();
-    chatMessages.closeTiming();
+    chatMessages.closePopup();
     codeBlocks.close();
     if (explanationDialog.open) explanationDialog.close();
   }
@@ -329,6 +455,7 @@ function render(s) {
   renderModel(s, provider, target);
   renderComposer(s);
   $('active-mode').textContent=modeName(t,s.modes?.find(m=>m.id===s.modeId))+(s.preferences.transcribeMode?' · '+t('Transcribe'):'');
+  labelButton($('mode-toggle'), t('Choose mode') + ' · ' + $('active-mode').textContent);
   const materialsName = s.materialProfiles?.find(profile => profile.id === s.materialProfileId)?.name ?? t('Global');
   const materialsButton = $('materials-toggle');
   $('active-material-profile').textContent = materialsName;
@@ -345,9 +472,11 @@ function render(s) {
     action.disabled = sending || !s.connected;
   }
   $('mode-toggle').disabled = sending;
+  renderQuickActions(s);
   renderNotes(s);
   renderAttachments(s.attachments || []);
   chatMessages.render(s);
+  updateChatActions(s);
   assistantWave.render(s);
   renderTranscript(s);
   codeBlocks.renderDialog(languageChanged);
@@ -463,13 +592,28 @@ function trimTranscriptPreview(body, text) {
 
 function renderTranscriptReply(reply, message, { inline = true } = {}) {
   const { state, transcriptEntry } = message;
-  const text = message.text?.trim() || '';
+  const content = ArtemioAnswerVoice.answerParts(message.text || '', state === 'working').text.trim();
   const stopped = state === 'failed' || state === 'interrupted';
   const showFull = !inline || expandedTranscriptReplies.has(transcriptEntry);
-  const key = JSON.stringify([locale, transcriptEntry, state, stopped ? message.error : text, showFull]);
+  // A collapsed preview only needs the beginning, with room for closing
+  // delimiters. Reconcile all Markdown when expanded or completed.
+  const text = state === 'working' && !showFull ? content.slice(0, 2048) : content;
+  const key = JSON.stringify([locale, transcriptEntry, state, stopped ? message.error : text, showFull,
+    message.detectedQuestion, message.questionConfidence]);
   if (reply.dataset.renderKey === key) return;
 
   const body = reply.querySelector('.markdown');
+  if (inline) {
+    let label = reply.querySelector('.detected-question');
+    if (message.detectedQuestion && Number.isInteger(message.questionConfidence)) {
+      if (!label) {
+        label = document.createElement('div');
+        label.className = 'detected-question';
+        body.before(label);
+      }
+      label.textContent = t('Question · {score}% confidence', { score: message.questionConfidence }) + ' · ' + message.detectedQuestion;
+    } else label?.remove();
+  }
   let expandable = false;
   if (!inline && state === 'working' && !text) {
     body.innerHTML = `${escape(t('Generating explanation'))}<span class="explanation-dots">…</span>`;
@@ -481,7 +625,8 @@ function renderTranscriptReply(reply, message, { inline = true } = {}) {
     }[state];
     body.textContent = stopped ? renderMessage(t, message.error || status) : t(status || 'Nothing to add right now.');
   } else {
-    body.innerHTML = markdown(text, state === 'working');
+    if (state === 'working' && (!inline || showFull)) renderStream(body, text, message.streamId);
+    else body.innerHTML = markdown(text, state === 'working');
     if (inline) {
       const plain = body.textContent.trimEnd();
       expandable = plain.length > transcriptPreviewLimit;
@@ -642,7 +787,7 @@ const codeBlocks = window.createArtemioCodeBlockControls({
 
 const chatMessages = window.createArtemioChatMessages({
   $, act, getLocale: () => locale, getState: () => state, t: (key, values) => t(key, values),
-  escape, markdown, providerName, imageThumbnail, imagePreview, codeBlocks, copyWithFeedback, copyIcon,
+  escape, markdown, renderStream, providerName, imageThumbnail, imagePreview, codeBlocks, copyWithFeedback, copyIcon,
   onRender: session => {
     chatViewport.renderTurn(session);
     chatSearch.update();
@@ -683,8 +828,9 @@ bindActions(act, {
   'dismiss-error': 'dismiss-error',
   'download-speech-model': 'download-speech-model',
 });
+window.ArtemioControls.bindNavigation(document.querySelector('.view-switch'));
 for (const tab of document.querySelectorAll('[data-view]')) {
-  tab.onclick = () => showView(tab.dataset.view);
+  tab.onclick = () => showView(tab.dataset.view, true);
 }
 $('compact-toggle').onclick = () => act('compact', state?.compact === false);
 $('open-dashboard').onclick = () => {
@@ -991,7 +1137,9 @@ document.addEventListener('keydown', event => {
   if (outgoingDialog.open || event.isComposing || imagePreview.active || codeBlocks.open || $('audio-check-dialog').open || explanationDialog.open) return;
   if (currentView === 'chat' && !state?.compact && $('quick-settings').hidden) {
     if ($('chat-search').hidden && codeBlocks.runShortcut(event)) return;
+    chatMessages.choiceShortcut(event);
   }
+  if (event.key === 'Escape' && chatMessages.popupOpen) return;
   if (event.key === 'Escape' && quickSettings.cancelDisplayPreview()) return;
   if (event.key === 'Escape' && !$('quick-settings').hidden) {
     event.preventDefault();
@@ -1111,6 +1259,38 @@ function scrollContent(top) {
 }
 window.artemio.onScroll?.(scrollContent);
 window.artemio.onState(render);
+// A full state can also arrive on reload, between these lifecycle events.
+let streamBoundary;
+window.artemio.onAnswerStart?.(event => { streamBoundary = { ...event, closed: false }; });
+window.artemio.onAnswerComplete?.(event => {
+  if (!streamBoundary || event.streamId >= streamBoundary.streamId) streamBoundary = { ...event, closed: true };
+});
+window.artemio.onAnswerDelta?.(({ sessionId, streamId, list, index, offset, chunk }) => {
+  if (streamBoundary && (streamId < streamBoundary.streamId || (streamId === streamBoundary.streamId && streamBoundary.closed))) return;
+  const session = state?.session;
+  if (session?.id !== sessionId || !['messages', 'transcriptReplies'].includes(list)) return;
+  const message = session[list]?.[index];
+  if (message?.state !== 'working' || message.streamId !== streamId) return;
+  // A concurrent snapshot may already include some or all of a batched delta.
+  if (message.text.length < offset) {
+    const before = state;
+    void window.artemio.snapshot().then(s => { if (before === state && s.session?.id === sessionId) render(s); });
+    return;
+  }
+  const tail = chunk.slice(message.text.length - offset);
+  if (!tail) return;
+  const updated = session[list].slice();
+  updated[index] = { ...message, text: message.text + tail };
+  state = { ...state, session: { ...session, [list]: updated } };
+  if (list === 'messages') chatMessages.renderDelta(state, index);
+  if (list === 'transcriptReplies') renderExplanation();
+  else if (message.transcriptEntry) {
+    const rowIndex = session.transcriptGroups.findIndex(line => line.keys.includes(message.transcriptEntry));
+    const reply = $('transcript-lines').children[rowIndex]?.querySelector('.transcript-reply');
+    if (reply && !reply.hidden) renderTranscriptReply(reply, updated[index]);
+  }
+  chatViewport.updateMessageScroll();
+});
 window.artemio.onLevel(level => {
   recordingView.onLevel(level);
   assistantWave.onLevel(level);

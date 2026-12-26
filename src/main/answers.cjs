@@ -383,6 +383,7 @@ function createAnswers(environment, parts) {
       target = activeAnswer = { messages, index, chatTurn, codeTask: options.codeTask, suggestions, brief, timing, started: performance.now(),
         notesRequest: kind === 'notes' ? prepared : undefined,
         canRestart: !options.codeTask && available && !brief && chatTurn && conversational(kind) };
+      target.completeStream = parts.presentation.startStream(answer, index, chatTurn ? 'messages' : 'transcriptReplies');
       if (canSpeakAnswers() && !['notes', 'recap', 'email'].includes(kind)) {
         target.voice = createSentenceStream(text => {
           const audio = recordingState.audio;
@@ -407,6 +408,7 @@ function createAnswers(environment, parts) {
           stopAnswerVoice();
           activeAnswer = undefined;
         }
+        target.completeStream?.('failed');
         finishAnswer(messages, index, 'failed', error);
         throw withNotice(e, error);
       }
@@ -827,10 +829,11 @@ function createAnswers(environment, parts) {
         }
       }
       if (!transcription && target.text.length > offset) {
+        const list = activeAnswer.chatTurn ? 'messages' : 'transcriptReplies';
         if (activeAnswer.voice) activeAnswer.voice(target.text.slice(offset));
+        parts.presentation.streamText(target, activeAnswer.index, list, offset);
       }
     }
-    if (!transcription && (target || complete)) parts.presentation.update();
   }
 
   function bindProviderEvents() {
@@ -888,6 +891,7 @@ function createAnswers(environment, parts) {
       const s = parts.sessions.active();
       const status = turn?.status || 'failed';
       const error = status === 'failed' || turn?.error ? answerError(turn?.error, messages[index]?.provider) : undefined;
+      target.completeStream?.(status);
       const a = finishAnswer(messages, index, status, error);
       const finishedAnswer = a?.state === 'completed';
       if (finishedAnswer) {
@@ -935,6 +939,7 @@ function createAnswers(environment, parts) {
       if (answersState.busy) {
         answersState.busy = false;
         if (activeAnswer) {
+          activeAnswer.completeStream?.('failed');
           const { messages, index, notesRequest } = activeAnswer;
           activeAnswer = undefined;
           const error = errorNotice(message, answerFailure());

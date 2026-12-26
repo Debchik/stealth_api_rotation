@@ -5,19 +5,26 @@ window.createArtemioRecordingView = function createRecordingView({ $, t, getLoca
   const sessionButton = $('session-toggle');
   const microphone = $('me-meter');
   const computer = $('pc-meter');
+  const elapsed = $('session-elapsed');
+  let clock;
   const lastSignal = new Map([['Me', 0], ['Computer', 0]]);
   const threshold = 0.032;
   const recentMs = 1800;
 
-  function listenTitle(snapshot, now) {
+  function durationLabel(snapshot, now) {
+    const active = snapshot.listening && snapshot.captureStartedAt ? now - snapshot.captureStartedAt : 0;
+    const seconds = Math.max(0, Math.floor(((snapshot.session?.listenedMs || 0) + active) / 1000));
+    const pad = n => String(n).padStart(2, '0');
+    const hours = Math.floor(seconds / 3600);
+    return (hours ? hours + ':' : '') + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60);
+  }
+
+  function listenTitle(snapshot, duration) {
     if (!snapshot.listening) {
       const shortcut = snapshot.preferences?.shortcuts?.listen;
       const title = t('Listen');
       return shortcut ? title + ' · ' + formatShortcut(shortcut, snapshot).replaceAll('+', '–') : title;
     }
-    const elapsed = (snapshot.session.listenedMs || 0) + now - (snapshot.captureStartedAt || now);
-    const seconds = Math.max(0, Math.floor(elapsed / 1000));
-    const duration = [Math.floor(seconds / 60), String(seconds % 60).padStart(2, '0')].join(':');
     return t('Listening · {duration} · click to pause', { duration });
   }
 
@@ -51,7 +58,10 @@ window.createArtemioRecordingView = function createRecordingView({ $, t, getLoca
     parts.push(snapshot.audioProcessingStatus);
     const text = parts.filter(Boolean).join(' · ');
     if ($('capture-status').textContent !== text) $('capture-status').textContent = text;
-    listen.title = listenTitle(snapshot, now);
+    const duration = durationLabel(snapshot, now);
+    if (elapsed.textContent !== duration) elapsed.textContent = duration;
+    const title = listenTitle(snapshot, duration);
+    if (listen.title !== title) listen.title = title;
   }
 
   function render(snapshot) {
@@ -63,7 +73,16 @@ window.createArtemioRecordingView = function createRecordingView({ $, t, getLoca
     sessionButton.title = shortcut ? sessionText + ' · ' + shortcut : sessionText;
     setPressed(sessionButton, Boolean(sessionRunning && !resume), $('session-play'), $('session-stop'));
     sessionButton.querySelector('span').textContent = sessionText;
-    $('session-signal').hidden = !listening;
+    $('session-signal').hidden = !listening && !(sessionRunning && snapshot.session?.listenedMs && !audioBusy);
+    $('session-paused').hidden = !!listening;
+    $('session-meter').hidden = !listening;
+    // Audio levels can stop arriving during silence or while a source reconnects.
+    if (listening && snapshot.captureStartedAt) {
+      clock ??= window.setInterval(() => refresh(getState()), 1000);
+    } else if (clock !== undefined) {
+      window.clearInterval(clock);
+      clock = undefined;
+    }
     $('meters').hidden = !listening;
 
     let action = sessionRunning ? 'Resume recording' : 'Listen';

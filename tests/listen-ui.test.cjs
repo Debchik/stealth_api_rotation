@@ -530,6 +530,33 @@ test('creating and updating session notes leaves the Chat tab and its retry acti
   assert.match(notes.textContent, /Выпуск запланирован на пятницу/);
 });
 
+test('the response menu offers a one-off clarification beside retry without a new chat bubble', async () => {
+  const { window, byId, context, run } = panelFixture({ compact: false });
+  const main = scenario();
+  main.run("preferences.uiLocale = 'ru'; preferences.showRequestDetails = true");
+  window.artemio.action = async (name, value) => ({ ok: true, value: await main.action(name, value) });
+  const render = () => {
+    context.view = main.snapshot();
+    run('render(view)');
+  };
+  await main.send({ text: 'Реши задачу' });
+  main.complete({ text: 'Подсказка' });
+  render();
+  const messages = byId('messages');
+  const retry = messages.querySelector('[data-retry="1"]');
+  const fulfill = retry.nextElementSibling;
+  assert.equal(fulfill.textContent, 'Всё же выполнить');
+  assert.equal(fulfill.parentElement.id, retry.closest('.response-more').firstElementChild.getAttribute('popovertarget'));
+  await messages.onclick({ target: fulfill });
+  assert.match(main.calls.at(-1).text, /Предыдущий ответ не соответствует моей просьбе/);
+  main.complete({ text: 'Решение' });
+  render();
+  assert.equal(messages.children.length, 2);
+  assert.doesNotMatch(messages.textContent, /Предыдущий ответ/);
+  assert.equal(messages.querySelector('.response-version-count').textContent, '2/2');
+  assert.match(messages.lastElementChild.textContent, /Решение/);
+});
+
 test('transcript navigation and explanations stay in the Session view', async t => {
   const { window, document } = panelDOM();
   const main = scenario();

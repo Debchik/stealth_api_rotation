@@ -24,9 +24,12 @@
   <button id="input-status" aria-label="Check audio" data-i18n-attrs="aria-label" type="button" aria-haspopup="dialog" class="command-button">
     <span id="mic-ready"></span><span id="pc-ready"></span>
   </button>
-  <div class="session-signal" id="session-signal" role="status" hidden><meter id="session-meter" min="0" max="1" value="0" aria-label="Audio input level" data-i18n-attrs="aria-label"></meter></div>
+  <div class="session-signal" id="session-signal" hidden>
+    <span id="session-paused" data-i18n hidden>Paused</span>
+    <span id="session-elapsed" role="timer" aria-label="Recorded time" data-i18n-attrs="aria-label"></span>
+    <meter id="session-meter" min="0" max="1" value="0" aria-label="Audio input level" data-i18n-attrs="aria-label"></meter>
+  </div>
   <div class="command-actions">
-    <button id="command-send" class="command-button" type="submit" form="ask-form" disabled><span data-i18n>Send</span><kbd id="send-key" aria-hidden="true"></kbd></button>
     <button id="command-stop" class="command-button" type="button" hidden><span data-i18n>Stop answer</span></button>
     <button id="screen" class="command-button" type="button" aria-label="Attach screenshot" data-i18n-attrs="aria-label"><span data-i18n>Screenshot</span><kbd id="screen-key" aria-hidden="true"></kbd></button>
   </div>
@@ -101,9 +104,9 @@
         <path d="m5 15 7-7 7 7"/>
       </svg>
     </button>
-    <button id="image" aria-controls="attachment" type="button" title="Attach files" aria-label="Attach files" data-i18n-attrs="title,aria-label"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 12 L14 6 A3 3 0 0 1 18 10 L10 18 A5 5 0 0 1 3 11 L11 3"/></svg></button>
+    <button id="image" aria-controls="attachment" type="button" title="Attach files" aria-label="Attach files" data-i18n-attrs="title,aria-label"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 13 L16 7 A3 3 0 0 1 20 11 L12 19 A5 5 0 0 1 5 12 L13 4"/></svg></button>
     <label class="question-field">
-      <textarea id="question" rows="1" placeholder="Enter your question…" aria-label="Your question" aria-autocomplete="list" aria-controls="file-mention-options" data-i18n-attrs="placeholder,aria-label"></textarea>
+      <textarea id="question" rows="1" placeholder="Enter your question…" aria-label="Your question" aria-describedby="question-keys" aria-autocomplete="list" aria-controls="file-mention-options" data-i18n-attrs="placeholder,aria-label"></textarea>
     </label>
     <button id="live-mute" type="button" aria-pressed="false" aria-label="Mute microphone" data-i18n-attrs="aria-label" hidden>
       <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-3 0h6"/><path id="live-slash" d="m3 3 18 18" hidden/></svg>
@@ -169,7 +172,12 @@
         <img src="../../../assets/artemio.svg" width="82" height="82" alt="" draggable="false">
       </div>
       <h2 data-i18n>Ready for your next question</h2>
-      <p><span data-i18n>Start a session for live help with speech, or type a question at any time.</span><br><span data-i18n>Press Enter to send your message with its attachments.</span></p>
+      <p data-i18n>Type a question or start a session for live suggestions.</p>
+      <div id="question-keys">
+        <span><kbd>Enter</kbd> <span data-i18n>Send with attachments</span></span>
+        <span><kbd>Shift</kbd> + <kbd>Enter</kbd> <span data-i18n>New line</span></span>
+        <span><kbd>@</kbd> <span data-i18n>Find a file</span></span>
+      </div>
     </div>
     <div id="messages" role="log" aria-labelledby="show-chat" aria-live="polite"></div>
   </section>
@@ -232,11 +240,13 @@
     </div>
   </section>
 </main>
-<button type="button" aria-controls="content" id="jump-latest" title="Jump to latest" aria-label="Jump to latest" hidden data-i18n-attrs="title,aria-label">
-  <svg focusable="false" aria-hidden="true" viewBox="-12 -12 24 24">
-    <path d="M0 -7V7 M-6 1 0 7 6 1"/>
-  </svg>
-</button>
+<div class="quick-strip">
+  <div id="quick-actions" role="group" aria-label="Quick actions" data-i18n-attrs="aria-label" hidden></div>
+  <div id="quick-scroll" hidden>
+    <button id="quick-previous" type="button" aria-controls="quick-actions" aria-label="Previous quick actions" title="Previous quick actions" data-i18n-attrs="aria-label,title"></button>
+    <button id="quick-next" type="button" aria-controls="quick-actions" aria-label="Next quick actions" title="Next quick actions" data-i18n-attrs="aria-label,title"></button>
+  </div>
+</div>
 </div>
 </div>
 <section id="project-menu" aria-labelledby="project-title" hidden>
@@ -254,10 +264,11 @@
 </section>
 <dialog id="memory-dialog" aria-labelledby="memory-title">
   <form id="memory-form">
-    <h2 id="memory-title" data-i18n>Profile memory</h2>
-    <p class="hint" data-i18n>Keep only what you want to recall in future chats. Matching memories are sent when the knowledge base is on.</p>
+    <h2 id="memory-title" data-i18n>Knowledge base note</h2>
+    <p class="hint" data-i18n>Review the note before saving. When the knowledge base is on, the model receives it only if it matches your question.</p>
     <input id="memory-name" type="text" maxlength="80" placeholder="Name (optional)" aria-label="Name (optional)" data-i18n-attrs="placeholder,aria-label">
-    <textarea id="memory-body" rows="5" aria-label="Memory" data-i18n-attrs="aria-label" aria-describedby="memory-count" required></textarea>
+    <textarea id="memory-body" rows="5" aria-label="Note" data-i18n-attrs="aria-label" aria-describedby="memory-count" aria-errormessage="memory-limit" required></textarea>
+    <span id="memory-limit" role="alert" hidden data-i18n>Enter a note of up to 1,200 characters.</span>
     <span id="memory-error" role="alert"></span>
     <div class="audio-check-actions">
       <span class="hint" id="memory-count"></span>
@@ -345,11 +356,17 @@
 <footer>
   <span class="connection"><i id="connection-dot" aria-hidden="true"></i><span id="connection" role="status" data-i18n>Connecting…</span></span>
   <div id="answer-nav" role="group" aria-describedby="answer-count" class="answer-nav" hidden>
-    <button id="previous-answer" aria-controls="messages" type="button" aria-label="Previous reply" title="Previous reply" data-i18n-attrs="title,aria-label">‹</button>
+    <button id="previous-answer" aria-controls="messages" type="button" aria-label="Previous reply" title="Previous reply" data-i18n-attrs="title,aria-label"></button>
     <span id="answer-count" aria-live="polite"></span>
-    <button id="next-answer" aria-controls="messages" type="button" aria-label="Next reply" title="Next reply" data-i18n-attrs="title,aria-label">›</button>
+    <button id="next-answer" aria-controls="messages" type="button" aria-label="Next reply" title="Next reply" data-i18n-attrs="title,aria-label"></button>
   </div>
   <div class="footer-end">
+    <button type="button" aria-controls="content" id="jump-latest" title="Jump to latest" hidden data-i18n-attrs="title">
+      <svg focusable="false" aria-hidden="true" viewBox="-12 -12 24 24">
+        <path d="M0 -7V7 M-6 1 0 7 6 1"/>
+      </svg>
+      <span data-i18n>Latest reply</span>
+    </button>
     <span id="audio-status" role="status">Whisper large-v3-turbo</span>
     <span id="answer-progress" class="sr-only" role="status"></span>
   </div>
@@ -361,15 +378,16 @@
   <div class="toolbar-center">
     <button id="listen" type="button" class="toolbar-button listen" title="Listen" data-i18n-attrs="title"><svg focusable="false" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10V14 M7 6V18 M12 2V22 M17 6V18 M21 10V14"/></svg><span data-i18n>Listen</span></button>
     <i class="separator" aria-hidden="true"></i>
-    <button id="provider-toggle" type="button" class="toolbar-button" title="Choose answer provider" aria-label="Choose answer provider" data-i18n-attrs="title,aria-label"><span id="provider-label">Codex</span><svg focusable="false" class="toolbar-chevron" aria-hidden="true" viewBox="0 0 12 12"><path d="m2 4 4 4 4-4"/></svg></button>
-    <button id="model-toggle" type="button" class="toolbar-button" title="Choose model" aria-label="Choose model" data-i18n-attrs="title,aria-label">
+    <button id="provider-toggle" type="button" aria-haspopup="menu" class="toolbar-button" title="Choose answer provider" aria-label="Choose answer provider" data-i18n-attrs="title,aria-label"><span id="provider-label">Codex</span><svg focusable="false" class="toolbar-chevron" aria-hidden="true" viewBox="0 0 12 12"><path d="m2 4 4 4 4-4"/></svg></button>
+    <button id="model-toggle" type="button" aria-haspopup="menu" class="toolbar-button" title="Choose model" aria-label="Choose model" data-i18n-attrs="title,aria-label">
       <svg focusable="false" aria-hidden="true" viewBox="0 0 24 24">
         <rect x="4" y="7" width="16" height="13" rx="3"/>
         <path d="M12 7V3m-2 0h4M2 12v4m20-4v4M9 12v1m6-1v1m-5 3h4"/>
       </svg>
       <span id="model-label" data-i18n>Model</span>
+      <svg focusable="false" class="toolbar-chevron" aria-hidden="true" viewBox="0 0 12 12"><path d="m2 4 4 4 4-4"/></svg>
     </button>
-    <button id="mode-toggle" type="button" class="toolbar-button mode-button" title="Choose mode" data-i18n-attrs="title"><span id="active-mode" data-i18n>General</span><svg focusable="false" class="toolbar-chevron" aria-hidden="true" viewBox="0 0 12 12"><path d="m2 4 4 4 4-4"/></svg></button>
+    <button id="mode-toggle" type="button" aria-haspopup="menu" class="toolbar-button mode-button" title="Choose mode" data-i18n-attrs="title"><span id="active-mode" data-i18n>General</span><svg focusable="false" class="toolbar-chevron" aria-hidden="true" viewBox="0 0 12 12"><path d="m2 4 4 4 4-4"/></svg></button>
     <button id="materials-toggle" class="toolbar-button materials-button" type="button" aria-haspopup="menu" title="Choose materials profile" data-i18n-attrs="title"><svg focusable="false" class="materials-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6a9 9 0 0 0-9-1v13a9 9 0 0 1 9 1 9 9 0 0 1 9-1V5a9 9 0 0 0-9 1v13"/></svg><span id="active-material-profile" data-i18n>Global</span><svg focusable="false" class="toolbar-chevron" aria-hidden="true" viewBox="0 0 12 12"><path d="m2 4 4 4 4-4"/></svg></button>
     <button id="chat-destination" class="toolbar-button" type="button" hidden><span></span><span aria-hidden="true">⌄</span></button>
   </div>

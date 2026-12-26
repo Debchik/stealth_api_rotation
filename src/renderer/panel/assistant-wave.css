@@ -1,4 +1,9 @@
 /* One canvas moves between the empty chat and the bottom edge of the composer. */
+#chat:has(#welcome:not([hidden])) {
+  display: grid;
+  align-content: center;
+}
+#welcome { padding-block: 12px; }
 #welcome-art {
   position: relative;
   display: flex;
@@ -17,7 +22,44 @@
   width: auto;
 }
 
-#welcome p { margin-top: 7px; }
+#welcome h2 { font-size: 19px; font-weight: 600; letter-spacing: -.02em; color: var(--answer-text); }
+#welcome p { margin: 6px 0 18px; font-size: 13px; line-height: 1.5; text-wrap: balance; }
+#question-keys {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  font-size: 12px;
+}
+#question-keys kbd {
+  display: inline-block;
+  padding: 3px 6px;
+  font-weight: 500;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  background: var(--composer);
+  color: var(--answer-text);
+  box-shadow: 0 1px 0 var(--line);
+  border-radius: 5px;
+}
+#question-keys kbd + span { margin-inline-start: 3px; }
+@container (height < 246px) {
+  #welcome { padding-block: 4px; }
+  #welcome p { margin: 2px 0 8px; }
+  #welcome-art { margin-bottom: 4px; }
+}
+@container (height < 188px) and (width >= 630px) {
+  #welcome {
+    display: grid;
+    grid-template-columns: 90px auto;
+    justify-content: center;
+    align-items: center;
+    text-align: start;
+  }
+  #welcome-art { grid-row: 1 / 4; width: 100%; margin: 0; }
+  #question-keys { justify-content: start; gap: 8px 14px; }
+}
 
 #assistant-wave {
   position: absolute;

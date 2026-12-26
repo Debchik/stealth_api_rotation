@@ -501,10 +501,9 @@ test('the lightning control shows automatic mode and stays available while waiti
   assert.match(button.getAttribute('aria-label'), /Отвечаю кратко/);
 });
 
-test('the toolbar and composer switch from sending to stopping together', async () => {
-  const { get, commands, receive, snapshot } = openView('panel');
+test('only the composer sends, while both the composer and toolbar can stop a reply', async () => {
+  const { get, document, commands, receive, snapshot } = openView('panel');
   const button = get('send');
-  const commandSend = get('command-send');
   const commandStop = get('command-stop');
   const form = get('ask-form');
   const input = get('question');
@@ -517,9 +516,12 @@ test('the toolbar and composer switch from sending to stopping together', async 
   assert.equal(button.type, 'submit');
   assert.equal(button.disabled, false);
   assert.equal(get('screen').previousElementSibling, commandStop);
-  assert.equal(commandSend.getAttribute('form'), form.id);
-  assert.equal(commandSend.hidden, false);
-  assert.equal(commandSend.disabled, false);
+  assert.equal(document.querySelector('.commandbar [type="submit"]'), null);
+  assert.equal(document.querySelector('[form="ask-form"]'), null);
+  snapshot.preferences.shortcuts.assist = 'Control+Alt+Enter';
+  snapshot.windows = true;
+  receive(snapshot);
+  assert.match(button.title, /Ctrl–Alt–Enter/);
   assert.equal(commandStop.hidden, true);
 
   Object.assign(snapshot, { busy: true, requesting: true });
@@ -530,7 +532,7 @@ test('the toolbar and composer switch from sending to stopping together', async 
   assert.equal(button.disabled, false);
   assert.equal(get('send-icon').hasAttribute('hidden'), true);
   assert.equal(get('stop-icon').hasAttribute('hidden'), false);
-  assert.equal(commandSend.hidden, true);
+  assert.equal(button.title, 'Остановить ответ');
   assert.equal(commandStop.hidden, false);
   assert.equal(commandStop.textContent, 'Остановить ответ');
 
@@ -545,13 +547,12 @@ test('the toolbar and composer switch from sending to stopping together', async 
   snapshot.busy = false;
   receive(snapshot);
   assert.equal(button.disabled, true);
-  assert.equal(commandSend.disabled, true);
   assert.equal(commandStop.hidden, true);
   snapshot.requesting = false;
   receive(snapshot);
   assert.equal(button.type, 'submit');
   assert.equal(button.disabled, false);
-  assert.equal(commandSend.disabled, false);
+  assert.match(button.title, /Ctrl–Alt–Enter/);
   assert.equal(get('stop-icon').hasAttribute('hidden'), true);
   await submit();
   assert.deepEqual(commands.at(-1), ['ask', { kind: 'assist', text: 'Следующий вопрос' }]);
@@ -704,6 +705,28 @@ test('empty transcript points to the available recording action and reports pend
   }
 });
 
+test('recorded time accumulates across pauses without counting idle time', () => {
+  const { get, snapshot, receive } = openView('panel');
+  const elapsed = get('session-elapsed');
+  assert.equal(elapsed.getAttribute('role'), 'timer');
+  assert.equal(get('session-signal').hidden, true);
+  snapshot.session.listenedMs = 3723000;
+  Object.assign(snapshot, { sessionRunning: true, listening: true });
+  receive(snapshot);
+  assert.equal(elapsed.textContent, '1:02:03');
+  assert.equal(get('session-paused').hidden, true);
+  assert.equal(get('session-meter').hidden, false);
+  snapshot.listening = false;
+  snapshot.captureStartedAt = Date.now() - 15000;
+  receive(snapshot);
+  assert.equal(elapsed.textContent, '1:02:03');
+  assert.equal(get('session-paused').hidden, false);
+  assert.equal(get('session-meter').hidden, true);
+  snapshot.sessionRunning = false;
+  receive(snapshot);
+  assert.equal(get('session-signal').hidden, true);
+});
+
 test('meter readings, pending transcription and startup have a stable priority', () => {
   const { receive, meter, get, snapshot: s } = openView('panel');
   Object.assign(s, { listening: true, sessionRunning: true, browserMicrophoneWaiting: true, audioProcessingStatus: 'DSP' });
@@ -746,7 +769,7 @@ test('chat rendering retains escaped sources and only replaces controls for a co
   const context = {
     transcriptCount: 1, mode: 'Example', screen: true, smart: true,
     attachedDocuments: ['<b>file</b>', 'report.toml'],
-    knowledgeSources: [{ id: 'R', name: '<i>note</i>', number: 2 }],
+    knowledgeSources: [{ id: 'R', name: '<i>note</i>', number: 2 }, { id: 'S', name: 'Decision', memory: true, number: 1 }],
   };
   const question = { role: 'user', text: 'question', prompt: '<hr>', context };
   const answer = { role: 'assistant', text: '', state: 'working' };
@@ -764,7 +787,8 @@ test('chat rendering retains escaped sources and only replaces controls for a co
   assert.ok(user.querySelector('.message-documents li .file-icon').src.endsWith('/file.svg'));
   assert.ok(user.querySelector('.message-documents li source').getAttribute('srcset').endsWith('/toml_light.svg'));
   assert.equal(user.querySelector('.request-context pre').textContent, '<hr>');
-  assert.match(user.querySelector('.knowledge-sources li').textContent, /<i>note<\/i>/);
+  assert.deepEqual(Array.from(user.querySelectorAll('.knowledge-sources li'), item => item.textContent),
+    ['[R] <i>note</i> · excerpt 2', '[S] Decision · note']);
   assert.equal(user.querySelector('b, i, hr'), null);
   const content = response.querySelector('.markdown');
   assert.equal(response.querySelector('[data-copy]'), null);
@@ -788,9 +812,11 @@ test('the bookmark opens an editable draft for this profile without silently sav
   const dialog = get('memory-dialog');
   dialog.showModal = () => { dialog.open = true; };
   dialog.close = () => { dialog.open = false; dialog.onclose(); };
-  await get('messages').onclick({ target: get('messages').querySelector('[data-remember]') });
+  const bookmark = get('messages').querySelector('[data-remember]');
+  assert.equal(bookmark.title, 'Сохранить в базу знаний…');
+  await get('messages').onclick({ target: bookmark });
   assert.equal(dialog.open, true);
-  assert.match(get('memory-title').textContent, /Work <b>/);
+  assert.equal(get('memory-title').textContent, 'Сохранить в базу знаний профиля «Work <b>»');
   assert.equal(get('memory-title').querySelector('b'), null);
   assert.equal(get('memory-body').value.length, 1300);
   assert.equal(get('memory-save').disabled, true);
