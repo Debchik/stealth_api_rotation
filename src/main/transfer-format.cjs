@@ -90,6 +90,11 @@ function chatData(chat, image, ui) {
       row.state = ['failed', 'interrupted', 'working'].includes(item.state)
         ? (item.state === 'failed' ? 'failed' : 'interrupted') : 'completed';
     }
+    if (typeof item.detectedQuestion === 'string' && Number.isInteger(item.questionConfidence) &&
+        item.questionConfidence >= 0 && item.questionConfidence <= 100) {
+      row.detectedQuestion = item.detectedQuestion;
+      row.questionConfidence = item.questionConfidence;
+    }
     if (item.live === true) row.live = true;
     if (item.transcriptQuote === true) row.transcriptQuote = true;
     if (item.codeVersions) row.codeVersions = codeHistory(item.codeVersions);
@@ -122,13 +127,13 @@ function chatData(chat, image, ui) {
 }
 
 function portableSettings(input) {
-  const result = strings(record(input), ['theme', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'replyPace', 'diarizationEngine'], 60);
+  const result = strings(record(input), ['theme', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'questionFilter', 'replyPace', 'diarizationEngine'], 60);
   for (const flag of ['autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes',
-    'contentProtection', 'noFocusWhenPrivate', 'autoReply', 'speakAnswers', 'speakFirstTwo', 'echoSuppression', 'diarization', 'refineSpeakers',
+    'contentProtection', 'noFocusWhenPrivate', 'autoReply', 'micQuestions', 'questionContext', 'ignoreLogistics', 'speakAnswers', 'speakFirstTwo', 'echoSuppression', 'diarization', 'refineSpeakers',
     'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot', 'showRequestDetails']) {
     if (typeof input[flag] === 'boolean') result[flag] = input[flag];
   }
-  for (const [field, min, max] of [['panelOpacity', 35, 100], ['answerFontSize', 12, 24]]) {
+  for (const [field, min, max] of [['questionSensitivity', 0, 100], ['panelOpacity', 35, 100], ['answerFontSize', 12, 24]]) {
     if (input[field] != null) {
       check(Number.isFinite(input[field]) && input[field] >= min && input[field] <= max);
       result[field] = input[field];

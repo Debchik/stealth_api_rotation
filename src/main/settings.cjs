@@ -13,7 +13,7 @@ const { QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { REPLY_PACES } = require('../conversation/reply-pace.cjs');
 const { buildInstructions } = require('../conversation/prompts.cjs');
 
-const WIDGET_FLAGS = ['autoReply', 'speakFirstTwo', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
+const WIDGET_FLAGS = ['autoReply', 'speakFirstTwo', 'micQuestions', 'questionContext', 'ignoreLogistics', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
 const SETTINGS_FLAGS = [
   'autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes', 'contentProtection', 'noFocusWhenPrivate', 'showRequestDetails',
 ];
@@ -136,6 +136,8 @@ function createSettings(environment, parts) {
     },
     'widget-preferences': async (payload) => {
       copyFlags(settingsState.preferences, payload, WIDGET_FLAGS);
+      if (['mode', 'questions', 'all'].includes(payload.questionFilter)) settingsState.preferences.questionFilter = payload.questionFilter;
+      if (Number.isInteger(payload.questionSensitivity)) settingsState.preferences.questionSensitivity = Math.min(100, Math.max(0, payload.questionSensitivity));
       if (REPLY_PACES.includes(payload.replyPace)) settingsState.preferences.replyPace = payload.replyPace;
       if (typeof payload.liveVoice === 'string' && /^[a-z]{0,40}$/.test(payload.liveVoice)) settingsState.preferences.liveVoice = payload.liveVoice;
       if (!settingsState.preferences.autoReply) parts.answers.clearAutoReply();

@@ -46,7 +46,7 @@ function defaultPreferences() {
     diarizationEngine: 'community-1', refineSpeakers: false,
     baseInstructions: BASE_INSTRUCTIONS, transcribeInstructions: TRANSCRIBE_INSTRUCTIONS,
     shortcutDefaultsVersion: SHORTCUT_DEFAULTS_VERSION, shortcuts: {...DEFAULT_SHORTCUTS},
-    autoReply: false, speakAnswers: false, speakFirstTwo: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', panelOpacity: 100, answerFontSize: 14,
+    autoReply: false, questionFilter: 'mode', micQuestions: false, questionContext: true, ignoreLogistics: true, questionSensitivity: 50, speakAnswers: false, speakFirstTwo: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', panelOpacity: 100, answerFontSize: 14,
     quickReplies: [], codexProfileHome: '', codexProfiles: [], claudeProfileHome: '', claudeProfiles: [],
     antigravityProfileHome: '', antigravityProfiles: [], connectedProviders: [],
   };
@@ -111,6 +111,11 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
   if (typeof preferences.liveVoice !== 'string' || !/^[a-z]{0,40}$/.test(preferences.liveVoice)) preferences.liveVoice = '';
   preferences.speakFirstTwo = saved?.speakFirstTwo === true;
   if (typeof saved?.speakAnswers !== 'boolean') preferences.speakAnswers = !!preferences.voiceOutput;
+  if (!['mode','questions','all'].includes(preferences.questionFilter)) preferences.questionFilter = 'mode';
+  preferences.micQuestions = preferences.micQuestions === true;
+  preferences.questionContext = preferences.questionContext !== false;
+  preferences.ignoreLogistics = preferences.ignoreLogistics !== false;
+  if (!Number.isInteger(preferences.questionSensitivity) || preferences.questionSensitivity < 0 || preferences.questionSensitivity > 100) preferences.questionSensitivity = 50;
   if (!THEMES.includes(preferences.theme)) preferences.theme = DEFAULT_THEME;
   if (!REPLY_PACES.includes(preferences.replyPace)) preferences.replyPace = defaults.replyPace;
   if (saved?.conversationVersion !== 2) {

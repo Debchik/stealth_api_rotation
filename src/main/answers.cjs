@@ -314,6 +314,10 @@ function createAnswers(environment, parts) {
       const answerEntry = prepared.transcriptEntry ?? autoReply?.end ?? s.messages[retryIndex]?.transcriptEntry;
       const answer = { role: 'assistant', text: '', state: 'working', kind, provider: providersState.selectedProvider,
         model: selection.selectedModel || undefined, ...(answerEntry ? { transcriptEntry: answerEntry } : {}) };
+      if (autoReply?.question) {
+        answer.detectedQuestion = autoReply.question;
+        answer.questionConfidence = autoReply.confidence;
+      }
       answersState.busy=true;
       if (!transcriptOnly && !keepView && (!automatic || windowsState.win.isVisible())) {
         parts.panelLayout.setCompact(false);
