@@ -113,7 +113,7 @@ Demo timing is illustrative. Actual response times depend on your API provider o
 
 ## Quick start
 
-1. Install or build for [macOS](#macos-requirements), [Windows](#windows) or [Linux](#linux). If your Mac blocks the app, [check your security settings](#first-launch-on-macos). On first launch, choose whether to allow microphone and screen access. Select **Next** to choose a provider or **Skip** to go straight to **Home**. After setup, the default speech model is **GigaAM v4** (about 242 MB).
+1. Install or build for [macOS](#macos-requirements), [Windows](#windows) or [Linux](#linux). On first launch, choose whether to allow microphone and screen access. Select **Next** to choose a provider or **Skip** to go straight to **Home**. After setup, the default speech model is **GigaAM v4** (about 242 MB).
 2. In **Dashboard → Settings → Account**, [connect a model](#connect-models). For local answers, start Ollama or LM Studio on this computer and choose a downloaded chat model. For screenshots, choose a model with image support.
 3. On **Home**, choose **New meeting** or **Continue project chat**. Select the materials profile next to the mode in the floating panel.
 4. Choose **Quick settings → Check audio**. With everyone’s permission, click **Start session**. Try asking “How can I suggest a different deadline politely?” and click **Send**. Artёmio uses the latest exchange to suggest a reply. To save decisions afterward, select **Session → Generate notes**.
@@ -122,10 +122,21 @@ Demo timing is illustrative. Actual response times depend on your API provider o
 
 ### Project meetings
 
-- In **Materials → Project dictionary**, select a profile and enter one mapping per line, such as `kube control = kubectl`. Use **Test dictionary** to check a phrase before saving. Corrections apply locally to new speech. On Mac, local Whisper also gets a short spelling hint from the selected profile before transcription. Expand a correction to read the original recognition.
+- In **Materials → Project dictionary**, select a profile and enter one mapping per line, such as `kube control = kubectl`. Changes save automatically. Use **Test dictionary** to check a phrase. Corrections apply locally to new speech. On Mac, local Whisper also gets a short spelling hint from the selected profile before transcription. Expand a correction to read the original recognition.
 - Click the microphone and computer statuses next to **Start session** to test both inputs. They show the last test for the selected devices.
+- Turn on **Quick settings → Speech autocomplete** and start a session. As you speak, a suggestion of up to two lines appears below the input, even with the chat collapsed. Words disappear as you say them. If you choose different words, Artёmio suggests a new continuation. Partial transcripts and suggestions stay out of chat history. When automatic replies are on, Artёmio waits for the suggestion and gives you at least six seconds to read it. If you resume speaking, both parts go out together. **Send** still works immediately.
+- **Suggest corrections as I speak** is on by default within speech autocomplete. If you misspeak, try saying “I mean…” or “more precisely…” after a short pause. Artёmio offers just the missing detail and gives you six seconds to continue even if there is no suggestion. Common mix-ups about hash tables, stacks and queues are handled locally. When you repeat a statement you explicitly corrected in this chat in the last ten minutes, Artёmio can reuse that correction locally. Conflicting corrections are skipped. The autocomplete model handles other cases and can make mistakes. Suggestions never change the transcript or get sent on your behalf.
+- **Forgot a term?** With corrections on, try “When a function calls itself, what’s that called?” Artёmio can suggest “Recursion” alone. Two matching definitions from your own speech allow a local lookup. Otherwise the model gets only the description. Vague clues may produce no suggestion.
+- **Pauses and conclusions.** Slower speech, repeated words or “um” can prompt an earlier, shorter suggestion. After an explanation, try “To sum up…” for a one-sentence takeaway. With corrections on, Artёmio can also suggest a clarification if two recent statements directly contradict each other.
+- **Reading along.** Artёmio recognizes a limited set of English and Russian paraphrases such as “for instance” for “for example”. It keeps signs, decimals and common units together, as in `−18 °C`. Context can help it recognize a misheard FIFO or LIFO in Russian. Recognition errors are still possible.
+- **Use the other speaker’s question** is off by default. Turn it on to share the latest question from computer audio with the model (up to 240 characters from the last 45 seconds). For “What is recursion? Give an example.” Artёmio can suggest the missing example after your definition. It can also help with a missing reason or comparison.
+- **Your vocabulary.** From the last 64 transcript entries within ten minutes in this chat, Artёmio picks up to five relevant terms or expressions you’ve used twice (120 characters total). It uses only microphone speech and saves no separate word list. If you’ve finished a phrase the same way twice, it can suggest that ending locally.
+- **What the model receives.** A typical request includes your current phrase, up to four recent microphone utterances from this chat and the selected vocabulary. The profile dictionary is applied locally. Suggestions use extra requests. With Codex dictation, Codex also receives partial audio clips. For faster suggestions, use local transcription and a fast response model. Autocomplete is off by default and pauses while **Preview before sending** is on.
 - Turn on **Preview before sending** under **Quick settings** to review the provider, text, history, instructions, images and project folders. Cancel to keep your draft. Screenshot transcription and the resulting question use separate confirmations. Automatic answers and notes also require confirmation. Search skips model-based query refinement. GPT Live and Codex dictation stream audio separately.
 - Click the provider name under a reply, such as **Codex** or **Claude Code**, to see how long it took for the first words and the full answer to appear on screen. **Response time** starts at the end of the last recent utterance included in the request, if known, or at submission. Confirmation time is excluded. Expand **When Artёmio received the answer** to see when the text arrived from the model. These measurements appear directly if display time is unavailable. Measurements stay in local history.
+- Click the token count below a reply to see how much of the request came from the prompt and context, how many tokens the model generated, and the API cost in US dollars. Cached input is already included. **≈** marks a local token estimate or an estimated cost. A dash means no price is available.
+- **History → Tokens and cost** shows totals for today, the last 7 or 30 calendar days, or all time. Use the history filters to narrow the results. Each completed retry counts once, even when you switch back to another answer. Notes, transcript explanations and screenshot transcriptions also count. GPT Live, background tasks, stopped requests and old replies without usage data are excluded. Measurements stay in local chat history.
+- Where available, Artёmio uses the provider’s figures. Otherwise it estimates tokens locally and uses [standard API rates](src/conversation/api-rates.cjs) for recognized models. If only some requests have prices, the panel shows how many are included. Subscription charges, special service tiers, and the price of tool calls can differ from these estimates.
 - Open **History → Response time on screen** to see counts, medians and 95th percentiles by model for the filtered chats. Automatic replies start at the end of speech. Other replies start at submission. The app estimates display time using two successive animation frames and only counts replies with both first and final display measurements.
 - Expand session notes and click a model-cited timestamp to reveal the transcript. Click **Back to note** to resume reading. A **Similar utterance** link indicates a local word match when a citation is missing.
 - **History** searches all chats by default. If you have several profiles, choose one under **Context profile**. Select **Only chats with a transcript or notes** to hide text-only chats. Search terms can appear in different parts of the same chat. Select a result to open the utterance, notes or chat.
@@ -164,11 +175,10 @@ In **Dashboard → Settings → General settings**, choose your interface and re
 
 | Feature | Languages and availability |
 | --- | --- |
-| Interface and built-in prompts | English, Russian |
-| Interface translations under consideration | Spanish, French, German and Portuguese. No release dates or order confirmed. [How to add a translation](#interface-translations) |
+| Interface and built-in prompts | English, Russian, Spanish, French, German, Italian and Brazilian Portuguese. [How to add a translation](#interface-translations) |
 | Model replies | Auto, Same as interface, English, Russian, French, Spanish, German, Italian, Portuguese. Output quality depends on the model. |
 | [GigaAM v4](https://huggingface.co/ai-babai/gigaam-v4-onnx) · default | Russian and English |
-| [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | Multilingual detection. The model card lists 99 languages. You can also select English or Russian explicitly. |
+| [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | Multilingual detection. The model card lists 99 languages. You can also select any of the seven interface languages explicitly. |
 | [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | Automatic detection across 25 European languages, including English and Russian |
 | Document OCR | English and Russian |
 
@@ -215,7 +225,7 @@ Run `artemio-0.1.0-windows-x64-setup.exe` to install Artёmio for your Windows a
 - Office, OpenDocument, EPUB, scan and PDF imports use Python 3 with the Windows launcher (`py.exe`). To import PDFs, install the PDF dependency with `py -3 -m pip install pypdf`.
 - For local OCR, install Tesseract with English and Russian language data and make `tesseract` available on PATH. Scanned PDFs also require Poppler's `pdftoppm` on PATH.
 
-To build the Windows app, install Node.js 22.12 or newer, npm and the .NET 9 SDK, then run `npm ci`. For the installer, put NSIS `makensis` on your `PATH` and run `npm run build:windows:installer`. For portable ZIPs, use `npm run build:windows -- x64` or `npm run build:windows -- arm64`. The output is in `.build/windows`. These commands also support cross-building from macOS. To develop on Windows, build for the host architecture once to create the capture helper, then run `npm start`.
+To build the Windows app, install Node.js 22.16 or newer, npm and the .NET 9 SDK, then run `npm ci`. For the installer, put NSIS `makensis` on your `PATH` and run `npm run build:windows:installer`. For portable ZIPs, use `npm run build:windows -- x64` or `npm run build:windows -- arm64`. The output is in `.build/windows`. These commands also support cross-building from macOS. To develop on Windows, build for the host architecture once to create the capture helper, then run `npm start`.
 
 ## Linux
 
@@ -227,31 +237,17 @@ On Debian, Ubuntu and Mint, install `artemio_0.1.0_amd64.deb` with `sudo apt ins
 - [Connect a model](#connect-models) in settings, or install and sign in to Codex CLI or Claude Code. Office, OpenDocument, EPUB, scan and PDF imports use `python3`. PDF import also needs `pypdf` available to that interpreter.
 - For local OCR, install Tesseract with English and Russian language data and Poppler for scanned PDFs. On Debian and Ubuntu the packages are `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-rus` and `poppler-utils`.
 
-To build the portable app, run `npm ci` with Node.js 22.12 or newer, then `npm run build:linux -- x64` or `npm run build:linux -- arm64`. Add `--deb` to also build the Debian package on a host with `dpkg-deb`. Output is in `.build/linux`. To develop on Linux, run `npm start` after installing the PulseAudio tools.
+To build the portable app, run `npm ci` with Node.js 22.16 or newer, then `npm run build:linux -- x64` or `npm run build:linux -- arm64`. Add `--deb` to also build the Debian package on a host with `dpkg-deb`. Output is in `.build/linux`. To develop on Linux, run `npm start` after installing the PulseAudio tools.
 
 ## macOS requirements
 
 - A Mac running macOS 15 or later on Apple silicon.
-- For building from source only, install Node.js 22.12 or newer, npm, standalone CPython 3.12 and Xcode Command Line Tools (`xcode-select --install`).
+- For building from source only, install Node.js 22.16 or newer, npm, standalone CPython 3.12 and Xcode Command Line Tools (`xcode-select --install`).
 - At least one answer provider. You can use [a local server or cloud API](#connect-models) or one of these CLI integrations.
   - [Codex](https://developers.openai.com/codex/auth), signed in on this Mac with the desktop app or a standalone Codex CLI.
   - [Claude Code](https://code.claude.com/docs/en/quickstart), with an available local sign-in or configured API provider.
   - [Antigravity CLI](https://antigravity.google/docs/cli/getting-started/), with a Google account signed in to the selected CLI profile.
 - Internet access for cloud providers and the first download of a local speech model.
-
-### First launch on macOS
-
-Download the macOS ZIP from [Artёmio releases on GitHub](https://github.com/avslyv/artemio/releases), unzip it and move Artёmio to **Applications**. Double-click the app to open it.
-
-We sign the GitHub build ourselves and don’t submit it to Apple for notarization. On first launch, macOS may say it can’t verify the app or its developer. Continue only if you trust the source and are sure the file hasn’t been modified.
-
-1. Dismiss the alert and open **System Settings → Privacy & Security**.
-2. Scroll down to **Security** and click **Open Anyway** next to the message about Artёmio. The button is available for about an hour after you try to open the app.
-3. Confirm that you want to open Artёmio. If prompted, enter your password or use Touch ID.
-
-**If your Mac only allows apps from the App Store**, you can select **App Store and identified developers** in the same section. This change may require an administrator password and applies to all apps. You may still need to approve Artёmio separately.
-
-**If macOS says the app is damaged or will harm your Mac, don’t open it.** [Apple’s guide to macOS security alerts](https://support.apple.com/en-us/102445)
 
 ## Build and run
 
@@ -300,7 +296,9 @@ The default build uses a personal signing identity. See [release configuration](
 
 ## Connect models
 
-Open **Dashboard → Settings → Account** or choose **Connection settings…** from the provider menu. Choose from all ten providers there. For an API connection, fill in the required fields, click **Save and connect**, and choose a model. To use a model that an API server omits from its list, enter the exact model ID in the connection settings.
+Click the connection status at the bottom of the dashboard or chat to see the active profile, account and model. For Codex and Claude Code subscriptions, the popover shows the remaining percentage and reset time for each limit the CLI reports. Select **Connection settings…** at the bottom to manage the connection.
+
+Open **Dashboard → Settings → Account** or choose **Connection settings…** from the provider menu. Choose from all ten providers there. API settings save automatically. Click **Connect** to apply them and choose a model. To use a model that an API server omits from its list, enter the exact model ID in the connection settings.
 
 | Provider | Setup |
 | --- | --- |
@@ -318,7 +316,7 @@ API chats appear in Artёmio's local history. Reopen a chat to continue with its
 
 External API servers require HTTPS. HTTP on this computer works without confirmation through `localhost`, `127.0.0.0/8` or `[::1]`.
 
-For a server on your local network, enter its private IP address, for example `http://192.168.1.20:11434/v1`. Click **Save and connect**, check the address in the warning and select **Allow HTTP** only if you trust the network. HTTP sends your API key, messages and images without encryption. Artёmio remembers your choice for that provider and address. Changing the IP, port or path requires a new confirmation.
+For a server on your local network, enter its private IP address, for example `http://192.168.1.20:11434/v1`. Click **Connect**, check the address in the warning and select **Allow HTTP** only if you trust the network. HTTP sends your API key, messages and images without encryption. Artёmio remembers your choice for that provider and address. Changing the IP, port or path requires a new confirmation.
 
 Supported private ranges include IPv4 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) and IPv6 (`fc00::/7`). Hostnames other than `localhost` require HTTPS.
 
@@ -339,11 +337,58 @@ Artёmio uses `agy acp` for replies and reopens its Antigravity chats from Histo
 
 Desktop chats appear with an **Antigravity Desktop** label when they are saved locally in the selected profile. Artёmio imports the chat on first open and continues from its context in a local copy under `artemio-imports/` in that profile. You can reopen that copy from History. The original conversation in Desktop is preserved.
 
+## Terminal controls
+
+**macOS DMG.** Open the disk image, run `Artёmio.pkg` and authorize the installation as an administrator. The installer places the app in Applications and creates `/usr/local/bin/artemio-cli`. You can run the command from any directory in the standard macOS terminal. No separate Node.js installation or shell configuration is required.
+
+```sh
+artemio-cli
+artemio-cli launch
+artemio-cli status --json
+```
+
+Run `artemio-cli launch` to open the desktop app with terminal controls enabled until it quits. If Artёmio is already running without `--enable-cli`, quit it first. Complete first-time setup in the app.
+
+| Installation | Launch command |
+| --- | --- |
+| macOS, DMG installer | `artemio-cli launch` |
+| macOS, ZIP in Applications | `/Applications/Artёmio.app/Contents/Resources/artemio-cli launch` |
+| macOS, installed in your home folder | `~/Applications/Artёmio.app/Contents/Resources/artemio-cli launch` |
+| Windows, PowerShell | `& "$env:LOCALAPPDATA\Programs\Artemio\app\artemio-cli.cmd" launch` |
+| Linux, Debian package | `artemio-cli launch` |
+| Portable build, from the app directory | `./artemio-cli launch` on Linux or `.\artemio-cli.cmd launch` on Windows |
+| Source checkout, from the project root | `npm run --silent cli -- launch` |
+
+Replace `launch` with the command you need. This example uses the DMG installation to record a meeting, ask about the transcript and save the chat.
+
+```sh
+artemio-cli status --json
+artemio-cli new
+artemio-cli mode meeting
+artemio-cli record start
+# When the meeting ends
+artemio-cli record stop
+artemio-cli ask "What did we agree on and who owns each action?"
+artemio-cli export > meeting.txt
+```
+
+- Run `--help` for all commands. `chats`, `modes` and `models` list IDs for `chat ID`, `mode ID` and `model ID`. Use `export ID` to print another chat without switching.
+- `open history` opens History. Use `show mini` for the small panel and `show full` to restore it. `hide` hides the windows and leaves recording running. Resume after `record pause` with `record start`.
+- Use `artemio-cli ask - < question.txt` to keep the question out of shell history. Questions can contain up to 64 KiB of UTF-8 text. Sending uses the current chat context, new speech, queued attachments and screen settings. Confirm any preview in the app. The command waits for the answer. Run `cancel` in another terminal to interrupt it.
+- Add `--json` for scripts. Results go to stdout and errors to stderr. Exit codes are 0 for success, 1 for connection or execution errors and 2 for invalid arguments. For a separate profile, set the same `ARTEMIO_DATA_DIR` for the app and CLI. You can also start the app from source with `npm start -- --enable-cli`.
+
+The CLI uses a local socket or a Windows named pipe. While enabled, programs with access to `artemio-cli.json` in your profile folder can read chats and control recording. Keep that file private. Only `status` is available during an incognito chat. To turn off terminal control, run `quit` and reopen the app normally.
+
 ## Controls
+
+**Auto Save.** Artёmio saves edits to modes, shared instructions, profiles, dictionaries, text entries, memories, themes, shortcuts and quick replies automatically. Check the status at the bottom of the sidebar. **Done** closes the editor. If a change fails to save, correct the highlighted field. Artёmio checks for pending edits before quitting.
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
-| Find in the current chat | ⌘ + F | Ctrl + F |
+| Keyboard navigation and current shortcuts | F1 | F1 |
+| Next / previous area | F6 / Shift + F6 | F6 / Shift + F6 |
+| Find in the current chat or Dashboard page | ⌘ + F | Ctrl + F |
+| Command palette in Artёmio windows | ⌘ + K | Ctrl + K |
 | Send message, queued attachments and new speech | ⌘ + Enter | Ctrl + Alt + Enter |
 | Queue a screenshot | ⌘ + Shift + Enter | Ctrl + Alt + Shift + Enter |
 | Previous / next reply | ⌘ + ← / → | Ctrl + Alt + ← / → |
@@ -361,9 +406,42 @@ Desktop chats appear with an **Antigravity Desktop** label when they are saved l
 | Open Dashboard in Artёmio | ⌘ + , | Ctrl + , |
 | Replay the latest reply | Ctrl + Option + R | — |
 
+The Artёmio widget stays above other windows. Choose **Widget** on Home or click the small window icon at the top right of the chat. Drag the widget by its title. Drag the lower-right corner to resize it. Double-click the corner to restore the default size. Artёmio remembers the position, width and separate heights for the collapsed and expanded widget. Leave the widget visible when you quit to reopen it in the same spot on the next launch. The chat expands for replies. Press **Esc** or click the arrow to the left of the input to collapse it. Click the diagonal arrows to return to the full panel with the same chat and draft.
+
+**Keyboard First** works in the chat and Dashboard. Press **F1** to see your current shortcuts. Use **F6** or **Shift+F6** to switch areas and **Tab** or **Shift+Tab** to move between controls. Use the arrow keys in toolbars and lists, **Home** or **End** to jump to either end, and **Enter** or **Space** to activate a button. Press **Esc** to close a dialog or go back.
+
+- In the chat or transcript, use **↑ ↓** to select a message, **Enter** to reach its actions and **Esc** to return to the message.
+- Among attachments, use **← →** to select a file and **Delete** to remove it. In the **@** file suggestions, press **Tab** to change the search folder and **Shift+Tab** to return to the draft.
+- In the screen region picker, use the arrows to move, **Shift** with arrows to resize and **Option** or **Alt** for one-pixel steps. Press **Tab** to switch monitors and **Enter** to confirm.
+- When the teleprompter follows your voice, focus the text and use **Option+← / →** on macOS or **Ctrl+← / →** on Windows and Linux to move by one word.
+
+**Command palette.** Press **⌘K** on macOS or **Ctrl+K** on Windows and Linux in the chat or Dashboard. Type part of a command, select it with **↑ ↓** or **Page Up / Page Down** and press **Enter**. You can also use **More** in the chat or the command search button in the Dashboard.
+
+**Chat and transcript.** Click the two-column button next to **Chat**. Widen the panel to read the transcript alongside replies. Each side scrolls independently. Notes remain under **Session**. The next button turns on **Focus mode** and keeps recording controls within reach. Click it again or press **Esc** to exit.
+
+Click **Hide Artёmio** (the crossed-out eye) at the top right of the floating panel or Dashboard to hide all windows. Use the **Hide / show all windows** shortcut to bring them back. Hover over the button to see your shortcut.
+
 Customize shortcuts and quick reply prompts in **Dashboard → Settings → Keyboard shortcuts**. You can attach images or documents to each quick reply. Updates replace old defaults only when the new keys are free. **Restore defaults** applies the keys above.
 
 By default, quick replies require focus. On macOS, the scroll shortcuts work while the floating panel is visible. On Windows and Linux, focus the panel first. Quick Assist uses the physical backslash key (**à** on Canadian–CSA).
+
+**Appearance.** Open **Dashboard → Settings → Appearance** to browse 81 palettes and the three standard modes. Search by name or filter by light or dark. Click the current theme name above the search box to jump to its preview. Choose an accent from the swatches, use the color picker or enter a six-digit hex code. Your choice carries over when you switch themes. If Artёmio adjusts the shade for contrast, it shows the adjusted code. Select **Use theme color** to reset the accent. You can also adjust the floating panel’s text size and opacity here.
+
+**Custom themes.** Choose **Create theme** to copy a built-in or saved theme. Give the copy a name and preview changes to the background, panel, text and accent using the color pickers or hex codes. The first edit automatically saves and applies the copy, resetting any separate accent override. The original stays unchanged. Under **My themes**, select a theme and choose **Edit theme** to change its colors, rename it or delete it. Custom themes travel with profile settings.
+
+**Share themes.** In **Settings → Appearance**, choose **Export themes**, select one or more custom themes and save the JSON file. It contains only theme names, base palettes and the four colors. To add themes from someone else, choose **Import themes**, open the file, review the colors and select the themes you want. They appear under **My themes**. Artёmio skips exact matches and numbers new versions with the same name. Importing leaves your active theme and accent unchanged.
+
+In **Appearance**, select **Use system color** if available to follow changes to your desktop accent. On supported Windows versions, choose Mica, Mica Alt or Acrylic under **Dashboard background**.
+
+On macOS, open **Materials** and click the eye next to a linked file to preview the original in Quick Look. This action is unavailable when content protection is on.
+
+**Teleprompter.** Open **Chat → Teleprompter**. Paste your outline and click **Done**, or drop a TXT, DOCX, or PDF file into the left pane. The conversation stays visible on the right. Artёmio saves the script locally with this chat and keeps it out of AI requests.
+
+Click ▶ to start auto-scrolling. Use the slider to change the speed and **A−** or **A+** to adjust the text size. Scrolling manually pauses playback. Click the pencil to edit your script or append text from another file. Click **Teleprompter** again to hide the pane.
+
+Click the microphone **Follow my voice** to scroll as you read. When you pause, the last matched word stays in place. Click a word to continue from it. The marker button toggles highlighting. Hiding the teleprompter releases its microphone. Speech is recognized locally with GigaAM v4 using the system default microphone. The first use may download the model. Following a script does not start a recording session or add speech to the transcript.
+
+Use the page button to switch between the document layout and enlarged text. PDF pages require Poppler (pdftotext and pdftoppm). Word, PowerPoint, Excel, RTF and OpenDocument also require LibreOffice. Page copies are stored locally as PDFs. Fonts and line breaks may change during conversion. For scans without a text layer, switch to OCR text for voice tracking. Notes can be added before or after a document. Editing its contents in the script removes the page layout. Pasting retains available text styles including colors and highlights. Import the file itself for complex formulas and tables.
 
 <details>
 <summary><strong>Recording, speaker labels and session notes</strong></summary>
@@ -375,6 +453,7 @@ By default, quick replies require focus. On macOS, the scroll shortcuts work whi
 - **Dashboard → Settings → General settings → Audio → Echo suppression** is on by default. Artёmio reduces computer playback picked up by the microphone before transcription. After transcription, it compares overlapping speech from both inputs. When the microphone duplicates a participant’s sentence, Artёmio keeps the computer audio transcript and its speaker label. Short responses and later repetitions stay in the transcript. Pause Listen to change this setting.
 - **Dashboard → Settings → General settings → Audio → Speaker diarization** adds numbered labels to computer audio. Enable it before Listen. Choose **Pyannote Community-1** (default, 34 MB), **Sherpa-ONNX** (33 MB) or **FluidAudio / Core ML** (Apple silicon Macs, 14 MB). Models download on first use and run locally. Speech can appear without labels during setup. Artёmio matches voices using speech without overlaps and keeps the numbers across pauses. GigaAM uses word timing when available. Other recognizers receive each speaker’s audio separately.
 - **Refine speakers after the meeting** is optional with any of these models. Community-1 reviews longer blocks of computer audio in memory. When you select **End session**, Artёmio reconciles speaker numbers across blocks before generating notes. It keeps the text and microphone entries unchanged. Pausing keeps the review pending. Switching chats, disabling the feature or quitting discards the pending review. There is no additional recording file. A later meeting may assign different numbers.
+- **General settings → Audio → Hardware acceleration** is on by default. Echo suppression uses SIMD instructions to check several playback delays at once. Community-1 can use a local accelerator to compare voices during a meeting and when refining speaker labels. Once the live model loads, its settings show the selected provider. If acceleration fails, Artёmio retries on the CPU. Restart Artёmio after changing this setting. Speech recognition, search and the interface keep their own processing settings.
 - On macOS, turn on **Speak answers** and choose an **Audio output** in **Quick settings** or **General settings → Answers**. Artёmio reads completed replies using a local macOS voice. Click the speaker button below a reply to hear it again, or press **Ctrl + Option + R** for the latest reply in the current chat. Playback stops when the output disconnects or the other speaker resumes.
 
 </details>
@@ -391,12 +470,34 @@ By default, quick replies require focus. On macOS, the scroll shortcuts work whi
 </details>
 
 <details>
+<summary><strong>Screen context during conversations</strong></summary>
+
+In **Quick settings → Always use screen context**, select one or more monitors, one screen region or one application window. This setting is independent of **Screenshot source** and starts off. Hover over a monitor name to identify it. The counter next to Screenshot shows how many sources are supplying frames. Monitor and region selections persist across restarts. For a window, capture pauses until you select it again.
+
+- For a selected window, **Include selected text** and **Include the full active document** start off. For manual questions, Artёmio reads the requested text through system accessibility services and always shows it for review, including for text-only models. Each field is limited to 100,000 characters. The preview explains when text is unavailable.
+- Grant Accessibility access on macOS. If the editor supplies only a document path, choose that same file in the system dialog. Artёmio then rereads the saved file for each question. Unsaved edits may be missing. Windows uses UI Automation. Linux on X11 uses AT-SPI for the active window. Availability depends on the editor. Window text is unavailable on Wayland.
+- Artёmio keeps window text out of stored prompts, retries, automatic replies, incognito chats, Plain mode and screenshot transcription. The provider may retain the submitted text and the answer may quote it.
+
+- Set **Screen history** to 5–180 seconds for all selected sources. The default is 30 seconds. The setting persists across restarts. Shortening it immediately drops older frames. The compressed frames share a 64 MiB limit. With active video, earlier samples can be farther apart and the available history shorter.
+- While the app runs, Artёmio keeps frames and recognized text in memory, even with the microphone off or the window hidden. It uses the same local semantic model as the knowledge base. First use may download 135 MB. When the model is unavailable, keyword and diagnostic matching still work.
+- If the presenter already switched windows, ask “Why did the code crash?” Artёmio searches recognized text from the selected sources up to the question time. A confident match adds one earlier frame labeled with the source and time. Only frames processed so far are searchable. Small text and fast changes can lead to missed matches. macOS uses Vision. Windows and Linux require Tesseract with eng and rus language data. Frame selection by time still works without OCR.
+- Ask any question. Artёmio uses the submission time for text and the utterance time for speech. If the presenter says “here” and switches windows, it looks for the last frame before “here”. Speech engines without word timestamps use the position in the utterance to estimate the time. “On the left” helps narrow the area and “previous” looks for the view before a change.
+- Temporary thumbnails under the transcript and next to the answer show sources and times. A yellow ring indicates a possible visible pointer and a dash marks a likely selection. Click to enlarge. Hidden pointers or small code can make the match uncertain.
+- Questions and automatic replies can send a frame or crop from each available source you selected and an earlier view for comparison to an image-capable model. Enable **Preview before sending** to review them. Your provider may retain the submitted data. Artёmio keeps the buffer out of saved chat history and retries. Manual images take priority. Screenshot transcription, GPT Live and notes do not receive buffered frames.
+- Click the counter and choose **Stop screen context** to stop capture and clear the buffers. Changing chats or displays, locking the computer and quitting also clear them. macOS requires screen recording permission. On Linux, continuous capture is available on X11.
+
+</details>
+
+<details>
 <summary><strong>Screenshots, file search and attachments</strong></summary>
 
-- Open **Quick settings** in the floating window to choose the microphone and screenshot monitor, change window opacity and text size, toggle **User context** or **Knowledge base**, and open **Manage context…**. Turn off **Queue multiple screenshots** to keep only the latest captured screenshot alongside attached files.
-- Drag files onto the panel or paste a screenshot into the message field. Click **Attach screenshot** to capture the screen. The paperclip accepts multiple documents and images. Capturing temporarily hides the panel.
+- Open **Quick settings** in the floating window to choose the microphone and screenshot source, change window opacity and text size, toggle **User context** or **Knowledge base**, and open **Manage context…**. Turn off **Queue multiple screenshots** to keep only the latest captured screenshot alongside attached files.
+- In **Quick settings → Screenshot source**, choose a monitor, **Select a region…** or **Choose a window…**. Drag across one monitor to mark a rectangle, or click a window thumbnail. Esc keeps your previous selection. Use **Screenshot** or its shortcut to attach a fresh image each time. The panel temporarily disappears for monitor and region captures.
+- A region stays fixed on its monitor. If you change the resolution or rotate the monitor, select the region again. A window capture follows that window as you move it. Select the window again after closing it or restarting Artёmio. On Wayland, the system picker handles screen sharing.
+- Drag files onto the panel or paste a screenshot into the message field. The paperclip accepts multiple documents and images.
+- If a local file changes after attachment, a manual send in the same session offers to go back, send the attached copy or load the new version. You review the new version before sending. After a restart, the attached copy remains available.
 - Type `@` in the message field to find and attach files. Artёmio shows matches from the chat's current folder first, then searches the computer once you type two characters. Use **Change folder…** to set the starting folder for the chat. Wrap names with spaces in quotes, as in `@"Project notes"`. Select a suggestion with the arrow keys and Enter or click it. The selected file is queued for your next message, including in API chats.
-- To send the current screen and recent speech together, use **… → Quick Assist · send screen and speech** or its keyboard shortcut. To add a screenshot automatically to typed questions without attachments, enable **Include screen with typed questions** in **General settings → Answers**. It is off by default.
+- To send the current screen and recent speech together, use **… → Quick Assist · send screen and speech** or its keyboard shortcut. To add a screenshot automatically to typed questions without attachments, enable **Include screen with typed questions** in **General settings → Answers**. It is off by default. With a text-only model, Artёmio sends the question without taking a screenshot.
 - To check what was included, enable **General settings → Answers → Show request details under questions**.
 
 </details>
@@ -411,6 +512,8 @@ By default, quick replies require focus. On macOS, the scroll shortcuts work whi
 - While waiting for the first words, choose **⚡ → Stop and retry with a brief answer** to resend just this question. The icon gets an outline after ten seconds. A retry can use additional credits and keeps your preference for future messages.
 - For brief answers, Artёmio asks the model to lead with the answer and lowers reasoning effort for that turn when supported. The instruction stays out of the conversation. Linked chats only use lower reasoning when available. The provider's Fast setting stays unchanged. Brief answers use keyword search for the knowledge base. Notes, recaps, email drafts and fact checks keep their usual settings.
 - Click a screenshot thumbnail to open a larger preview. Under any finished response, use the copy button or choose **Retry request** from the **···** menu. Repeating an earlier request sends it at the end of the chat. Repeating the latest request adds an answer version.
+- **Conversation branches.** Click **Branch from here** to the left of a question or below a finished answer. A separate chat opens with the conversation up to and including that message. If an answer has several versions, the branch keeps the one on screen. Ask a new question to continue. The original chat stays unchanged.
+- Switch branches in the list above the conversation or click the parent chat’s title at the branch point. Each branch appears in **History**. It includes only messages available in Artёmio and the attachments sent with them. Drafts, notes, session transcripts and project folder access stay with the original chat. Branching is unavailable in incognito chats.
 
 </details>
 
@@ -420,11 +523,19 @@ By default, quick replies require focus. On macOS, the scroll shortcuts work whi
 - Open **Mode** to select a mode or toggle **Transcribe screenshots**. In **Dashboard → Modes**, edit a mode and its notes template, duplicate the current draft, or create a mode from scratch. Use **Restore defaults** to restore the selected built-in mode's original name, instructions, and notes template. Use **Make active** to try a copy in chat. The preview shows the instructions assembled for an Artёmio chat. In **Shared prompts**, edit the base instructions and the screenshot transcription prompt.
 - Open **Dashboard → Context** to manage user context, memory and the knowledge base for each profile. Existing documents and new chats use **Global** by default. Create a profile for a project or task, then choose it next to the mode in the chat toolbar. Each chat remembers its profile.
 - Under **User context**, choose **Add files to user context…** or **Paste text…** to add your résumé or a project overview. When user context is on, Artёmio includes the full text of the selected files and notes in the chat instructions. Both sections accept the same file formats as chat attachments.
-- Under **Profile memory**, save a fact or decision of up to 1,200 characters. In chat, select part of a reply and click the bookmark below it. With no selection, the editor opens the whole reply. Review the text and profile before saving. Artёmio stores memories locally only when you save them. You can edit an entry, uncheck it to pause it or remove it.
-- Choose **Add files to the knowledge base…** to select manuals or reference guides. Keyword and semantic search run on your device. When you add your first file or memory, Artёmio builds a local index using [multilingual E5-small](https://huggingface.co/intfloat/multilingual-e5-small), with a one-time 135 MB download. Keyword search stays available during setup.
-- With **Knowledge base** on, Artёmio searches the selected profile’s documents and enabled memories using your typed question. If the question is blank, it uses the last utterance in the request, then screenshot text if no speech is available. The provider receives up to five excerpts. When matches are weak, the request goes out without sources. This can miss paraphrases. Automatic and brief replies use keyword search only.
-- **Knowledge base sources** labels saved entries as **profile memory**. Turning off the knowledge base or choosing **Plain** stops retrieval from documents and memories. Previously sent excerpts may remain in linked chat history even after you remove a memory.
-- **Refine search queries with the selected model** is off by default. If you enable it, the selected provider receives an excerpt of the query and suggests alternative search phrases when both local keyword and semantic search find few matches.
+- Under **Profile memory**, save a fact or decision of up to 1,200 characters. In chat, select part of a reply and click the bookmark below it. The bookmark automatically adds the selection to the current profile’s memory. With no selection, it uses the entire reply. If it exceeds 1,200 characters, shorten it in the editor. Edits save automatically. You can edit an entry, uncheck it to pause it or remove it.
+- Optionally turn on **Save memories automatically** for a profile. With the knowledge base enabled, after a successful reply Artёmio uses local rules to collect up to three short statements from your typed message, such as “I prefer short answers.” Rules skip questions, quotations and some sensitive data. They can miss details. Review entries marked **Saved automatically**. This feature ignores attachments, window text, transcripts and model replies.
+- Incognito chats skip profile memory lookup and collection. Deleting, disabling or changing an entry invalidates a pending preview that uses it. To prevent automatic relearning, Artёmio keeps a local fingerprint of a deleted or corrected statement. You can still add it manually. Deleting a memory leaves the original chat messages in place.
+- Choose **Add files to the knowledge base…** to select manuals or reference guides. Keyword and semantic search run on your device. When you add your first file or memory, Artёmio builds a local index using [multilingual E5-small](https://huggingface.co/intfloat/multilingual-e5-small), with a one-time 135 MB download. Keyword search stays available during setup. The first semantic document search downloads [mMARCO MiniLM](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) (119 MB) in the background and verifies its checksum. Keyword search and E5 continue working if the second model is unavailable. The Context page shows the status of both models. If MiniLM fails, Artёmio retries on the next search after a delay of 30 seconds to 5 minutes. You can retry indexing if some documents failed.
+- Choose **Add folder…** to import supported files from the folder and its subfolders. Expand the tree to review files. Uncheck a file or a whole folder to exclude it from search. Artёmio skips hidden names, symbolic links and macOS app bundles. Only folders with imported files appear.
+- Artёmio checks linked files at startup and in the background. It picks up edits, new files, renames and moves within the selected tree. It can also follow a renamed root or standalone file in the same parent folder. If an original is unavailable, the last saved copy remains searchable until you uncheck or remove it.
+- Older imports need a one-time link. Choose the original folder again with **Add folder…**, or use **Link original…** next to a standalone file. Links stay on this device. Exported profiles contain copies and relative paths.
+- Search checks the text and code in every selected branch. A folder name helps narrow results when the content matches. A stronger match elsewhere can still appear. Ask to search “only in Module 2” for a strict limit. Sources include paths such as `Calculus/Module 2/Lectures/Limits.pdf`, starting at the selected folder. Ask “Which files are in the Calculus folder?” to get a listing of searchable files, subject to the excerpt limit. Removing a folder from Artёmio leaves the originals on disk. If the specified folder is unchecked, search skips similarly named folders. Moving a file into an excluded folder also excludes the file.
+- With **Knowledge base** on, Artёmio searches the selected profile’s documents and enabled memories using your typed question. If the question is blank, it uses the last utterance in the request, then screenshot text if no speech is available. The provider receives up to five excerpts. Automatic and brief replies use keyword search only.
+- For short questions, including a single meaningful word, MiniLM checks nearby document passages. Search considers meaning, names and the requested fact. For example, a price needs to refer to the requested plan. This check can return one document excerpt or none. Artёmio evaluates profile memories separately.
+- Artёmio indexes long passages in smaller token windows. On PDF import, it also runs OCR on scanned pages whose only selectable text is a page number. Reimport older scans if their text is missing.
+- **Knowledge base sources** labels saved entries as **profile memory**. Turning off the knowledge base or choosing **Plain** stops retrieval from documents and memories. Previously sent excerpts may remain in linked chat history even after you remove a memory. Each answer version keeps its own source list. Artёmio rechecks access to selected materials before sending a request.
+- **Refine search queries with the selected model** is off by default. If you enable it, the selected provider receives an excerpt of the query and suggests alternative search phrases when both local keyword and semantic search find few matches. Artёmio skips refinement when request preview is on.
 
 </details>
 
@@ -435,8 +546,11 @@ By default, quick replies require focus. On macOS, the scroll shortcuts work whi
 - Artёmio asks the model to identify distinct paths automatically. When the model marks multiple paths in an architecture diagram, select a scenario above the diagram to highlight its components and connections. You can zoom and drag the diagram. Database schemas show tables, keys and references.
 - Open **Find in chat** from the **···** menu or use its shortcut while Artёmio has focus. Press Enter or Shift + Enter to move between highlighted matches and Esc to close the search.
 - In **Dashboard → History**, search chats, notes, and transcripts. **Current chat · TXT** saves a readable copy. **Export JSON…** lets you select chats to transfer. **Import JSON…** adds independent copies of selected chats from a chat or profile export. Use **Edit** to export or delete selected chats. Linked sessions can open in the corresponding Codex or Claude Code client.
-- **…** contains Quick Assist, Transcript, Notes, New chat and Dashboard. On macOS, the menu-bar icon also opens the Dashboard when Privacy mode is off. Use the eye or incognito icon to turn Privacy mode on or off. The panel stays open.
-- **New chat** (also ⌘ + N on macOS and Ctrl + N on Windows and Linux) leaves an already fresh chat in place, preserving its draft and queued images.
+- **…** contains Quick Assist, Transcript, Notes, New chat and Dashboard. On macOS, the menu-bar icon also opens the Dashboard when Privacy mode is off. Use the eye icon to turn Privacy mode on or off. The panel stays open.
+- Choose **Home → Incognito** or **… → New incognito chat** for a chat without local history. Ending a recording leaves the chat open so you can review the transcript and generate notes. Closing the chat, switching chats or quitting Artёmio discards the conversation, draft, attachments, transcript and notes.
+  - Incognito chats stay out of search, statistics, exports, profile memory and crash recovery. The teleprompter imports documents as text. Privacy mode for screen sharing works independently.
+  - Providers may retain data you send. A crash can leave temporary files from audio processing, document conversion or Antigravity.
+- In a regular chat, **New chat** (also ⌘ + N on macOS and Ctrl + N on Windows and Linux) leaves an already fresh chat in place, preserving its draft and queued images.
 
 </details>
 
@@ -453,7 +567,11 @@ By default, quick replies require focus. On macOS, the scroll shortcuts work whi
 | Knowledge base excerpts sent with one request | 5 |
 | Claude Code CLI input, including text and Base64 images | 10 MiB |
 
-**Long conversations.** Artёmio includes the most recent complete lines that fit. Updating notes uses new fragments and the existing notes. A provider’s context window can be smaller. When its size is known, Artёmio estimates the request plus space for a reply. If it looks too large, a manual request offers **Go back** or **Send anyway**. Automatic replies stop before sending that request. [Transcript selection](src/conversation/transcript-window.cjs) · [Request limits](src/conversation/session-request.cjs) · [Claude Code input](src/providers/claude/print-request.cjs)
+**Long conversations.** Artёmio estimates the input size and reserves room for a reply. When the provider gives no limit, it plans for 8,192 tokens for text or 16,384 for requests with images. The actual model limit may differ.
+
+When space runs low, Artёmio keeps recent exchanges together and quotes excerpts from earlier messages or skips them. If needed, it reduces search results and removes older whole utterances. Preview and request details show these changes. The full local conversation stays intact. For an Artёmio chat, the app may start a new provider thread with a shorter history. Linked external chats stay on their original thread.
+
+The app keeps the current question, explicit selection and attachments intact. If the request still looks too large, choose **Go back** or **Send anyway**. Automatic replies stop before sending that request. A rejected request leaves speech and attachments available for the next question. [Context sizing](src/conversation/fit-context.cjs) · [Transcript selection](src/conversation/transcript-window.cjs) · [Request limits](src/conversation/session-request.cjs) · [Claude Code input](src/providers/claude/print-request.cjs)
 
 **Files and OCR.** Import UTF-8 text or UTF-16 with a byte-order mark, including files with no extension. Supported documents include PDF, DOCX, XLSX, PPTX, Office templates and macro-enabled variants, OpenDocument and EPUB. For PDFs, Artёmio reads the text layer first and runs OCR only on pages with no text. It can miss words inside images on a page that already contains text.
 
@@ -518,21 +636,39 @@ Application data lives in `~/Library/Application Support/Artёmio/` on macOS, `%
 
 In **Settings → General settings → Transfer profile**, select **Export profile**. On the other device, select **Import profile**, open the JSON file and check the groups and chats you want. Clear **Include attachments** to skip attachments. To import settings alone, click **Deselect all**, then check **App settings**.
 
-Each import adds new copies of chats, custom modes and materials. Selected settings, shortcuts, built-in modes and instructions, quick replies and the global dictionary replace current values. Images are copied into the new profile. Materials include memories and their enabled state. Documents transfer as saved text and context files become independent text entries. Original documents, prepared model requests, links to external sessions, API keys, sign-ins, project permissions, device settings and downloaded models stay on the original device.
+Each import adds new copies of chats, custom modes and materials. Artёmio skips duplicate memories within the same profile. Chats include the teleprompter script as plain text even when you skip attachments. Selected settings, shortcuts, built-in modes and instructions, quick replies and the global dictionary replace current values. Images are copied into the new profile. Materials include memories and their enabled state. Documents transfer as saved text and context files become independent text entries. Original documents, prepared model requests, links to external sessions, API keys, sign-ins, project permissions, device settings and downloaded models stay on the original device.
 
 **The JSON file is unencrypted.** Messages, instructions and attachments can contain private information. Store it securely and only import files you trust. Each file is limited to 128 MB. Transfer large histories in batches through **History**. Import accepts JSON files created by Artёmio export.
 
-For a one-time automatic import, set `ARTEMIO_IMPORT_FROM` to a directory containing `history.json` before the first launch. Artёmio copies history, settings, images, diagnostics and workspace files only if the default folder has no history. It leaves the original files in place. Setting `ARTEMIO_DATA_DIR` uses a separate data folder and disables this import. Import omits knowledge base files, saved API connections and Codex project permissions.
+For a one-time automatic import, set `ARTEMIO_IMPORT_FROM` to a directory containing `history.sqlite` or a legacy `history.json` before the first launch. Artёmio copies history, settings, images, diagnostics and workspace files only if the default folder has no history. It leaves the original files in place. Setting `ARTEMIO_DATA_DIR` uses a separate data folder and disables this import. Import omits knowledge base files, saved API connections and Codex project permissions.
 
-- `history.json` holds messages, transcripts, notes, settings, modes, user context, image previews, and Codex, Claude Code, or Antigravity session IDs.
+On the first launch after upgrading, Artёmio checks the existing `history.json` and imports it into SQLite in one transaction. Once the import succeeds, only SQLite receives updates. The original JSON stays on disk as a backup and can still contain chats you delete later. If loading fails, saving is disabled to protect the existing history.
+
+The first time Artёmio opens the knowledge base after upgrading, it imports extracted text, memories and linked sources from `knowledge/` into a separate `knowledge.sqlite` database. It reuses compatible `.bin` vectors and recalculates the rest locally. Unreadable documents are retried on the next launch. The original JSON and `.bin` files remain as backups and can retain material you delete later.
+
+Semantic search runs `sqlite-vec` in a worker thread. E5 generates embeddings. Search respects the selected profile, folder scope and enabled documents. Artёmio combines semantic results with BM25 keyword matches and reranks them with MiniLM when available. If the extension is unavailable, including on Windows ARM64, the worker compares the same vectors in JavaScript.
+
+**Local history and the knowledge base are unencrypted.** SQLite uses a write-ahead log (WAL) and an FTS5 index for searching messages, transcripts and notes. Autosave updates changed records in a background thread. The index takes extra disk space. For a full backup, quit Artёmio and copy the data folder. While the app is running, recent changes may still be in `history.sqlite-wal` and `knowledge.sqlite-wal`.
+
+- `history.sqlite` holds messages, transcripts, notes, settings, modes, user context, image previews, and Codex, Claude Code, or Antigravity session IDs.
 - `api-connections.json` holds connection settings and encrypted API keys when protected storage is available.
 - `images/` stores attached image files.
-- `knowledge/` holds imported documents and their local semantic index.
+- `knowledge.sqlite` holds extracted document text, memories, metadata, linked source paths and passage vectors.
+- `knowledge/semantic/` holds local search models.
 - `models/` caches downloaded speech models.
 - `audio-temp/` holds temporary WAV segments, which are normally removed after transcription.
+- `running-session` holds a session identifier and the recording or Live state. Artёmio removes it on normal exit.
 - `workspace/` contains a working directory for each CLI that Artёmio launches, including Codex, Claude Code and Antigravity.
 
 History does not expire automatically. Provider CLIs can keep separate copies. A crash can leave temporary WAV files on disk.
+
+### Crash Recovery
+
+Artёmio reloads a crashed window and tries to restart if the main process exits unexpectedly. On the next launch, it restores the window layout, active chat, tab and teleprompter reading position. The chat retains saved drafts, attachments, notes and transcripts. If the app crashes again within a minute, reopen it manually.
+
+Recording and GPT Live resume automatically only if active before the crash. Live reconnects in the same chat and profile when the panel is visible. A muted microphone stays muted. A paused session stays paused. If the audio capture or local speech recognition process crashes separately, Artёmio tries to resume recording once per minute. Normal exits disable automatic audio resumption. Incognito chats are excluded from recovery.
+
+Artёmio transcribes saved WAV segments from the pending queue locally and adds the text to the original chat. The most recent edits and audio still in memory can be lost. To avoid duplicate charges or file edits, Artёmio leaves interrupted AI requests for you to retry with **··· → Retry request** under the reply.
 
 </details>
 
@@ -565,7 +701,7 @@ History does not expire automatically. Provider CLIs can keep separate copies. A
 | Speech | GigaAM v4, OpenAI Whisper large-v3-turbo, NVIDIA Parakeet TDT 0.6B v3, sherpa-onnx, Python 3.12 with MLX (`mlx-whisper`, `parakeet-mlx`), pyannote and WeSpeaker |
 | Voice and browser | GPT Live over WebRTC, macOS speech synthesis, Chromium Manifest V3, AudioWorklet and Native Messaging |
 | Models | Codex App Server, Claude Code CLI and Claude Agent SDK, Antigravity CLI over ACP, OpenAI-compatible Chat Completions, Anthropic Messages, `gpt-tokenizer` |
-| Search and documents | BM25, multilingual E5-small, Hugging Face Tokenizers, ONNX Runtime, reciprocal rank fusion, PDFKit, Vision, pypdf, Tesseract, Poppler |
+| Search and documents | BM25, multilingual E5-small, mMARCO MiniLM, Hugging Face Tokenizers, ONNX Runtime, reciprocal rank fusion, PDFKit, Vision, pypdf, Tesseract, Poppler |
 | Answers | Marked, DOMPurify, KaTeX, Prism Code Editor, highlight.js, Dagre, SVG, Material Icon Theme |
 | Build and quality | npm, Make, Electron Packager, NSIS, dpkg-deb, Node test runner, Swift tests, Oxlint, Stylelint, HTML Validate, Ruff, Stryker, GitHub Actions |
 
@@ -576,7 +712,9 @@ History does not expire automatically. Provider CLIs can keep separate copies. A
 | Command | Scope |
 | --- | --- |
 | `npm test` | Offline JavaScript tests. The macOS signing test requires the identity created during setup. |
-| `npm run test:native` | macOS only. Exercises the Swift capture helper with synthetic PCM audio buffers. |
+| `npm run test:native` | macOS only. Tests Swift audio capture with synthetic PCM buffers. |
+| `node --test tests/smoke/knowledge-relevance.cjs` | Checks retrieval and abstention on synthetic documents using E5 and MiniLM. Downloads models into `.build/test-models`. Set `ARTEMIO_TEST_MODEL_CACHE` to reuse local weights. You can also run [Semantic search model tests](.github/workflows/semantic-search.yml) manually in GitHub Actions. |
+| `node --test tests/smoke/hardware-acceleration.cjs` | Compares voice vectors and times echo suppression and Community-1 on synthetic audio. Set `ARTEMIO_TEST_SPEECH_CACHE` to an existing models directory or let the test download Community-1 into `.build/test-models`. |
 
 Offline tests cover chat and provider routing, local profiles, history migration and persistence, knowledge retrieval, code blocks and diagrams, audio processing, and model download and reload behavior. Provider tests use local fixtures. CI runs the JavaScript suite on Linux. On macOS, it checks the Swift capture code and runs native audio tests. The signing test runs locally on macOS with the signing identity from setup. [CI workflow](.github/workflows/test.yml)
 
@@ -607,6 +745,7 @@ Run the following checks separately. Live requests use the signed-in account’s
 | `node tests/smoke/screen-context.cjs /absolute/path/to/invert-binary-tree.png` | Supply a screenshot of Invert Binary Tree. Check that the preceding voice question does not affect the solution. |
 | `node tests/smoke/live-capture.cjs 'expected speech' Computer` | Start Listen in the installed app and play known speech. Replace the pattern with words you expect in the Computer channel. |
 | `node tests/smoke/audio-idle.cjs /absolute/path/to/speech.wav` | Use a known mono 16 kHz WAV file. A short idle timeout exercises Parakeet unload and reload locally, without calling Codex. |
+| `node tests/smoke/crash-recovery.cjs` | Force a renderer crash and kill the test Electron process. Verify automatic restart, session recovery and clean exit with a temporary profile, simulated recording, no microphone and no accounts. |
 
 </details>
 
@@ -623,9 +762,18 @@ Run the following checks separately. Live requests use the signed-in account’s
 
 ### Interface translations
 
-The locale registry and display strings are in [src/shared/locales.js](src/shared/locales.js). To add a language, register its BCP 47 code (for example, `zh-Hans`), native name, response-language name, and text direction. Add the message translations and the count forms returned by `Intl.PluralRules`. The two renderers, native menus and language picker share the registry. English source phrases are stable keys for existing messages. Across translations, keep the same `{placeholders}`. Pass keys and values separately when reporting errors so that open notices and saved answer failures can be displayed in the current language.
+Each language has one JSON file in [src/shared/locales](src/shared/locales). The dashboard, floating panel, About window, native menus and language pickers share this catalog. Regional settings such as `es-MX` and `pt-PT` use the matching base language when a regional translation is unavailable.
 
-Built-in prompts live in [src/prompts](src/prompts). Edit the English Markdown file and run `npm run prompts:check` offline. For automatic translation, `npm run prompts:sync` and `npm run prompts:watch` send only built-in entries with missing or stale translations to your configured Codex model, which may run in the cloud. To import a translation offline, run `npm run prompts:apply -- ru modes/coding ./coding.ru.md`. Review the [Russian translations](src/prompts/locales/ru.json) before release. See the [catalog and profile guide](docs/prompts.md).
+1. Run `npm run locales:add -- nl` to create a Dutch template. Replace `nl` with the BCP 47 code you need. The command keeps existing files intact.
+2. Check the native name, English reply language and text direction. Fill in `messages` and `counts` using [en.json](src/shared/locales/en.json) as a reference. Keep the keys and `{placeholders}` intact. Set `whisper` to `true` only for a language code supported by both Whisper backends.
+3. Run `npm start` to preview the language. Empty entries fall back to English. The app builds `locales.browser.js` from the JSON files on start and before packaging.
+4. [Translate the built-in prompts](docs/prompts.md) and run `npm run locales:check` and `npm run prompts:check` before release.
+
+The microphone extension’s setup page uses the browser language and the `extension.*` entries. Run `npm run locales:build` to refresh both the app and extension translations when launching Electron directly. The Windows installer has a separate language list in [windows-installer.nsi](scripts/windows-installer.nsi).
+
+Add new interface keys to the English file first, then translate them in each catalog. For errors, pass keys and values separately so saved failures and open notices follow the current language.
+
+Built-in prompts live in [src/prompts](src/prompts). Edit the English Markdown file and run `npm run prompts:check` offline. For automatic translation, `npm run prompts:sync` and `npm run prompts:watch` send only built-in entries with missing or stale translations to your configured Codex model, which may run in the cloud. To import a translation offline, run `npm run prompts:apply -- ru modes/coding ./coding.ru.md`. Review the [translations](src/prompts/locales) before release. See the [catalog and profile guide](docs/prompts.md).
 
 ## Licensing
 
