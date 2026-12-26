@@ -1,10 +1,11 @@
+const { validSuggestions } = require('../shared/answer-voice.js');
 const { randomUUID } = require('node:crypto');
 const { chatMessageText, sessionTitle } = require('../shared/i18n.js');
 const { UiError } = require('../shared/errors.cjs');
-const { defaultPreferences, restorePreferences, DEFAULT_SHORTCUTS } = require('./preferences.cjs');
+const { restorePreferences, DEFAULT_SHORTCUTS } = require('./preferences.cjs');
 const { QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { ATTACHED_TEXT_LIMIT } = require('../conversation/session-request.cjs');
-const { defaultModes } = require('../conversation/mode-presets.cjs');
+const { defaultModes, SHARED_PROMPT_DEFAULTS } = require('../conversation/mode-presets.cjs');
 const { storePrompts, restorePrompts, PROFILE_VERSION } = require('../conversation/prompt-profile.cjs');
 const { transcriptKey } = require('../conversation/transcript-groups.cjs');
 const { markEdit } = require('../prompts/overrides.cjs');
@@ -96,6 +97,11 @@ function chatData(chat, image, ui) {
       row.detectedQuestion = item.detectedQuestion;
       row.questionConfidence = item.questionConfidence;
     }
+    if (item.role === 'assistant' && Array.isArray(item.suggestions)) {
+      check(validSuggestions(item.suggestions));
+      row.suggestions = item.suggestions.slice();
+      if (typeof item.rawText === 'string') row.rawText = string(item.rawText);
+    }
     if (item.live === true) row.live = true;
     if (item.transcriptQuote === true) row.transcriptQuote = true;
     if (item.codeVersions) row.codeVersions = codeHistory(item.codeVersions);
@@ -134,7 +140,7 @@ function chatData(chat, image, ui) {
 function portableSettings(input) {
   const result = strings(record(input), ['theme', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'questionFilter', 'replyPace', 'diarizationEngine'], 60);
   for (const flag of ['autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes',
-    'contentProtection', 'noFocusWhenPrivate', 'alwaysOnTop', 'interactiveButtons', 'autoReply', 'micQuestions', 'questionContext', 'ignoreLogistics', 'speakAnswers', 'speakFirstTwo', 'echoSuppression', 'diarization', 'refineSpeakers',
+    'contentProtection', 'noFocusWhenPrivate', 'alwaysOnTop', 'interactiveButtons', 'autoReply', 'autoSuggestions', 'micQuestions', 'questionContext', 'ignoreLogistics', 'speakAnswers', 'speakFirstTwo', 'echoSuppression', 'diarization', 'refineSpeakers',
     'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot', 'showRequestDetails']) {
     if (typeof input[flag] === 'boolean') result[flag] = input[flag];
   }
@@ -152,15 +158,20 @@ function portableSettings(input) {
 function portablePrompts(shared, modes) {
   const ids = new Set();
   return {
-    shared: strings(record(shared), ['baseInstructions', 'transcribeInstructions']),
+    shared: strings(record(shared), Object.keys(SHARED_PROMPT_DEFAULTS)),
     modes: list(modes, 1000).map(mode => {
       const id = string(record(mode).id, 128);
       check(id && !ids.has(id));
       ids.add(id);
       const fields = ['name', 'instructions', 'notesTemplate'];
-      return builtinIds.has(id)
+      const value = builtinIds.has(id)
         ? { id, overrides: strings(record(mode.overrides), fields, 20000) }
         : { id, custom: true, ...strings(mode, fields, 20000) };
+      if (mode.quickActions) value.quickActions = list(mode.quickActions, 9).map(row => ({
+        label: string(record(row).label ?? '', 60), prompt: string(row.prompt ?? '', 4000),
+      }));
+      if (value.custom && builtinIds.has(mode.quickPreset)) value.quickPreset = mode.quickPreset;
+      return value;
     }),
   };
 }
@@ -256,9 +267,8 @@ function previewData({ chats, profile }) {
 }
 
 function importPrompts(prompts, preferences, current, modeIds) {
-  const defaults = defaultPreferences();
-  for (const field of ['baseInstructions', 'transcribeInstructions']) {
-    preferences[field] = defaults[field];
+  for (const [field, value] of Object.entries(SHARED_PROMPT_DEFAULTS)) {
+    preferences[field] = value;
     markEdit(preferences, field, false);
   }
   const modes = prompts.modes.map(mode => {

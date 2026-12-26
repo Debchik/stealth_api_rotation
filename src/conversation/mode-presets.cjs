@@ -3,8 +3,16 @@ const { manifest, prompt, digest } = require('../prompts/registry.cjs');
 const { hasEdit } = require('../prompts/overrides.cjs');
 const legacy = require('../prompts/legacy-defaults.json');
 
-const BASE_INSTRUCTIONS = prompt('system/base');
-const TRANSCRIBE_INSTRUCTIONS = prompt('system/transcription');
+function sharedPromptDefaults(locale) {
+  return {
+    baseInstructions: prompt('system/base', locale),
+    transcribeInstructions: prompt('system/transcription', locale),
+    fulfillInstructions: prompt('actions/fulfill', locale),
+  };
+}
+
+const SHARED_PROMPT_DEFAULTS = sharedPromptDefaults();
+const { baseInstructions: BASE_INSTRUCTIONS, transcribeInstructions: TRANSCRIBE_INSTRUCTIONS } = SHARED_PROMPT_DEFAULTS;
 const PLAIN_INSTRUCTIONS = prompt('system/plain');
 const CUSTOM_MODE_NAME = 'Custom mode';
 const catalog = new Map(manifest.modes.map(({ id, name, notes }) => [id, {
@@ -91,6 +99,7 @@ function responseLanguage({ language, uiLocale }) {
 }
 
 module.exports = {
+  sharedPromptDefaults, SHARED_PROMPT_DEFAULTS,
   PLAIN_INSTRUCTIONS, BASE_INSTRUCTIONS, TRANSCRIBE_INSTRUCTIONS, MODE_TEMPLATES, CUSTOM_MODE_NAME,
   defaultModes, newMode, upgradeModes, localizeMode, localizeBaseInstructions, localizeTranscribeInstructions, responseLanguage,
 };

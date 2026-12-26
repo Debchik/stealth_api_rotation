@@ -5,6 +5,9 @@ const { PROVIDERS, isDirectProvider } = require('../providers/catalog.cjs');
 const { chatProvider } = require('../providers/chat-routing.cjs');
 const { translator, renderMessage, sessionTitle, audioLabel } = require('../shared/i18n.js');
 const { errorNotice } = require('../shared/errors.cjs');
+const { modeActions, actionDefaults } = require('../conversation/mode-actions.cjs');
+const { sharedPromptDefaults, SHARED_PROMPT_DEFAULTS } = require('../conversation/mode-presets.cjs');
+const { editedValues } = require('../prompts/overrides.cjs');
 const { quickReplyPrompts } = require('../conversation/answer-actions.cjs');
 const { selectedAnswer, selectedAnswerIndex } = require('../conversation/answer-versions.cjs');
 const { groupTranscript } = require('../conversation/transcript-groups.cjs');
@@ -56,6 +59,9 @@ function createPresentation(environment, parts) {
       apiConnection: isDirectProvider(providersState.selectedProvider) ? parts.providers.apiConnections.settings(providersState.selectedProvider) : undefined,
       reasoningEfforts: parts.providers.reasoningEfforts(selection.selectedModel || session?.codexTarget?.model),
       connectionAuth: providersState.connectionAuth, accountSignInRequired: providersState.accountSignInRequired, quickReplyDefaults: quickReplyPrompts(settingsState.preferences.uiLocale),
+      modeActions: modeActions(parts.settings.currentMode(), settingsState.preferences),
+      modeActionDefaults: includeHistory ? Object.fromEntries(settingsState.modes.map(mode =>
+        [mode.id, actionDefaults(mode, settingsState.preferences.uiLocale)])) : undefined,
       quickReplyAttachments: attachmentsState.quickReplyAttachments.map(items => items.map(({id, name, preview}) => ({id, name, preview}))),
       ...parts.providers.profileSnapshot(session),
       connectedCodexProfile: providersState.codexConnection?.profile.home,
@@ -68,7 +74,9 @@ function createPresentation(environment, parts) {
       importingKnowledge: !!materialsState.importingKnowledgeProfileId, knowledgeIndexStatus: materialsState.semanticIndex?.status || 'idle',
       builtinModeIds: parts.settings.BUILTIN_MODE_IDS, modes: settingsState.modes.map(parts.settings.modeForEditor),
       supportsModes: parts.settings.supportsModes(session), modeId: parts.settings.currentMode().id,
-      preferences: {...settingsState.preferences, baseInstructions:parts.settings.baseInstructionsForEditor(), transcribeInstructions:parts.settings.screenshotInstructions()},
+      sharedPromptDefaults: includeHistory ? sharedPromptDefaults(settingsState.preferences.uiLocale) : undefined,
+      sharedPromptEdits: includeHistory ? Object.keys(editedValues(settingsState.preferences, SHARED_PROMPT_DEFAULTS)) : undefined,
+      preferences: { ...settingsState.preferences, ...parts.settings.sharedPrompts() },
       briefReplyActive: parts.answers.briefReplyActive(), canRestartBriefly: parts.answers.canRestartBriefly(),
       generatingNotes: parts.answers.generatingNotes(),
       privacyStatus: windowsState.privacy?.state(), clickThrough: !!windowsState.clickThrough,

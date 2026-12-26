@@ -1,10 +1,9 @@
-const { defaultModes, newMode, BASE_INSTRUCTIONS, TRANSCRIBE_INSTRUCTIONS, upgradeModes } = require('./mode-presets.cjs');
+const { defaultModes, newMode, SHARED_PROMPT_DEFAULTS: shared, upgradeModes } = require('./mode-presets.cjs');
 const { version } = require('../prompts/registry.cjs');
 const { applyEdits, editedValues, hasEdit } = require('../prompts/overrides.cjs');
 
 const PROFILE_VERSION = 1;
 const builtins = new Map(defaultModes().map(mode => [mode.id, mode]));
-const shared = { baseInstructions: BASE_INSTRUCTIONS, transcribeInstructions: TRANSCRIBE_INSTRUCTIONS };
 const fields = ['name', 'instructions', 'notesTemplate'];
 
 function storeMode(mode) {

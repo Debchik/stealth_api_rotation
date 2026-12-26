@@ -48,6 +48,7 @@ async function setup(t, overrides = {}) {
     preferences.quickReplies = ['Hint'];
     preferences.globalVocabulary = 'art = Artemio';
     preferences.baseInstructions = 'Be brief';
+    preferences.fulfillInstructions = 'Finish every step';
     modes[0].name = 'Custom label';
     modes.push({ id: 'mine', instructions: 'Explain', name: 'Team', files: [] });
     materialProfiles.push({ id: 'team', name: 'Team', vocabulary: 'a = b' });
@@ -102,6 +103,7 @@ test('profile JSON round trips through a second history with independent images,
   assert.equal(stored.preferences.theme, 'light');
   assert.equal(stored.preferences.autoNotes, true);
   assert.equal(stored.preferences.baseInstructions, 'Be brief');
+  assert.equal(stored.preferences.fulfillInstructions, 'Finish every step');
   assert.equal(stored.preferences.globalVocabulary, 'art = Artemio');
   assert.equal(stored.preferences.permissionsOnboardingComplete, false);
   assert.equal(stored.modes[0].name, 'Custom label');
@@ -283,4 +285,29 @@ test('profile transfer preserves paused files and notes without putting them int
   assert.equal(await b.action('memory-text', record.id), 'Project uses SQLite.');
   await b.action('set-knowledge-enabled', { id: file.id, profileId: file.profileId, enabled: true });
   assert.deepEqual(b.run("knowledgeBase.search('SQLite').map(item => item.name)"), ['Database.md']);
+});
+
+test('mode actions, voice and window settings and follow-up suggestions survive a profile import', async t => {
+  const { a, b, target, save, preview, apply } = await setup(t);
+  const levels = [];
+  b.run('fakeWin').setAlwaysOnTop = level => levels.push(level);
+  a.run(`
+    modes.find(item => item.id === 'interview').quickActions = [{label:'Tradeoffs',prompt:'List tradeoffs.'}];
+    modes.find(item => item.id === 'mine').quickPreset = 'meeting';
+    Object.assign(preferences, { autoSuggestions: false, speakFirstTwo: true, alwaysOnTop: false, interactiveButtons: false });
+  `);
+  a.chat().messages[1].suggestions = ['What next?'];
+  a.chat().messages[1].rawText = 'Log.\n<followups>{"suggestions":["What next?"]}</followups>';
+  await save();
+  await apply(await preview());
+  const stored = await new HistoryStore(target).load({});
+  assert.equal(stored.preferences.speakFirstTwo, true);
+  assert.equal(stored.preferences.autoSuggestions, false);
+  assert.equal(stored.sessions[0].messages[1].rawText, a.chat().messages[1].rawText);
+  assert.equal(stored.preferences.interactiveButtons, false);
+  assert.equal(stored.preferences.alwaysOnTop, false);
+  assert.equal(levels.at(-1), false);
+  assert.deepEqual(stored.sessions[0].messages[1].suggestions, ['What next?']);
+  assert.deepEqual(stored.modes.find(mode => mode.id === 'interview').quickActions, [{ label: 'Tradeoffs', prompt: 'List tradeoffs.' }]);
+  assert.equal(stored.modes.find(mode => mode.id === stored.sessions[0].modeId).quickPreset, 'meeting');
 });

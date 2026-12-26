@@ -1,6 +1,6 @@
 const { digest } = require('../prompts/registry.cjs');
 const legacy = require('../prompts/legacy-defaults.json');
-const { BASE_INSTRUCTIONS, TRANSCRIBE_INSTRUCTIONS } = require('../conversation/mode-presets.cjs');
+const { SHARED_PROMPT_DEFAULTS } = require('../conversation/mode-presets.cjs');
 const { QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { REPLY_PACES } = require('../conversation/reply-pace.cjs');
 const { PROVIDERS } = require('../providers/catalog.cjs');
@@ -46,9 +46,9 @@ function defaultPreferences() {
     language: 'Auto', uiLocale: 'en', theme: DEFAULT_THEME, autoNotes: false, autoNotesVersion: 1, contentProtection: false, noFocusWhenPrivate: false,
     permissionsOnboardingComplete: false, replyPace: 'off', liveVoice: '',
     diarizationEngine: 'community-1', refineSpeakers: false,
-    baseInstructions: BASE_INSTRUCTIONS, transcribeInstructions: TRANSCRIBE_INSTRUCTIONS,
+    ...SHARED_PROMPT_DEFAULTS,
     shortcutDefaultsVersion: SHORTCUT_DEFAULTS_VERSION, shortcuts: {...DEFAULT_SHORTCUTS},
-    autoReply: false, questionFilter: 'mode', micQuestions: false, questionContext: true, ignoreLogistics: true, questionSensitivity: 50, speakAnswers: false, speakFirstTwo: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', alwaysOnTop: true, interactiveButtons: true, panelOpacity: 100, answerFontSize: 14,
+    autoReply: false, autoSuggestions: true, questionFilter: 'mode', micQuestions: false, questionContext: true, ignoreLogistics: true, questionSensitivity: 50, speakAnswers: false, speakFirstTwo: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', alwaysOnTop: true, interactiveButtons: true, panelOpacity: 100, answerFontSize: 14,
     quickReplies: [], codexProfileHome: '', codexProfiles: [], claudeProfileHome: '', claudeProfiles: [],
     antigravityProfileHome: '', antigravityProfiles: [], connectedProviders: [],
   };
@@ -116,6 +116,7 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
   if (!['mode','questions','all'].includes(preferences.questionFilter)) preferences.questionFilter = 'mode';
   preferences.micQuestions = preferences.micQuestions === true;
   preferences.questionContext = preferences.questionContext !== false;
+  preferences.autoSuggestions = preferences.autoSuggestions !== false;
   preferences.ignoreLogistics = preferences.ignoreLogistics !== false;
   if (!Number.isInteger(preferences.questionSensitivity) || preferences.questionSensitivity < 0 || preferences.questionSensitivity > 100) preferences.questionSensitivity = 50;
   if (!THEMES.includes(preferences.theme)) preferences.theme = DEFAULT_THEME;

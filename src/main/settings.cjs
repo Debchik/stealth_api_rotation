@@ -8,12 +8,13 @@ const { hasLocale, modeName } = require('../shared/i18n.js');
 const { UiError } = require('../shared/errors.cjs');
 const { SUPPORTED_ENGINES, WHISPER_LANGUAGES } = require('../speech/speech-model.cjs');
 const { BROWSER_MICROPHONE_APPS } = require('../speech/browser-microphone.cjs');
-const { BASE_INSTRUCTIONS, TRANSCRIBE_INSTRUCTIONS, CUSTOM_MODE_NAME, defaultModes, newMode, localizeMode, localizeBaseInstructions, localizeTranscribeInstructions } = require('../conversation/mode-presets.cjs');
+const { SHARED_PROMPT_DEFAULTS, CUSTOM_MODE_NAME, defaultModes, newMode, localizeMode, localizeBaseInstructions, localizeTranscribeInstructions } = require('../conversation/mode-presets.cjs');
 const { QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { REPLY_PACES } = require('../conversation/reply-pace.cjs');
+const { cleanActions, actionPreset } = require('../conversation/mode-actions.cjs');
 const { buildInstructions } = require('../conversation/prompts.cjs');
 
-const WIDGET_FLAGS = ['alwaysOnTop', 'interactiveButtons', 'autoReply', 'speakFirstTwo', 'micQuestions', 'questionContext', 'ignoreLogistics', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
+const WIDGET_FLAGS = ['alwaysOnTop', 'interactiveButtons', 'autoReply', 'autoSuggestions', 'speakFirstTwo', 'micQuestions', 'questionContext', 'ignoreLogistics', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
 const SETTINGS_FLAGS = [
   'autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes', 'contentProtection', 'noFocusWhenPrivate', 'showRequestDetails',
 ];
@@ -51,9 +52,14 @@ function createSettings(environment, parts) {
 
   const modeForEditor = mode => ({...localizeMode(mode, settingsState.preferences.uiLocale), defaultName:modeDefaultName(mode)});
 
-  const baseInstructionsForEditor = () => localizeBaseInstructions(settingsState.preferences.baseInstructions || BASE_INSTRUCTIONS, settingsState.preferences.uiLocale, settingsState.preferences);
-
-  const screenshotInstructions = () => localizeTranscribeInstructions(settingsState.preferences.transcribeInstructions || TRANSCRIBE_INSTRUCTIONS, settingsState.preferences.uiLocale, settingsState.preferences);
+  function sharedPrompts() {
+    const prefs = settingsState.preferences;
+    return {
+      baseInstructions: localizeBaseInstructions(prefs.baseInstructions || SHARED_PROMPT_DEFAULTS.baseInstructions, prefs.uiLocale, prefs),
+      transcribeInstructions: localizeTranscribeInstructions(prefs.transcribeInstructions || SHARED_PROMPT_DEFAULTS.transcribeInstructions, prefs.uiLocale, prefs),
+      fulfillInstructions: prefs.fulfillInstructions || SHARED_PROMPT_DEFAULTS.fulfillInstructions,
+    };
+  }
 
   function editMode(mode, fields) {
     const edited = copyRecord(mode);
@@ -64,6 +70,11 @@ function createSettings(environment, parts) {
         markEdit(edited, key);
         edited[key] = fields[key].slice(0, key === 'name' ? MODE_NAME_LIMIT : 20000);
       }
+    }
+    if (fields.quickActions) {
+      const rows = cleanActions(fields.quickActions);
+      if (rows.some(row => row.label || row.prompt)) edited.quickActions = rows;
+      else delete edited.quickActions;
     }
     if (!edited.name.trim()) {
       edited.name = CUSTOM_MODE_NAME;
@@ -190,13 +201,12 @@ function createSettings(environment, parts) {
       if (speechChanged && (recordingState.listening || recordingState.audioBusy || parts.recording.pendingAudio())) {
         throw new Error('Pause recording and wait for transcription before changing the speech model or language.');
       }
-      if (typeof payload.baseInstructions==='string' && payload.baseInstructions !== baseInstructionsForEditor()) {
-        markEdit(next, 'baseInstructions', Boolean(payload.baseInstructions.trim()));
-        next.baseInstructions = payload.baseInstructions.trim() || BASE_INSTRUCTIONS;
-      }
-      if (typeof payload.transcribeInstructions==='string' && payload.transcribeInstructions !== screenshotInstructions()) {
-        markEdit(next, 'transcribeInstructions', Boolean(payload.transcribeInstructions.trim()));
-        next.transcribeInstructions = payload.transcribeInstructions.trim() || TRANSCRIBE_INSTRUCTIONS;
+      const displayed = sharedPrompts();
+      for (const [field, fallback] of Object.entries(SHARED_PROMPT_DEFAULTS)) {
+        if (typeof payload[field] !== 'string' || payload[field] === displayed[field]) continue;
+        const value = payload[field].trim();
+        markEdit(next, field, Boolean(value));
+        next[field] = value || fallback;
       }
       if(Array.isArray(payload.quickReplies)) next.quickReplies=QUICK_REPLY_PROMPTS.map((_,i)=>String(payload.quickReplies[i]||'').trim().slice(0,2000));
       const resumeUpdates = !settingsState.preferences.autoUpdates && next.autoUpdates;
@@ -241,6 +251,8 @@ function createSettings(environment, parts) {
       const mode = findMode(id);
       const preset = defaultModes().find(candidate => candidate.id === id);
       if (!preset || id === 'plain') throw new Error('This mode has no editable defaults.');
+      delete mode.quickActions;
+      delete mode.quickPreset;
       for (const field of ['name', 'instructions', 'notesTemplate']) {
         mode[field] = preset[field];
         markEdit(mode, field, false);
@@ -253,6 +265,8 @@ function createSettings(environment, parts) {
       const label = modeName(parts.presentation.ui, { ...copy, defaultName: modeDefaultName(source) }).trim();
       const suffix = parts.presentation.ui(' (copy)');
       copy.name = label.slice(0, MODE_NAME_LIMIT - suffix.length) + suffix;
+      if (actionPreset(source)) copy.quickPreset = actionPreset(source);
+      if (copy.quickActions) copy.quickActions = cleanActions(copy.quickActions);
       copy.id = randomUUID();
       markEdit(copy, 'notesTemplate');
       copy.files = (copy.files || []).map(file => ({ ...file }));
@@ -277,7 +291,7 @@ function createSettings(environment, parts) {
   };
 
   return {
-    currentMode, supportsModes, BUILTIN_MODE_IDS, modeForEditor, baseInstructionsForEditor, screenshotInstructions,
+    currentMode, supportsModes, BUILTIN_MODE_IDS, modeForEditor, sharedPrompts,
     modeDefaultName, actions,
   };
 }

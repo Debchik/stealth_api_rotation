@@ -1,0 +1,1 @@
+Return the follow-up questions as a single <choices> block with each question in a separate <choice> element. Use plain text inside each element, without numbering or Markdown. Do not put the block in a code fence.

@@ -18,11 +18,13 @@ const { linkedChatProvider, routeState } = require('../providers/chat-routing.cj
 const { isDirectProvider } = require('../providers/catalog.cjs');
 const { textMessage } = require('../shared/i18n.js');
 const { createSentenceStream } = require('../speech/sentence-stream.cjs');
+const { wantsSuggestions, completeSuggestions } = require('../conversation/suggestions.cjs');
 const { answerSpeechText } = require('../shared/answer-voice.js');
 const { UiError, withNotice, errorNotice } = require('../shared/errors.cjs');
 const { retrieveKnowledge } = require('../knowledge/retrieval.cjs');
 const { estimateContext, isContextOverflow } = require('../conversation/context-budget.cjs');
-const { ACTIONS, QUICK_REPLY_PROMPTS, quickReplyPrompts } = require('../conversation/answer-actions.cjs');
+const { modeActions } = require('../conversation/mode-actions.cjs');
+const { ACTIONS, QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { carryAnswerVersions, finishAnswer, selectedAnswer, selectedAnswerIndex } = require('../conversation/answer-versions.cjs');
 const { responseLanguage } = require('../conversation/mode-presets.cjs');
 const { prepareSessionRequest, routeSessionRequest, retryForSession, needsScreen, selectSessionEntry } = require('../conversation/session-request.cjs');
@@ -96,32 +98,38 @@ function createAnswers(environment, parts) {
     if (providersState.selectedProvider === 'codex') session.threadId = id;
   }
 
-  function recordDelivery(session, result) {
+  function recordDelivery(session, result, index) {
     const route = routeState(session, providersState.selectedProvider);
     route.through = session.messages.length;
+    // Revising an older answer can leave the provider on a different turn than the panel.
+    if (index < route.through - 1) route.lastAnswerIndex = index;
+    else delete route.lastAnswerIndex;
     if (result?.threadId) updateThread(session, route, result.threadId);
   }
 
-  async function replySettings({ session, selection, model, prepared, text, preferences, briefOnce, mode }) {
+  async function replySettings({ session, selection, model, prepared, text, preferences, briefOnce, mode, codeTask, fulfill }) {
     const linked = linkedChatProvider(session);
     const smart = preferences.smart && !linked;
     const selected = selection.selectedEffort;
     const efforts = parts.providers.reasoningEfforts(selection.selectedModel || session.codexTarget?.model);
     const reduced = briefEffort(efforts, selected);
     // Linked chats keep their own system instructions. Never put a style hint in user text.
-    const available = !linked || reduced !== selected;
+    const available = !fulfill && (!linked || reduced !== selected);
     const brief = available && shouldReplyBriefly({
       pace: briefOnce ? 'always' : preferences.replyPace, session, prepared, text,
       previous: recentTurns.get(session), now: Date.now() / 1000,
     });
     const files = await codexFiles.access(session, prepared, mode);
+    const suggestions = !codeTask && preferences.autoSuggestions !== false && wantsSuggestions(text || prepared.label) &&
+      !linked && mode.id !== 'plain' && ['assist', 'auto-reply'].includes(prepared.kind);
     const instructions = [
       (linked !== 'codex' || session.codexModeSelected) && prepared.instructions,
       files.instructions,
+      suggestions && prompt('system/suggestions'),
       brief && !linked && prompt('system/brief-reply'),
     ].filter(Boolean).join('\n\n');
     const effort = brief ? reduced : smart ? parts.providers.smartEffort(model, selected) : selected;
-    return { available, brief, instructions, effort: effort || undefined, smart, fileOptions: files.options };
+    return { suggestions, available, brief, instructions, effort: effort || undefined, smart, fileOptions: files.options };
   }
 
   function startTiming() {
@@ -215,10 +223,13 @@ function createAnswers(environment, parts) {
 
   async function ask(input = {}, transcribedImages = [], options = {}) {
     const timing = options.timing || startTiming();
-    const { automatic = false, keepView = false, autoReply, retryTarget, transcriptOnly = false } = options;
+    const { automatic = false, keepView = false, autoReply, retryTarget, fulfill = false, transcriptOnly = false } = options;
     const request = typeof input === 'string' ? { text: input } : input || {};
     const s = parts.sessions.active();
-    const previous = request.retry ? retryForSession(s, retryTarget) : {};
+    const previous = request.retry ? retryForSession(s, retryTarget, {
+      provider: providersState.selectedProvider,
+      clarification: fulfill ? parts.settings.sharedPrompts().fulfillInstructions : undefined,
+    }) : {};
     if (!previous) return false;
     const { retry, retryIndex = -1, inlineImage } = previous;
     const kind = answerKind(retry, request);
@@ -273,9 +284,9 @@ function createAnswers(environment, parts) {
         delete s.providerState?.[providersState.selectedProvider];
         if (providersState.selectedProvider === 'codex') s.threadId = null;
       }
-      const { available, brief, instructions, effort, smart, fileOptions } = await replySettings({
+      const { suggestions, available, brief, instructions, effort, smart, fileOptions } = await replySettings({
         session: s, selection, model, prepared, text: request.text, preferences: requestPreferences,
-        briefOnce: options.briefOnce, mode,
+        briefOnce: options.briefOnce, mode, codeTask: options.codeTask, fulfill,
       });
       const canSearchKnowledge = mode.id !== 'plain' && settingsState.preferences.knowledgeSearch;
       const refine = settingsState.preferences.knowledgeAgent && !requestPreferences.previewRequests && !automatic && !brief
@@ -356,7 +367,7 @@ function createAnswers(environment, parts) {
           carryAnswerVersions(messages[retryIndex], answer);
           messages[retryIndex] = answer;
           const question = messages[retryIndex - 1];
-          if (question?.role === 'user' && !question.transcriptQuote) {
+          if (!fulfill && question?.role === 'user' && !question.transcriptQuote) {
             question.context = requestContext;
             if (restoredImage) question.images = prepared.images;
           }
@@ -364,11 +375,12 @@ function createAnswers(environment, parts) {
           messages.push({role:'user',text:prepared.label,labelKey:prepared.labelKey,transcriptLabel:prepared.transcriptLabel,
             images:prepared.images,context:requestContext,prompt:prepared.prompt,knowledgeQuery:prepared.knowledgeQuery}, answer);
         }
-        s.lastPreparedRequest = prepared;
+        // A one-off clarification must not replace the input used by ordinary retries.
+        if (!fulfill) s.lastPreparedRequest = prepared;
       }
       const index = retryIndex >= 0 ? retryIndex : messages.length - 1;
       paintTarget = undefined;
-      target = activeAnswer = { messages, index, chatTurn, codeTask: options.codeTask, brief, timing, started: performance.now(),
+      target = activeAnswer = { messages, index, chatTurn, codeTask: options.codeTask, suggestions, brief, timing, started: performance.now(),
         notesRequest: kind === 'notes' ? prepared : undefined,
         canRestart: !options.codeTask && available && !brief && chatTurn && conversational(kind) };
       if (canSpeakAnswers() && !['notes', 'recap', 'email'].includes(kind)) {
@@ -383,7 +395,7 @@ function createAnswers(environment, parts) {
       try {
         const result = await providersState.codex.ask(outgoing);
         if (result?.interrupted && !target.restartReady) return false;
-        if (!result?.interrupted && chatTurn && !direct) recordDelivery(s, result);
+        if (!result?.interrupted && chatTurn && !direct) recordDelivery(s, result, index);
         if (!result?.interrupted && chatTurn && !prepared.fromHistory) {
           const transcribed = consumeAttachments(s, prepared);
           for (const image of transcribed) await parts.attachments.deleteUnusedImage(image);
@@ -483,7 +495,7 @@ function createAnswers(environment, parts) {
       threadId: null, text: prompt('actions/read-screen'), images: images.map(image => image.path),
       model: selection.selectedModel, serviceTier: selection.selectedServiceTier,
       effort: model?.supportedReasoningEfforts?.some(option => option.reasoningEffort === 'low') ? 'low' : selection.selectedEffort,
-      smart: false, instructions: parts.settings.screenshotInstructions(),
+      smart: false, instructions: parts.settings.sharedPrompts().transcribeInstructions,
     };
     if (settingsState.preferences.previewRequests && !await waitForUser(timing, preview.confirm(outgoing, images))) return false;
     const pending = Promise.withResolvers();
@@ -575,7 +587,7 @@ function createAnswers(environment, parts) {
 
   function quickReplyPrompt(index) {
     if (!Number.isInteger(index) || !QUICK_REPLY_PROMPTS[index]) throw new Error('Quick reply not found.');
-    return settingsState.preferences.quickReplies[index] || quickReplyPrompts(settingsState.preferences.uiLocale)[index];
+    return modeActions(parts.settings.currentMode(), settingsState.preferences)[index].prompt;
   }
 
   function runQuickReply(index) {
@@ -879,6 +891,7 @@ function createAnswers(environment, parts) {
       const a = finishAnswer(messages, index, status, error);
       const finishedAnswer = a?.state === 'completed';
       if (finishedAnswer) {
+        if (chatTurn && target.suggestions) completeSuggestions(a);
         a.completedAt = Date.now() / 1000;
         a.responseTiming = finishTiming(target);
       }
@@ -991,7 +1004,8 @@ function createAnswers(environment, parts) {
     'quick-reply': async (payload) => { await runQuickReply(payload); return parts.presentation.snapshot(); },
     'retry': async (payload) => {
       if (payload && !finishedMessage(payload.sessionId, payload.messageIndex)) return false;
-      if (await ask({retry:true}, [], { keepView: true, retryTarget: payload?.messageIndex }) === false) return false;
+      const options = { keepView: true, retryTarget: payload?.messageIndex, fulfill: payload?.fulfill === true };
+      if (await ask({retry:true}, [], options) === false) return false;
       return parts.presentation.snapshot();
     },
     'select-answer-version': async (payload) => {

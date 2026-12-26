@@ -2,6 +2,7 @@ const scenario = require('./helpers/app-scenario.cjs');
 const test=require('node:test');const assert=require('node:assert/strict');
 const {CodexClient}=require('../src/providers/codex/client.cjs');
 const {buildRequest,defaultModes}=require('../src/conversation/prompts.cjs');
+const {prompt}=require('../src/prompts/registry.cjs');
 const {EventEmitter}=require('node:events');
 
 test('Codex sends new threads with development integrations disabled', async () => {
@@ -195,6 +196,102 @@ test('regeneration creates versions in the same turn and opens the newest answer
  ]);
  assert.equal(h.calls.at(-1).text, h.calls[0].text);
  assert.equal(await action('retry', { ...target, sessionId: 'other-chat' }), false);
+});
+
+test('fulfill sends one clarification in the same thread and leaves the original retry intact', async () => {
+  const app = scenario();
+  app.chat().threadId = 'same-chat';
+  await app.action('widget-preferences', { replyPace: 'always' });
+  const target = { sessionId: app.chat().id, messageIndex: 1 };
+  await app.action('screen');
+  const first = await app.send({ text: 'Solve the problem in the screenshot.' });
+  app.complete({ text: 'Try a hint.' });
+  const question = JSON.stringify(app.chat().messages[0]);
+  await app.action('screen');
+  const draftImage = app.chat().attachments[0].id;
+  app.chat().draft = 'Next question';
+  const fulfill = fields => app.action('retry', { ...target, fulfill: true, ...fields });
+  assert.equal(await fulfill({ sessionId: 'stale' }), false);
+  assert.equal(await fulfill({ messageIndex: 0 }), false);
+  await fulfill();
+  assert.equal(app.calls.length, 2);
+  const clarification = app.calls[1];
+  assert.equal(clarification.threadId, first.threadId);
+  assert.equal(clarification.text, prompt('actions/fulfill'));
+  assert.ok(!clarification.instructions.includes(prompt('system/brief-reply')));
+  assert.match(clarification.text, /^Предыдущий ответ не соответствует моей просьбе\./);
+  assert.equal(clarification.images.length, 0);
+  assert.equal(app.chat().messages.length, 2);
+  assert.equal(await fulfill(), false);
+  app.complete({ text: 'Full solution' });
+  assert.equal(JSON.stringify(app.chat().messages[0]), question);
+  assert.equal(app.chat().messages[1].answerVersions[0].text, 'Try a hint.');
+  assert.equal(app.chat().messages[1].text, 'Full solution');
+  assert.equal(app.chat().draft, 'Next question');
+  assert.equal(app.chat().attachments[0].id, draftImage);
+  await app.action('retry', target);
+  assert.equal(app.calls[2].text, first.text);
+  assert.ok(app.calls[2].instructions.includes(prompt('system/brief-reply')));
+  assert.deepEqual(app.calls[2].images, first.images);
+  app.complete();
+});
+
+test('fulfill uses the current shared prompt even for existing answers, then returns to its default', async () => {
+  const app = scenario();
+  const target = { sessionId: app.chat().id, messageIndex: 1, fulfill: true };
+  await app.send('Original task');
+  app.complete({ text: 'Hint' });
+  const custom = 'Сделай полностью.\nПроверь {{пример}}.';
+  await app.action('preferences', { fulfillInstructions: custom });
+  await app.action('retry', target);
+  assert.equal(app.calls.at(-1).text, custom);
+  app.complete({ text: 'Solution' });
+  await app.action('preferences', { fulfillInstructions: '' });
+  await app.action('retry', target);
+  assert.equal(app.calls.at(-1).text, prompt('actions/fulfill'));
+  app.complete();
+});
+
+test('clarifying an earlier answer does not redirect the next clarification in a persistent thread', async () => {
+  const app = scenario();
+  app.chat().threadId = 'same-chat';
+  const fulfill = messageIndex => app.action('retry', { sessionId: app.chat().id, messageIndex, fulfill: true });
+  await app.send({ text: 'Task one' });
+  app.complete({ text: 'Hint one' });
+  await app.send({ text: 'Task two' });
+  app.complete({ text: 'Hint two' });
+  await fulfill(1);
+  app.complete({ text: 'First solution' });
+  await fulfill(3);
+  assert.match(app.calls.at(-1).text, /Task two/);
+  assert.match(app.calls.at(-1).text, /Hint two/);
+  app.complete({ status: 'interrupted' });
+  assert.equal(app.chat().messages[3].text, 'Hint two');
+});
+
+test('fulfill includes the previous response in API history and targets older answers in place', async () => {
+  const app = scenario();
+  app.run("selectedProvider = 'openai'");
+  const first = { sessionId: app.chat().id, messageIndex: 1 };
+  await app.send({ text: 'Original task' });
+  app.complete({ text: 'Only a hint' });
+  await app.action('retry', { ...first, fulfill: true });
+  assert.deepEqual(Array.from(app.calls.at(-1).history, turn => turn.text), ['Original task', 'Only a hint']);
+  app.complete({ text: 'First solution' });
+  await app.action('select-answer-version', { ...first, step: -1 });
+  await app.send({ text: 'A different task' });
+  app.complete({ text: 'A different answer' });
+  await app.action('retry', { ...first, fulfill: true });
+  const earlier = app.calls.at(-1);
+  assert.match(earlier.text, /Original task/);
+  assert.match(earlier.text, /Only a hint/);
+  assert.ok(earlier.text.endsWith(app.calls[1].text));
+  app.complete({ text: 'Better solution' });
+  assert.deepEqual(Array.from(app.chat().messages, m => m.text),
+    ['Original task', 'Better solution', 'A different task', 'A different answer']);
+  await app.action('retry');
+  assert.equal(app.calls.at(-1).text, 'A different task');
+  app.complete();
 });
 
 test('historical retry sends saved input in the active context and keeps the queued draft', async () => {

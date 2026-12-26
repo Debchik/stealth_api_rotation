@@ -1,10 +1,12 @@
-const { prompt: template } = require('../prompts/registry.cjs');
+const { prompt: template, manifest } = require('../prompts/registry.cjs');
 const { UiError } = require('../shared/errors.cjs');
 const { linkedChatProvider, routeRequest, routeState } = require('../providers/chat-routing.cjs');
 const { isDirectProvider } = require('../providers/catalog.cjs');
 const { ACTIONS } = require('./answer-actions.cjs');
 const { buildInstructions, buildRequest } = require('./prompts.cjs');
 const { responseLanguage } = require('./mode-presets.cjs');
+const { modeActions } = require('./mode-actions.cjs');
+const { selectedAnswer } = require('./answer-versions.cjs');
 const { transcriptKey } = require('./transcript-window.cjs');
 const { selectTranscriptGroup } = require('./transcript-groups.cjs');
 
@@ -12,7 +14,7 @@ const ATTACHED_TEXT_LIMIT = 200000;
 const WITHOUT_ATTACHMENTS = new Set(['latest', 'auto-reply', 'notes', 'recap', 'email']);
 
 function sessionFiles(session, request, quickReplies) {
-  if (WITHOUT_ATTACHMENTS.has(request?.kind)) return [];
+  if (request?.fromAnswer || WITHOUT_ATTACHMENTS.has(request?.kind)) return [];
   const index = request?.quickReplyIndex;
   const shortcutFiles = request?.kind === 'quick-reply' && Number.isInteger(index) ? quickReplies[index] || [] : [];
   return [...(session.attachments || []), ...shortcutFiles];
@@ -49,9 +51,9 @@ function savedSessionRequest(message, answer) {
   };
 }
 
-// A retry of the latest turn replaces the answer. Replaying a historical
-// question appends a turn with the current conversation as its history.
-function retryForSession(session, requestedIndex) {
+// A normal retry appends historical questions. A clarification always
+// creates a version of the chosen answer, keeping the whole chat as context.
+function retryForSession(session, requestedIndex, { clarification, provider } = {}) {
   const { messages, lastPreparedRequest } = session;
   const last = messages.findLastIndex(item => !item.transcriptQuote);
   const index = requestedIndex ?? last;
@@ -67,6 +69,22 @@ function retryForSession(session, requestedIndex) {
   if (!inlineImage && !images.length && !saved.prompt?.trim()) {
     throw new UiError('The original request is no longer available.');
   }
+  if (clarification) {
+    const selected = selectedAnswer(answer);
+    // The provider already has the most recent completed turn. Identify an
+    // earlier turn or version explicitly, including its original attachments.
+    const lastDelivered = session.providerState?.[provider]?.lastAnswerIndex ?? last;
+    const quote = !replace || index !== lastDelivered || selected !== answer || selected.state !== 'completed' || inlineImage;
+    const prompt = quote ? [
+      template('system/chat-history'),
+      JSON.stringify([{ role: 'user', text: saved.prompt }, { role: 'assistant', text: selected.text }]),
+      '', 'Current user message:', clarification,
+    ].join('\n') : clarification;
+    return {
+      retry: { ...saved, prompt, images: quote ? images : [], historyEnd: messages.length, fromHistory: true },
+      retryIndex: index, inlineImage,
+    };
+  }
   const retry = {
     ...saved, images,
     historyEnd: replace ? saved.historyEnd ?? index - 1 : messages.length,
@@ -80,7 +98,7 @@ function needsScreen(kind, request, session, enabled, capable) {
     if (capable) return true;
     throw new Error('Choose a model that accepts images or send the question without the image.');
   }
-  if (kind !== 'assist' || !enabled || !capable || request.screenText) return false;
+  if (kind !== 'assist' || request.fromAnswer || !enabled || !capable || request.screenText) return false;
   return Boolean((request.text || '').trim() && !session.attachments?.length);
 }
 
@@ -110,6 +128,9 @@ function prepareSessionRequest({
   const firstKey = transcriptGroup?.firstKey ?? transcriptEntry;
   const transcriptIndex = firstKey === undefined ? undefined : transcriptEntryIndex(session, firstKey);
   const built = buildRequest({ ...request, kind, session, mode, preferences, context, documents, transcriptIndex, transcriptGroup, autoReplyEnd, hasImage: images.length > 0 });
+  const defaultQuestions = kind === 'quick-reply' && manifest.quickReplies[request.quickReplyIndex] === 'actions/followup' &&
+    modeActions(mode, preferences)[request.quickReplyIndex]?.choices;
+  if (kind === 'followup' || defaultQuestions) built.prompt += '\n\n' + template('system/choices');
   if (!built.prompt.trim() && !images.length) {
     throw new Error('Type a message, attach files or use Listen to add new speech.');
   }

@@ -155,7 +155,7 @@ test('Checking a current locale or pruning obsolete keys needs no translation cl
 test('Stored presets contain only edits, with custom modes, blank overrides and shortcuts preserved', async () => {
   const before = {
     modes: [...defaultModes(), { id: 'my-id', name: 'Своя роль', instructions: 'Мой текст', notesTemplate: 'Мои заметки' }],
-    preferences: { ...defaultPreferences(), uiLocale: 'ru', quickReplies: ['Свой ответ'], baseInstructions: 'My base' },
+    preferences: { ...defaultPreferences(), uiLocale: 'ru', quickReplies: ['Свой ответ'], baseInstructions: 'My base', fulfillInstructions: 'Solve it' },
   };
   const coding = before.modes.find(mode => mode.id === 'coding');
   coding.instructions = '';
@@ -170,7 +170,8 @@ test('Stored presets contain only edits, with custom modes, blank overrides and 
   await store.write(first);
   const raw = JSON.parse(content);
   assert.equal(raw.promptProfile.catalogVersion, version);
-  assert.deepEqual(raw.promptProfile.shared, { baseInstructions: 'My base' });
+  assert.deepEqual(raw.promptProfile.shared, { baseInstructions: 'My base', fulfillInstructions: 'Solve it' });
+  assert.equal(Object.hasOwn(raw.preferences, 'fulfillInstructions'), false);
   assert.equal(Object.hasOwn(raw.preferences, 'transcribeInstructions'), false);
   assert.deepEqual(raw.modes.find(m => m.id === 'coding').overrides, { instructions: '' });
   assert.deepEqual(raw.modes[0].overrides, {});
@@ -178,6 +179,7 @@ test('Stored presets contain only edits, with custom modes, blank overrides and 
   const next = await store.load({});
   assert.deepEqual(next.modes, first.modes);
   assert.equal(next.preferences.baseInstructions, 'My base');
+  assert.equal(next.preferences.fulfillInstructions, 'Solve it');
   assert.equal(next.preferences.transcribeInstructions, TRANSCRIBE_INSTRUCTIONS);
   assert.equal(next.preferences.quickReplies[0], 'Свой ответ');
   assert.equal(next.modes.at(-1).instructions, 'Мой текст');
