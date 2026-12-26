@@ -7,7 +7,8 @@
   gap: 16px;
 }
 
-.row>span, .stack { color: rgb(var(--ink) / .8); }
+.row>span, .stack { color: rgb(var(--ink) / .88); }
+.row>span, .stack>span:first-child { font-weight: 500; }
 .row select, .row input:not([type=checkbox]) { min-width: 0; width: 56%; }
 .row > span + select, .row > span + input:not([type=checkbox]) { flex-shrink: 0; }
 .row:has(> input[type=checkbox]) { min-height: 26px; }
@@ -54,8 +55,18 @@
 #provider-chat-recent label:hover { background: rgb(var(--ink) / .04); }
 #provider-chat-recent label:has(:checked) { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 #provider-chat-recent input { margin: 0; flex: none; accent-color: var(--accent); }
-#provider-chat-recent span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#provider-chat-recent small { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+#provider-chat-recent label:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 7px; }
+#provider-chat-recent span, .chat-folder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#provider-chat-recent span { flex: 1; font-size: 13px; }
+.chat-folder {
+  max-width: 25%;
+  padding: 2px 6px;
+  color: var(--muted);
+  background: var(--raised);
+  border-radius: 5px;
+  font-size: 12px;
+}
+#provider-chat-recent small { min-width: 48px; text-align: end; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #provider-chat-recent:disabled { opacity: .55; }
 #provider-chat-recent:disabled label { cursor: default; }
 #provider-chat-more { display: block; margin: 10px auto; }
@@ -64,6 +75,7 @@
   color: var(--muted);
   cursor: pointer;
   font-size: 12px;
+  line-height: 26px;
 }
 
 select, input:not([type=checkbox], [type=radio]), textarea {
@@ -78,6 +90,27 @@ select, input:not([type=checkbox], [type=radio]), textarea {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--field-line));
 }
 
+.search-field { position: relative; min-width: 0; }
+.search-field input { width: 100%; }
+.search-field input:placeholder-shown { padding-inline-end: 65px; }
+.search-field kbd, #dashboard-return kbd {
+  white-space: nowrap;
+  font: 500 11px Geist, sans-serif;
+  color: var(--muted);
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 5px;
+  pointer-events: none;
+}
+.search-field > kbd {
+  position: absolute;
+  inset-inline-end: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.search-field input:not(:placeholder-shown) + kbd { display: none; }
+
 .editor {
   white-space: pre-wrap;
   line-height: 1.5;
@@ -87,18 +120,62 @@ select, input:not([type=checkbox], [type=radio]), textarea {
 
 .editor.tall { height: 260px; }
 
-#page-modes .mode-tools{margin:0 0 16px}
-.material-profile-controls{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
-.material-profile-controls .stack{flex:1;min-width:145px;margin:0}
-.material-profile-controls .actions{margin:0}
-.materials-section{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
-.materials-section h2{font-size:15px;margin-bottom:4px}
-.materials-section .card{margin-top:12px}
-#mode-instructions{height:164px}
-.mode-status{margin-bottom:0}
+.mode-tools, .material-profile-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+:is(.mode-tools, .material-profile-controls) .stack { flex: 1; min-width: 165px; margin: 0; }
+:is(.mode-tools, .material-profile-controls) .actions { margin: 0; }
+.mode-tools { border-bottom: 1px solid var(--line); padding-bottom: 16px; margin-bottom: 16px; }
+.mode-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 14px;
+}
+.mode-save .actions, .mode-save .hint { margin: 0; }
+.mode-save:has(#mode-dirty:not([hidden]), #mode-status:not([hidden])) {
+  position: sticky;
+  bottom: -32px;
+  z-index: 1;
+  margin-inline: -18px;
+  border-top: 1px solid var(--line);
+  padding: 12px 18px;
+  background: var(--panel);
+  box-shadow: 0 -6px 12px #00000008;
+}
+main:has(#page-modes:not([hidden]) :is(#mode-dirty, #mode-status):not([hidden])) { scroll-padding-bottom: 90px; }
+#mode-dirty, #mode-status { color: var(--accent); font-size: 12px; font-weight: 500; }
+#save-mode kbd { font: 500 11px Geist, sans-serif; margin-inline-start: 9px; }
+.mode-save:has(#mode-dirty[hidden]) kbd { display: none; }
+@media (width < 840px) {
+  #mode-buttons button { padding-inline: 9px; font-size: 12px; }
+}
+.materials-section h2 { margin-bottom: 4px; }
+.materials-section > .actions { margin-top: 10px; }
+.materials-section > h2 + .hint { margin-top: 4px; }
+.materials-section .card { margin: 12px 0 0; background: var(--bg); box-shadow: none; }
+.materials-section > .hint:last-of-type { margin-bottom: 0; }
+.materials-section .list:has(> .empty) { margin-top: 8px; }
+.materials-section .empty { color: var(--muted); font-size: 12px; }
+.materials-section .item:first-child { border-top: 1px solid var(--line); }
+.materials-section .item:focus-within .item-main strong { color: var(--accent); }
+.item input[type=checkbox]:enabled { cursor: pointer; }
+.item .secondary { min-height: 30px; font-size: 12px; padding: 4px 10px; }
+.item :is([data-remove],[data-remove-knowledge]) { color: var(--danger); }
+#mode-instructions { height: clamp(124px, 100vh - 535px, 260px); }
 .mode-preview{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
-#page-modes details>summary{cursor:pointer}
+#mode-editor details > summary, #mode-preview > summary {
+  cursor: pointer;
+  border-radius: 7px;
+  margin-inline: -7px;
+  padding: 7px;
+  line-height: 20px;
+  font-weight: 500;
+}
+#mode-editor details > summary:hover, #mode-preview > summary:hover { background: var(--selection); color: var(--accent); }
 #mode-preview-text{margin-top:8px}
+#shared-prompts .card-head { margin-top: 8px; font-weight: 500; }
+#shared-prompts summary + .card-head { margin-top: 0; }
+#shared-prompts .editor { height: clamp(72px, (100vh - 360px) / 3, 140px); }
 
 .actions {
   margin: 14px 0 0;
@@ -114,7 +191,12 @@ select, input:not([type=checkbox], [type=radio]), textarea {
   border: 1px solid var(--line);
   box-shadow: 0 1px 2px #10162b0a;
 }
-.primary{background:var(--accent);color:var(--accent-text);font-weight:600}
+.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--accent) 18%, transparent), inset 0 1px #ffffff18;
+}
 .primary:hover:not(:disabled){background:var(--accent-hover)}
 .secondary{background:var(--field-bg)}
 .secondary:hover:not(:disabled){background:var(--raised);border-color:var(--field-line)}
@@ -123,31 +205,118 @@ select, input:not([type=checkbox], [type=radio]), textarea {
 .link{color:var(--link);padding:0;min-height:26px;font-size:12px;font-weight:500}
 .link:enabled:hover{text-decoration:underline;text-underline-offset:3px}
 
-/* Keep the meeting actions together, even in the smallest dashboard. */
-.start-head { display:flex; justify-content:space-between; align-items:center; gap:12px; }
-#close-chat { color:var(--muted); padding:6px 9px; }
-#page-start > .lead { margin-bottom: 14px; }
-.start-actions { margin: 0 0 18px; reading-flow: flex-visual; }
-#start-new { order: -1; }
-.start-actions button { min-height: 38px; padding-inline: 15px; border-radius: 10px; }
-.start-actions .primary { padding-inline: 20px; }
-@media (width < 840px) {
-  .start-actions button, .start-actions .primary { font-size: 12px; padding-inline: 10px; }
+/* Keep new meetings and the provider picker separate from the active chat. */
+.start-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 8px;
+  margin-bottom: 14px;
+  reading-flow: grid-rows;
 }
-.start-configuration { padding-bottom: 10px; }
+#project-chat { grid-area: 1 / 2; }
+#start.primary, #start-new { grid-area: 1 / 3; }
+.start-head .lead { grid-area: 2 / 1 / 3 / -1; margin: 0; }
+.start-head button:not(.link) { border-radius: 9px; min-height: 36px; }
+/* The title can use all the space to the left of Continue, independent
+   of the two buttons in the heading above it. */
+.resume-chat {
+  grid-area: 3 / 1 / 4 / -1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 14px;
+  padding: 12px 14px 10px 18px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 17%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+.resume-chat:has(#start.primary) { display: contents; }
+.current-chat {
+  flex: 1;
+  grid-column: 1 / -1;
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+.current-chat:has(#current-chat-title[hidden] + #close-chat[hidden]) { display: none; }
+#current-chat-title {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-height: 1.36;
+  font-size: 15px;
+  font-weight: 600;
+}
+#close-chat { color: var(--muted); padding: 4px 6px; margin-inline-start: -6px; }
+#start.secondary {
+  flex: none;
+  color: var(--accent);
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+  background: var(--panel);
+}
+#start.secondary:hover:enabled { background: var(--raised); border-color: var(--accent); }
+@media (width < 840px) {
+  .start-head button:not(.link) { font-size: 12px; padding-inline: 10px; }
+}
+.start-configuration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: 14px;
+  padding-bottom: 10px;
+  reading-flow: flex-visual;
+}
 .start-configuration:not(:has(> :not([hidden]))) { display:none; }
-.start-configuration .row { margin: 0; }
-.start-configuration .row ~ .row { margin-top: 10px; }
-.start-configuration .actions { margin-top: 4px; gap: 2px 18px; justify-content: flex-end; }
-#start-options:not([hidden]) ~ .start-profile { margin-top: 9px; padding-top: 13px; border-top: 1px solid var(--line); }
-#start-api-address { margin: 0; align-self: center; }
+/* Keep the visible selectors together, even for linked chats where
+   the provider is fixed. Their actions share the next line. */
+#start-options, .start-profile { display: contents; }
+.start-configuration::after { content: ""; flex-basis: 100%; }
+.start-configuration .row {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.start-configuration select { width: 100%; }
+.start-configuration .actions {
+  order: 1;
+  margin-top: 7px;
+  gap: 2px 16px;
+  align-items: center;
+}
+.start-profile .actions { margin-inline-start: auto; }
+.start-configuration :is(.start-profile, #start-options) > .hint { order: 2; flex-basis: 100%; margin: 7px 0 0; }
+#start-api-address { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 #start-api-address:empty { display: none; }
 #start-context-card .hint, #start-context .empty { margin: 2px 0; }
+#start-context-card .card-head { margin-bottom: 2px; justify-content: flex-start; }
+#start-context-card .links { margin-inline-start: auto; }
+#start-context-card #start-context-off { font-weight: 500; }
+#start-context-card:has(#start-use-context:not(:checked)) .check { color: var(--muted); }
+#start-context .empty { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block: 9px 5px; }
+#start-context .empty .link {
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+#start-context .empty .link:hover { background: var(--selection); text-decoration: none; }
+#start-context:not(:has(.empty)) { margin-top: 8px; border-top: 1px solid var(--line); }
+#start-context-total:not(:empty) { padding-top: 9px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 #dashboard-return { text-align:center; }
+@media (height < 620px) {
+  .start-head { margin-bottom: 10px; }
+  #page-start .card { margin-bottom: 8px; }
+}
 
 /* Both kinds of material row reserve the same gutter and divider. */
 .checklist { flex-direction: column; display: flex; }
-.checklist.muted { opacity: .45; }
+.checklist.muted .check { color: var(--muted); cursor: default; }
 .list { margin: 16px 0 0; }
 
 .check, .item {
@@ -172,6 +341,11 @@ select, input:not([type=checkbox], [type=radio]), textarea {
   color: var(--muted);
 }
 
-#knowledge-list .item-main strong, #profile-memory-list .item-main strong{overflow-wrap:anywhere}
-#profile-memory-body { height: 110px; }
+#knowledge-note-body { height: 110px; }
+#text-body { height: clamp(150px, 100vh - 380px, 260px); }
+#text-editor, #knowledge-note-editor { scroll-margin-block: 16px; }
+#text-count, #knowledge-note-count { margin: 0 0 0 auto; align-self: center; font-variant-numeric: tabular-nums; }
+:is(#text-body, #knowledge-note-body)[aria-invalid=true] { border-color: var(--danger); }
+#text-limit, #text-editor:has([aria-invalid=true]) #text-count,
+#knowledge-note-limit, #knowledge-note-editor:has([aria-invalid=true]) #knowledge-note-count { color: var(--danger); }
 .item em{color:var(--danger);font-style:normal}

@@ -18,17 +18,20 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
   let initialized = false;
   let tray;
 
+  const aboutItem = () => ({ label: parts.presentation.ui('About {app}', { app: APP_NAME }), click: showAbout });
+  const quitItem = () => ({ role: 'quit', label: parts.presentation.ui('Quit Artёmio') });
+
   function updateApplicationMenu() {
     const command=(role,label)=>({role,label:parts.presentation.ui(label)});
     Menu?.setApplicationMenu(Menu.buildFromTemplate([
       {label:APP_NAME,submenu:[
-        {label:parts.presentation.ui('About {app}', {app:APP_NAME}),click:showAbout},
+        aboutItem(),
         {type:'separator'},
         {label:parts.presentation.ui('Dashboard…'),accelerator:'CmdOrCtrl+,',click:()=>openDashboard()},
         {label:parts.presentation.ui('Materials'),click:()=>openDashboard('materials')},
         {label:parts.presentation.ui('Show / hide Artёmio'),accelerator:settingsState.preferences.shortcuts.visibility || undefined,registerAccelerator:false,click:toggleWindow},
         {label:parts.presentation.ui('New chat'),accelerator:'CmdOrCtrl+N',click:()=>parts.actions.action('new').catch(e=>parts.presentation.report(e))},
-        {type:'separator'},command('quit','Quit Artёmio'),
+        {type:'separator'},quitItem(),
       ]},
       {role:'editMenu',label:parts.presentation.ui('Edit menu'),submenu:[
         command('undo','Undo'),command('redo','Redo'),{type:'separator'},
@@ -75,7 +78,7 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
     items.push({ type: 'separator' }, checkbox('contentProtection', 'Privacy mode'));
     const focus = checkbox('noFocusWhenPrivate', 'Keep focus in other apps');
     focus.enabled = preferences.contentProtection;
-    items.push(focus, { type: 'separator' }, { role: 'quit', label: ui('Quit Artёmio') });
+    items.push(focus, { type: 'separator' }, quitItem());
     tray.setContextMenu(Menu.buildFromTemplate(items));
   }
 
@@ -132,6 +135,14 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
   }
 
   const actions = {
+    'dashboard-menu': async () => {
+      const { dashboard } = windowsState;
+      // Anchor below the title bar even when opened from the keyboard.
+      const { x, y, width } = dashboard.getContentBounds();
+      Menu.buildFromTemplate([aboutItem(), { type: 'separator' }, quitItem()]).popup({
+        window: dashboard, x: x + width - 44, y: y + 42,
+      });
+    },
     'choose-reply-pace': async () => {
       const { ui, report } = parts.presentation;
       const restart = parts.answers.briefRestartAction();
@@ -173,6 +184,7 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
           : [{label:parts.presentation.ui('Connection settings…'),click:()=>openDashboard('account')}]),
         ...(linkedChatProvider(parts.sessions.active())?[{label:parts.presentation.ui('Transcribe screenshots'),type:'checkbox',checked:!!settingsState.preferences.transcribeMode,enabled:!answersState.busy && !answersState.requesting,click:item=>void parts.actions.action('preferences',{transcribeMode:item.checked}).catch(e=>parts.presentation.report(e))}]:[]),
         {label:parts.presentation.ui('Dashboard…'),click:()=>openDashboard()},
+        {type:'separator'},quitItem(),
       ]);
     },
     'choose-mode': async () => {

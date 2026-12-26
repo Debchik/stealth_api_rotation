@@ -3,6 +3,32 @@ const fs = require('node:fs');
 const { createRequire } = require('node:module');
 const { test } = require('node:test');
 const vm = require('node:vm');
+const scenario = require('./helpers/app-scenario.cjs');
+
+test('both windows offer the native quit action in their menus even when the tray is hidden', async () => {
+  const menus = [];
+  const app = scenario({ menu: {
+    buildFromTemplate: items => ({ popup: options => menus.push({ items, ...options }) }),
+  } });
+  app.run(`
+    preferences.uiLocale = 'ru';
+    preferences.contentProtection = true;
+    dashboard = {
+      getContentBounds: () => ({ x: 100, y: 120, width: 920, height: 670 }),
+      isVisible: () => true,
+    };
+  `);
+  await app.action('dashboard-menu');
+  await app.action('more');
+  assert.equal(menus[0].window, app.run('dashboard'));
+  assert.equal(menus[0].items[0].label, 'О программе Artёmio');
+  assert.equal(menus[1].window, app.run('fakeWin'));
+  for (const { items } of menus) {
+    assert.equal(items.at(-2).type, 'separator');
+    assert.equal(items.at(-1).role, 'quit');
+    assert.equal(items.at(-1).label, 'Завершить Artёmio');
+  }
+});
 
 function fixture(platform, contentProtection) {
   const trays = [];

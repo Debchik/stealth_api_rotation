@@ -1,7 +1,12 @@
 window.createArtemioMaterialsView = function createMaterialsView({ $, act, setOptions, escape, chars, t, getState, getLocale, isVisible, onChange }) {
-  let editingTextId = null, editingMaterialProfileId = null, editingProfileNameId = null;
+  let editingText, editingMaterialProfileId = null, editingProfileNameId = null;
   let materialProfileActionPending = false;
   const shortDate = ms => ms ? new Date(ms).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' }) : '';
+  const contextToggle = $('start-use-context');
+  contextToggle.onchange = async () => {
+    const result = await act('widget-preferences', { systemContext: contextToggle.checked });
+    if (!result.ok) contextToggle.checked = getState().preferences.systemContext !== false;
+  };
 
   function materialsForProfile(items, id, s) {
     const globalId = s.materialProfiles[0].id;
@@ -72,9 +77,7 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, setOp
     $('save-material-profile').disabled = materialProfileActionPending;
     const items = materialsForProfile(s.contextItems, profile.id, s);
     renderContext(items);
-    const documents = materialsForProfile(s.knowledgeDocuments, profile.id, s);
-    renderMemories(profile.id, documents.filter(doc => doc.memory));
-    renderKnowledge(s, documents.filter(doc => !doc.memory));
+    renderKnowledge(s, profile.id, materialsForProfile(s.knowledgeDocuments, profile.id, s));
   }
   function startItem(item, disabled) {
     const row = document.createElement('label');
@@ -94,17 +97,18 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, setOp
 
   // State updates arrive during recording. Keep the current control in the
   // tab order and update just the checkboxes when the selection changes.
-  const contextLists = new WeakMap();
-  function renderContextList(list, items, disabled, createRow, empty) {
+  const materialLists = new WeakMap();
+  function renderMaterialList(list, items, disabled, createRow, empty, updateSelection) {
     const key = JSON.stringify([getLocale(), disabled, items.map(({ enabled: _enabled, ...item }) => item)]);
-    if (contextLists.get(list) !== key) {
-      contextLists.set(list, key);
+    if (materialLists.get(list) !== key) {
+      materialLists.set(list, key);
       if (items.length) list.replaceChildren(...items.map(item => createRow(item, disabled)));
       else list.innerHTML = empty;
       return;
     }
     list.querySelectorAll('[data-toggle]').forEach((box, index) => {
-      box.checked = Boolean(items[index].enabled);
+      if (updateSelection) updateSelection(box, items[index]);
+      else box.checked = Boolean(items[index].enabled);
     });
   }
 
@@ -115,11 +119,14 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, setOp
     const plain = modeId === 'plain';
     $('start-material-profile').textContent = t('Materials profile: {name}', { name: profile.name });
     $('start-plain').hidden = !plain;
+    contextToggle.hidden = $('start-context-help').hidden = plain || !items.length;
+    contextToggle.checked = snapshot.preferences.systemContext !== false;
+    $('start-context-off').hidden = contextToggle.hidden || contextToggle.checked;
     const list = $('start-context');
     list.classList.toggle('muted', plain);
-    renderContextList(list, items, plain, startItem,
-      `<p class="empty">${t('No context yet.')} <button class="link" data-goto="materials">${t('Add files or text')}</button></p>
-       <p class="hint">${t('You can also add files to the knowledge base on the Context page.')}</p>`);
+    renderMaterialList(list, items, plain, startItem,
+      `<p class="empty">${t('No context yet.')} <button class="link" data-goto="materials" data-section="material-files">${t('Add files or text')}</button></p>
+       <p class="hint">${t('You can also add files and notes to the knowledge base on the Context page.')}</p>`);
     clearChat.hidden = plain || !items.some(entry => entry.enabled);
     $('start-context-total').textContent = items.length ? t('Ticked: {characters}', { characters: chars(contextChars) }) : '';
   }
@@ -180,105 +187,165 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, setOp
 
   function renderContext(items) {
     const list = $('context-list');
-    renderContextList(list, items, false, contextRow, `<p class="empty">${t('No context yet.')}</p>`);
+    renderMaterialList(list, items, false, contextRow, `<p class="empty">${t('No context yet.')}</p>`);
     const selected = items.filter(item => item.enabled);
     document.querySelector('[data-untick-all="profile"]').hidden = !selected.length;
     const total = selected.reduce((sum, item) => sum + item.chars, 0);
     $('context-total').textContent = items.length ? t('Checked in this profile: {characters}.', {characters:chars(total)}) : '';
   }
-  const memoryList = $('profile-memory-list');
-  const editor = $('profile-memory-editor');
-  const memoryName = $('profile-memory-name');
-  const memoryBody = $('profile-memory-body');
-  let editingMemory;
-  function closeMemory() {
-    editingMemory = null;
+
+  const knowledgeList = $('knowledge-list');
+  const editor = $('knowledge-note-editor');
+  const noteName = $('knowledge-note-name');
+  const noteBody = $('knowledge-note-body');
+  const textEditor = $('text-editor');
+  const textName = $('text-name');
+  const textBody = $('text-body');
+  let editingNote;
+  // Keep the original values outside the DOM. Clicking the same action twice
+  // should return to the draft, even if an asynchronous read just finished.
+  function canReplace(...drafts) {
+    return !drafts.some(draft => draft?.changed()) || window.confirm(t('Discard unsaved changes to your materials?'));
+  }
+  function startDraft(item, title, body, text) {
+    // A different chat can become active while this window is in the background.
+    editingMaterialProfileId = editedMaterialProfile().id;
+    title.value = item?.name || '';
+    body.value = text;
+    const originalName = title.value;
+    const originalText = body.value;
+    return {
+      id: item?.id, profileId: editingMaterialProfileId,
+      changed: () => title.value !== originalName || body.value !== originalText,
+    };
+  }
+  function resumeDraft(draft, item, body) {
+    if (!draft) return false;
+    if (draft.id !== item?.id && canReplace(draft)) return false;
+    body.focus();
+    return true;
+  }
+  function closeNote() {
+    editingNote = null;
     editor.hidden = true;
-    memoryName.value = memoryBody.value = '';
+    noteName.value = noteBody.value = '';
   }
-  function renderMemories(profileId, memories) {
-    if (editingMemory && (editingMemory.profileId !== profileId ||
-      (editingMemory.id && !memories.some(item => item.id === editingMemory.id)))) closeMemory();
-    const signature = JSON.stringify([getLocale(), profileId, memories]);
-    if (memoryList.dataset.signature === signature) return;
-    memoryList.dataset.signature = signature;
-    memoryList.innerHTML = memories.sort((a, b) => b.updatedAt - a.updatedAt).map(item => {
-      const { id, name, chars: length, updatedAt, enabled } = item;
-      const label = escape(t('Use memory “{name}”', { name }));
-      return `<div class="item" data-memory-id="${escape(id)}">
-        <input type="checkbox" aria-label="${label}" ${enabled ? 'checked' : ''}>
-        <span class="item-main"><strong>${escape(name)}</strong><small>${chars(length)} · ${t('updated {date}', {date: shortDate(updatedAt)})}</small></span>
-        <button type="button" class="secondary" data-memory-edit>${t('Edit')}</button>
-        <button type="button" class="secondary" data-memory-remove>${t('Remove')}</button>
-      </div>`;
-    }).join('');
+  function updateNoteCount() {
+    window.ArtemioControls.updateNoteLength(
+      noteBody, $('knowledge-note-count'), $('knowledge-note-limit'), $('knowledge-note-save'));
   }
-  memoryBody.oninput = () => { $('profile-memory-count').textContent = memoryBody.value.length + ' / 1200'; };
-  function openMemory(item, text) {
-    editingMemory = { profileId: editedMaterialProfile().id, id: item?.id };
+  noteBody.oninput = updateNoteCount;
+  function openNote(item, text) {
+    if (resumeDraft(editingNote, item, noteBody)) return;
+    editingNote = startDraft(item, noteName, noteBody, text);
     editor.hidden = false;
-    memoryName.value = item?.name || '';
-    memoryBody.value = text;
-    memoryBody.oninput();
-    memoryBody.focus();
+    updateNoteCount();
+    noteBody.focus({ preventScroll: true });
+    editor.scrollIntoView?.({ block: 'nearest' });
   }
-  $('add-memory').onclick = () => openMemory(null, '');
-  $('profile-memory-cancel').onclick = closeMemory;
+  $('add-knowledge-note').onclick = () => openNote(null, '');
+  $('knowledge-note-cancel').onclick = () => {
+    const id = editingNote?.id;
+    closeNote();
+    const edit = [...knowledgeList.querySelectorAll('[data-edit-note]')].find(button => button.dataset.editNote === id);
+    (edit || $('add-knowledge-note')).focus();
+  };
   editor.onsubmit = async event => {
     event.preventDefault();
-    const target = editingMemory;
-    if (!target || $('profile-memory-save').disabled) return;
-    $('profile-memory-save').disabled = true;
+    const target = editingNote;
+    updateNoteCount();
+    if (!target || $('knowledge-note-save').disabled) return;
+    noteName.readOnly = noteBody.readOnly = $('knowledge-note-save').disabled = true;
     try {
-      const result = await act('save-memory', { ...target, name: memoryName.value, text: memoryBody.value });
-      if (result.ok && editingMemory === target) closeMemory();
-    } finally { $('profile-memory-save').disabled = false; }
+      const { id, profileId } = target;
+      const name = noteName.value, text = noteBody.value;
+      const result = await act('save-memory', { id, profileId, name, text });
+      if (result.ok && editingNote === target && name === noteName.value && text === noteBody.value) {
+        closeNote();
+        if (isVisible()) $('add-knowledge-note').focus({ preventScroll: true });
+      }
+    } finally {
+      noteName.readOnly = noteBody.readOnly = false;
+      updateNoteCount();
+    }
   };
-  memoryList.onchange = async ({ target }) => {
-    const id = target.closest('[data-memory-id]')?.dataset.memoryId;
+  knowledgeList.onchange = async ({ target }) => {
+    const id = target.dataset.toggle;
     if (!id) return;
-    const result = await act('save-memory', { id, enabled: target.checked, profileId: editedMaterialProfile().id });
-    if (!result.ok) target.checked = !target.checked;
+    const enabled = target.checked;
+    const result = await act('set-knowledge-enabled', { id, enabled, profileId: editedMaterialProfile().id });
+    if (!result.ok) target.checked = !enabled;
   };
-  memoryList.onclick = async ({ target }) => {
-    const id = target.closest('[data-memory-id]')?.dataset.memoryId;
-    const item = getState().knowledgeDocuments.find(doc => doc.memory && doc.id === id);
+  knowledgeList.onclick = async ({ target }) => {
+    const edit = target.closest('[data-edit-note]');
+    const remove = target.closest('[data-remove-knowledge]');
+    if (!edit && !remove) return;
+    const id = edit ? edit.dataset.editNote : remove.dataset.removeKnowledge;
+    const item = getState().knowledgeDocuments.find(doc => doc.id === id);
     if (!item) return;
-    if (target.closest('[data-memory-edit]')) {
+    if (edit) {
       const result = await act('memory-text', id);
-      if (result.ok && editedMaterialProfile().id === item.profileId) openMemory(item, result.value);
-    } else if (target.closest('[data-memory-remove]') && window.confirm(t('Forget “{name}” in this profile?', {name:item.name}))) {
+      if (result.ok && editedMaterialProfile().id === item.profileId) openNote(item, result.value);
+    } else if (window.confirm(t('Remove “{name}” from the knowledge base? Earlier messages will stay unchanged.', { name: item.name }))) {
       await act('remove-knowledge-document', id);
     }
   };
-  function renderKnowledge(s, documents) {
-    $('add-knowledge-files').disabled = !!s.importingKnowledge;
+
+  function updateKnowledgeSelection(box, item, initial = false) {
+    const enabled = item.enabled !== false;
+    box.checked = enabled;
+    if (!initial && box.hasAttribute('checked') === enabled) return;
+    box.toggleAttribute('checked', enabled);
+    const details = [t(item.memory ? 'Note' : 'File'), chars(item.chars)];
+    if (!enabled) details.push(t('Excluded from search'));
+    else if (item.memory) details.push(t('updated {date}', { date: shortDate(item.updatedAt) }));
+    box.parentElement.querySelector('small').textContent = details.join(' · ');
+  }
+
+  function knowledgeRow(item, disabled) {
+    const { id, name, memory } = item;
+    const key = escape(id);
+    const row = document.createElement('div');
+    row.className = 'item';
+    const box = materialCheckbox(item);
+    box.toggleAttribute('disabled', disabled);
+    box.title = t('Include “{name}” in knowledge base search', { name });
+    box.setAttribute('aria-label', box.title);
+    const remove = escape(t('Remove “{name}” from the knowledge base', { name }));
+    row.innerHTML = `<span class="item-main"><strong>${memory ? '' : window.ArtemioFileIcon(name)}${escape(name)}</strong><small></small></span>
+      ${memory ? `<button type="button" class="secondary" data-edit-note="${key}">${t('Edit')}</button>` : ''}
+      <button type="button" class="secondary" data-remove-knowledge="${key}" aria-label="${remove}">${t('Remove')}</button>`;
+    row.prepend(box);
+    updateKnowledgeSelection(box, item, true);
+    return row;
+  }
+
+  function renderKnowledge(s, profileId, documents) {
+    if (editingNote && (editingNote.profileId !== profileId ||
+      (editingNote.id && !documents.some(item => item.id === editingNote.id)))) closeNote();
+    $('add-knowledge-files').disabled = $('add-knowledge-note').disabled = !!s.importingKnowledge;
     $('knowledge-import-status').hidden = !s.importingKnowledge;
     $('knowledge-agent').checked = !!s.preferences.knowledgeAgent;
     const status = {
-      idle: 'The local semantic model downloads once when you add documents or memories (135 MB).',
+      idle: 'Local search downloads 135 MB when you add materials and another 119 MB on the first semantic document search.',
       downloading: 'Downloading the local semantic model (135 MB). Keyword search is available.',
       indexing: 'Indexing documents for semantic search. Keyword search is available.',
-      ready: 'Local keyword and semantic search are ready.',
+      ready: 'Local search is ready. The first semantic document search downloads a 119 MB model in the background to check matches.',
       unavailable: 'Semantic search is unavailable. Keyword search is still available.',
     }[s.knowledgeIndexStatus || 'idle'];
     const indexStatus = $('knowledge-index-status');
     if (indexStatus.textContent !== t(status)) indexStatus.textContent = t(status);
     $('retry-knowledge-index').hidden = s.knowledgeIndexStatus !== 'unavailable';
-    const list = $('knowledge-list');
-    const signature = JSON.stringify([getLocale(), documents]);
-    if (list.dataset.signature === signature) return;
-    list.dataset.signature = signature;
-    list.innerHTML = documents.map(({id, name, chars: length}) => `<div class="item">
-      <span class="item-main"><strong>${escape(name)}</strong><small>${chars(length)}</small></span>
-      <button class="secondary" data-remove-knowledge="${escape(id)}" aria-label="${escape(t('Remove knowledge base document “{name}”',{name}))}">${t('Remove')}</button>
-      </div>`).join('') || `<p class="empty">${t('No files in the knowledge base yet.')}</p>`;
+    const notes = documents.filter(doc => doc.memory).sort((a, b) => b.updatedAt - a.updatedAt);
+    const files = documents.filter(doc => !doc.memory);
+    renderMaterialList(knowledgeList, [...notes, ...files], !!s.importingKnowledge, knowledgeRow,
+      `<p class="empty">${t('No files or notes in the knowledge base yet.')}</p>`, updateKnowledgeSelection);
   }
 
   function selectMaterialProfileForEditing(id) {
     editingMaterialProfileId = id;
     $('material-profile-editor').hidden = true;
-    closeMemory();
+    closeNote();
     closeTextEditor();
   }
   function openProfileNameEditor(profile) {
@@ -305,6 +372,10 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, setOp
     }
   }
   $('materials-select').onchange = () => {
+    if (!canReplace(editingText, editingNote)) {
+      $('materials-select').value = editedMaterialProfile().id;
+      return;
+    }
     selectMaterialProfileForEditing($('materials-select').value);
     render(getState());
   };
@@ -320,39 +391,72 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, setOp
       }
     });
   };
-  $('cancel-material-profile').onclick = () => { $('material-profile-editor').hidden = true; };
+  $('cancel-material-profile').onclick = () => {
+    $('material-profile-editor').hidden = true;
+    $(editingProfileNameId ? 'rename-material-profile' : 'new-material-profile').focus();
+  };
   $('material-profile-editor').onsubmit = event => {
     event.preventDefault();
     const id = editingProfileNameId;
+    if (!id && !canReplace(editingText, editingNote)) return;
     return changeMaterialProfile('save-material-profile', { id, name: $('material-profile-name').value },
-      next => selectMaterialProfileForEditing(next.createdMaterialProfileId || id));
+      next => {
+        if (id) $('material-profile-editor').hidden = true;
+        else selectMaterialProfileForEditing(next.createdMaterialProfileId);
+      });
   };
+  // Match pastedText in the main process. Do not silently truncate pasted text.
+  const textLimit = 100_000;
+  function updateTextCount() {
+    const length = textBody.value.trim().length;
+    const invalid = length > textLimit;
+    $('text-count').textContent = length.toLocaleString(getLocale()) + ' / ' + textLimit.toLocaleString(getLocale());
+    textBody.setAttribute('aria-invalid', String(invalid));
+    $('text-limit').hidden = !invalid;
+    $('text-save').disabled = !length || invalid || textBody.readOnly;
+  }
+  textBody.oninput = updateTextCount;
   function openTextEditor(item, content = '') {
-    editingTextId = item?.id ?? null;
-    const title = $('text-name');
-    title.value = item?.name ?? '';
-    $('text-body').value = content;
-    $('text-editor').hidden = false;
-    title.focus();
+    if (resumeDraft(editingText, item, textBody)) return;
+    editingText = startDraft(item, textName, textBody, content);
+    textEditor.hidden = false;
+    updateTextCount();
+    (item ? textName : textBody).focus({ preventScroll: true });
+    textEditor.scrollIntoView?.({ block: 'nearest' });
   }
   function closeTextEditor() {
-    editingTextId = null;
-    $('text-editor').hidden = true;
+    editingText = undefined;
+    textEditor.hidden = true;
+    textBody.value = textName.value = '';
   }
 
   async function saveText() {
-    const id = editingTextId;
-    const name = $('text-name').value;
-    const text = $('text-body').value;
-    const result = id
-      ? await act('update-context', { id, name, text })
-      : await act('add-context-text', { profileId: editedMaterialProfile().id, name, text });
-    if (result.ok) closeTextEditor();
+    const target = editingText;
+    if (!target || textBody.readOnly) return;
+    const { id, profileId } = target;
+    const name = textName.value, text = textBody.value;
+    textName.readOnly = textBody.readOnly = $('text-save').disabled = true;
+    try {
+      const result = id
+        ? await act('update-context', { id, name, text })
+        : await act('add-context-text', { profileId, name, text });
+      if (result.ok && editingText === target) {
+        closeTextEditor();
+        if (isVisible()) $('add-text').focus({ preventScroll: true });
+      }
+    } finally {
+      textName.readOnly = textBody.readOnly = false;
+      updateTextCount();
+    }
   }
 
   $('add-files').onclick = () => act('add-context-files', editedMaterialProfile().id);
   $('add-text').onclick = () => openTextEditor();
-  $('text-cancel').onclick = closeTextEditor;
+  $('text-cancel').onclick = () => {
+    const edit = [...$('context-list').querySelectorAll('[data-edit]')].find(button => button.dataset.edit === editingText?.id);
+    closeTextEditor();
+    (edit || $('add-text')).focus();
+  };
   $('text-save').onclick = saveText;
 
   async function editItem(item) {
@@ -382,18 +486,16 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, setOp
   $('add-knowledge-files').onclick = () => act('add-knowledge-files', editedMaterialProfile().id);
   $('retry-knowledge-index').onclick = () => act('retry-knowledge-index');
   $('knowledge-agent').onchange = () => act('widget-preferences', {knowledgeAgent:$('knowledge-agent').checked});
-  $('knowledge-list').onclick = async event => {
-    const button = event.target.closest('[data-remove-knowledge]');
-    const document = getState()?.knowledgeDocuments?.find(item => item.id === button?.dataset.removeKnowledge);
-    if (document && window.confirm(t('Remove “{name}” from the knowledge base?', {name:document.name}))) {
-      await act('remove-knowledge-document', document.id);
-    }
-  };
   document.querySelector('[data-untick-all="profile"]').onclick = () => act('untick-all-context', editedMaterialProfile().id);
 
   return {
     render,
-    resetEditor: () => selectMaterialProfileForEditing(null),
+    followChatProfile() {
+      if ($('material-profile-editor').hidden && $('text-editor').hidden && editor.hidden) editingMaterialProfileId = null;
+    },
+    resetEditor() {
+      if (!editingNote?.changed() && !editingText?.changed()) selectMaterialProfileForEditing(null);
+    },
     renderStart,
   };
 };

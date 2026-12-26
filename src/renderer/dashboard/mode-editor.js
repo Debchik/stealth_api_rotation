@@ -3,6 +3,47 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
   let modeActionPending = false;
   let modeStatus = '', sharedPromptsStatus = '';
   let previewKey, previewTimer;
+  const draftFields = ['mode-name', 'mode-instructions', 'mode-notes-template'].map($);
+  const sharedFields = ['base', 'transcribe', 'fulfill'].map(name => ({
+    key: name + 'Instructions',
+    input: $(name + '-instructions'),
+    reset: $('reset-' + name + '-instructions'),
+    restoring: false,
+  }));
+  const editor = $('mode-editor');
+  const save = $('save-mode');
+
+  const actions = Array.from({ length: 9 }, (_, i) => {
+    const row = document.createElement('div');
+    const slot = document.createElement('span');
+    slot.textContent = String(i + 1);
+    const label = document.createElement('input');
+    const prompt = document.createElement('textarea');
+    label.id = 'mode-action-label-' + i;
+    prompt.id = 'mode-action-prompt-' + i;
+    label.maxLength = 60;
+    prompt.maxLength = 4000;
+    prompt.rows = 2;
+    prompt.addEventListener('input', () => updateLabel(getState(), i));
+    draftFields.push(label, prompt);
+    row.append(slot, label, prompt);
+    $('mode-action-rows').append(row);
+    return { label, prompt };
+  });
+
+  function updateLabel(s, i) {
+    const { label, prompt } = actions[i];
+    const custom = prompt.value.trim() || s.preferences.quickReplies?.[i]?.trim();
+    label.placeholder = window.ArtemioControls.quickActionLabel(t, i, custom, s.modeActionDefaults?.[editingModeId]?.[i]);
+  }
+
+  function hasDraft() {
+    return draftFields.some(field => field.value !== field.dataset.saved);
+  }
+
+  function canDiscardDraft() {
+    return !hasDraft() || window.confirm(t('Discard unsaved changes to this mode?'));
+  }
 
   function renderEditorField(id, value, reset = false) {
     const input = $(id);
@@ -23,9 +64,23 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     renderEditorField('mode-name', modeName(t, mode), reset);
     renderEditorField('mode-instructions', mode.instructions, reset);
     renderEditorField('mode-notes-template', mode.notesTemplate, reset);
+    actions.forEach(({ label, prompt }, i) => {
+      const row = mode.quickActions?.[i];
+      const preset = s.modeActionDefaults?.[mode.id]?.[i];
+      const shared = s.preferences.quickReplies?.[i];
+      renderEditorField(label.id, row?.label, reset);
+      renderEditorField(prompt.id, row?.prompt, reset);
+      label.setAttribute('aria-label', t('Button label {n}', { n: i + 1 }));
+      prompt.setAttribute('aria-label', t('Action prompt {n}', { n: i + 1 }));
+      updateLabel(s, i);
+      prompt.placeholder = shared || preset?.prompt || s.quickReplyDefaults?.[i] || '';
+      label.readOnly = prompt.readOnly = modeActionPending;
+    });
+    $('mode-dirty').hidden = !hasDraft();
     $('mode-name').dataset.mode = mode.id;
     const plain = mode.id === 'plain';
-    $('mode-editor').hidden = $('duplicate-mode').hidden = $('mode-preview-help').hidden = plain;
+    editor.hidden = $('mode-buttons').hidden = $('duplicate-mode').hidden = $('mode-preview-help').hidden = plain;
+    save.querySelector('kbd').textContent = ArtemioI18n.formatShortcut('CommandOrControl+S', s);
     $('plain-mode-help').hidden = !plain;
     $('activate-mode').hidden = mode.id === s.modeId;
     const builtIn = s.builtinModeIds?.includes(mode.id);
@@ -33,13 +88,15 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     $('reset-mode').hidden = plain || !builtIn;
     $('mode-select').disabled = modeActionPending;
     for (const id of ['save-mode', 'reset-mode', 'duplicate-mode', 'activate-mode', 'delete-mode', 'new-mode', 'save-base']) $(id).disabled = !!busy || modeActionPending;
-    for (const id of ['mode-name', 'mode-instructions', 'mode-notes-template', 'base-instructions', 'transcribe-instructions']) $(id).readOnly = modeActionPending;
-    renderEditorField('base-instructions', s.preferences.baseInstructions);
-    renderEditorField('transcribe-instructions', s.preferences.transcribeInstructions);
+    for (const id of ['mode-name', 'mode-instructions', 'mode-notes-template']) $(id).readOnly = modeActionPending;
+    for (const { key, input, restoring } of sharedFields) {
+      input.readOnly = modeActionPending;
+      renderEditorField(input.id, s.preferences[key]);
+      if (restoring && s.sharedPromptDefaults && input.value !== s.sharedPromptDefaults[key]) input.value = s.sharedPromptDefaults[key];
+    }
     $('mode-status').textContent = t(modeStatus);
     $('mode-status').hidden = !modeStatus;
-    $('shared-prompts-status').textContent = t(sharedPromptsStatus);
-    $('shared-prompts-status').hidden = !sharedPromptsStatus;
+    updateSharedControls(s);
     updateModePreview();
   }
 
@@ -47,7 +104,11 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     const name = $('mode-name').value;
     const instructions = $('mode-instructions').value;
     const notesTemplate = $('mode-notes-template').value;
-    return { id: editingModeId, name, instructions, notesTemplate };
+    const draft = { id: editingModeId, name, instructions, notesTemplate };
+    if (actions.some(({ label, prompt }) => label.value || prompt.value || label.dataset.saved || prompt.dataset.saved)) {
+      draft.quickActions = actions.map(({ label, prompt }) => ({ label: label.value, prompt: prompt.value }));
+    }
+    return draft;
   }
 
   function updateModePreview() {
@@ -87,17 +148,32 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     }
   }
   $('mode-select').onchange = () => {
+    if (!canDiscardDraft()) {
+      $('mode-select').value = editingModeId;
+      return;
+    }
     editingModeId = $('mode-select').value;
     modeStatus = '';
     render(getState());
   };
   $('mode-preview').ontoggle = updateModePreview;
-  for (const id of ['mode-name', 'mode-instructions', 'mode-notes-template']) $(id).oninput = () => {
+  for (const field of draftFields) field.oninput = () => {
+    const firstEdit = $('mode-dirty').hidden;
+    $('mode-dirty').hidden = !hasDraft();
     modeStatus = '';
     $('mode-status').hidden = true;
+    if (firstEdit && !$('mode-dirty').hidden) field.scrollIntoView?.({ block: 'nearest' });
     updateModePreview();
   };
+  // Keep the shared prompt editor's independent save action separate.
+  editor.addEventListener('keydown', event => {
+    if (event.isComposing || event.defaultPrevented || event.altKey || event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) || event.code !== 'KeyS') return;
+    event.preventDefault();
+    if (!save.disabled && hasDraft()) save.click();
+  });
   $('new-mode').onclick = async () => {
+    if (!canDiscardDraft()) return;
     await changeModeSettings('new-mode', undefined, s => { editingModeId = s.modeId; modeStatus = ''; });
     $('mode-name').focus();
   };
@@ -114,7 +190,7 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
   });
   $('reset-mode').onclick = async () => {
     const mode = getState().modes.find(m => m.id === editingModeId);
-    if (window.confirm(t('Restore defaults for “{name}”? Changes to the name, instructions and notes template will be lost.', { name: modeName(t, mode) }))) {
+    if (window.confirm(t('Restore defaults for “{name}”? Changes to the name, instructions, quick actions and notes template will be lost.', { name: modeName(t, mode) }))) {
       await changeModeSettings('reset-mode', mode.id, () => {
         delete $('mode-name').dataset.mode;
         modeStatus = 'Mode defaults restored.';
@@ -128,18 +204,46 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
       await changeModeSettings('delete-mode', mode.id, () => { editingModeId = null; modeStatus = ''; });
     }
   };
-  for (const id of ['base-instructions', 'transcribe-instructions']) $(id).oninput = () => {
-    sharedPromptsStatus = '';
-    $('shared-prompts-status').hidden = true;
+  function updateSharedControls(s) {
+    let dirty = false;
+    for (const { key, input, reset, restoring } of sharedFields) {
+      // An explicit override can match the current translation but stay pinned across languages.
+      const overridden = s.sharedPromptEdits?.includes(key);
+      reset.disabled = modeActionPending || !s.sharedPromptDefaults || restoring ||
+        (!overridden && input.value === s.sharedPromptDefaults[key]);
+      if (input.value !== input.dataset.saved || (restoring && overridden)) dirty = true;
+    }
+    const status = dirty ? 'Unsaved changes' : sharedPromptsStatus;
+    $('shared-prompts-status').textContent = t(status);
+    $('shared-prompts-status').hidden = !status;
+  }
+
+  for (const field of sharedFields) {
+    field.input.oninput = () => {
+      field.restoring = false;
+      sharedPromptsStatus = '';
+      updateSharedControls(getState());
+    };
+    field.reset.onclick = () => {
+      const state = getState();
+      field.restoring = true;
+      field.input.value = state.sharedPromptDefaults[field.key];
+      field.input.scrollTop = 0;
+      sharedPromptsStatus = '';
+      updateSharedControls(state);
+    };
+  }
+  $('save-base').onclick = () => {
+    // Reset by clearing the override, so future translations and defaults still apply.
+    const values = Object.fromEntries(sharedFields.map(({ key, input, restoring }) => [key, restoring ? '' : input.value]));
+    return changeModeSettings('preferences', values, () => {
+      for (const field of sharedFields) {
+        delete field.input.dataset.saved;
+        field.restoring = false;
+      }
+      sharedPromptsStatus = 'Saved';
+    });
   };
-  $('save-base').onclick = () => changeModeSettings('preferences', {
-    baseInstructions: $('base-instructions').value,
-    transcribeInstructions: $('transcribe-instructions').value,
-  }, () => {
-    delete $('base-instructions').dataset.saved;
-    delete $('transcribe-instructions').dataset.saved;
-    sharedPromptsStatus = 'Saved';
-  });
 
   return { render };
 };

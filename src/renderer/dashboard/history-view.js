@@ -82,6 +82,17 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     renderHistory(snapshot);
   }
 
+  // Match the history search's case and е/ё folding. Only the markup we add
+  // here is HTML, even if a transcript contains tags or a query contains regex.
+  function highlightSnippet(snippet, query) {
+    const words = [...new Set(query.split(/\s+/u))].filter(word => word && word.length <= snippet.length);
+    if (!words.length) return escape(snippet);
+    const terms = words.sort((a, b) => b.length - a.length)
+      .map(word => word.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&').replace(/[её]/gi, '[её]'));
+    const pattern = new RegExp('(' + terms.join('|') + ')', 'iu');
+    return snippet.split(pattern).map((text, i) => i % 2 ? '<mark>' + escape(text) + '</mark>' : escape(text)).join('');
+  }
+
   function renderHistory(s) {
     snapshot = s;
     const locale = getLocale();
@@ -116,23 +127,37 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     }
     if (key !== historyKey) {
       historyKey = key;
+      $('history-count').textContent = searchStatus ? t('History') : t('Chats · {count}', { count: number(chats.length) });
+      const stamp = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
       $('history-list').innerHTML = chats.map(chat => {
         const current = chat.id === s.session?.id;
-        const title = `${chat.provider ? providerName(chat.provider) + ' · ' : ''}${chat.title}`;
-        const meta = [new Date(chat.createdAt).toLocaleString(locale), current && t('current'),
-          chat.hasTranscript && t('transcript'), chat.hasNotes && t('notes')].filter(Boolean).join(' · ');
+        const title = chat.title || t('New conversation');
+        const date = new Date(chat.createdAt);
+        const time = Number.isFinite(date.getTime())
+          ? `<time datetime="${date.toISOString()}" title="${escape(date.toLocaleString(locale))}">${escape(stamp.format(date))}</time>` : '';
+        const provider = chat.provider && providerName(chat.provider);
+        const label = [provider, title].filter(Boolean).join(' · ');
+        const meta = [provider, current && t('current'),
+          chat.hasTranscript && t('transcript'), chat.hasNotes && t('notes')].filter(Boolean);
         const hit = hits.get(chat.id);
         const source = hit && t(({speech:'Transcript', notes:'Notes', chat:'Chat', title:'Title'})[hit.source]);
-        const snippet = hit ? '<small class="meeting-hit">' + escape(source + ' · ' + hit.snippet) + '</small>' : '';
-        const copy = `<span class="history-copy"><span title="${escape(title)}">${escape(title)}</span><small>${escape(meta)}</small>${snippet}</span>`;
+        const snippet = hit && hit.source !== 'title'
+          ? '<small class="meeting-hit"><span>' + escape(source) + '</span> ' + highlightSnippet(hit.snippet, query) + '</small>' : '';
+        const caption = hit ? highlightSnippet(title, query) : escape(title);
+        const details = meta.length ? '<small class="history-meta">' + meta.map(item => '<span>' + escape(item) + '</span>').join('') + '</small>' : '';
+        const copy = `<span class="history-copy"><span title="${escape(title)}">${caption}</span>${time}${details}${snippet}</span>`;
         const id = escape(chat.id);
         const open = (chat.externalProviders || []).map(provider => `<button class="secondary history-external" data-history-open="${id}" data-provider="${escape(provider)}">${t('Open in {provider}', {provider:providerName(provider)})}</button>`).join('');
         return `<div class="history-row${current ? ' current' : ''}">${editingHistory
-          ? `<label class="history-pick"><input type="checkbox" data-history-select="${id}" aria-label="${escape(t('Select {chat}', {chat:title}))}">${copy}</label>`
+          ? `<label class="history-pick"><input type="checkbox" data-history-select="${id}" aria-label="${escape(t('Select {chat}', {chat:label}))}">${copy}</label>`
           : `<button class="history-open" data-session="${id}"${current ? ' aria-current="true"' : ''}>${copy}</button>${open}`}</div>`;
-      }).join('') || `<p class="empty" role="status">${t(searchStatus || (filtered ? 'No matching chats.' : 'No saved chats.'))}</p>`;
+      }).join('') || `<div class="empty" role="status">${t(searchStatus || (filtered ? 'No matching chats.' : 'No saved chats.'))}${
+        searchStatus ? '' : '<p class="hint">' + t(filtered ? 'Try a different search or reset the filters.'
+          : 'Send a message or start a session to see your chats here.') + '</p>'
+      }</div>`;
     }
     $('history-edit').textContent = t(editingHistory ? 'Done' : 'Edit');
+    $('history-edit').setAttribute('aria-expanded', String(editingHistory));
     $('history-edit').disabled = historyPending || (!editingHistory && !s.sessions.length);
     $('history-edit-tools').hidden = !editingHistory;
     $('history-search').disabled = historyPending;
@@ -156,14 +181,33 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
   }
 
   $('history-search').oninput = search;
-  document.addEventListener('keydown', event => {
-    if ($('page-history').hidden || $('transfer-dialog').open || historyPending || event.isComposing ||
-        !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
-        (event.code !== 'KeyF' && event.key?.toLowerCase() !== 'f')) return;
-    event.preventDefault();
-    $('history-search').focus();
-    $('history-search').select();
-  });
+  // Keep the search and results connected without intercepting keys on the filters.
+  function navigateResults(event) {
+    if (historyPending || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+        !['ArrowUp', 'ArrowDown', 'Home', 'End', 'Escape'].includes(event.key)) return;
+    const search = $('history-search');
+    // Keep Home and End available for editing the query.
+    const edge = event.key === 'Home' || event.key === 'End';
+    if (edge && event.target === search) return;
+    if (event.key === 'Escape') {
+      if (event.target !== search) {
+        event.preventDefault();
+        search.focus();
+        search.select();
+      }
+      return;
+    }
+    const rows = [search, ...$('history-list').querySelectorAll('[data-session], [data-history-select]')];
+    const index = rows.indexOf(event.target);
+    if (index < 0) return;
+    const next = edge ? rows[event.key === 'Home' ? 1 : rows.length - 1]
+      : rows[index + (event.key === 'ArrowDown' ? 1 : -1)];
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  }
+  $('history-search').onkeydown = $('history-list').onkeydown = navigateResults;
   $('history-reset').onclick = () => {
     profileId = '';
     transcriptOrNotes.checked = false;

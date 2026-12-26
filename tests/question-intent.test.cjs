@@ -350,6 +350,37 @@ function renderer(name, app) {
   return { document, refresh };
 }
 
+test('dashboard updates the displayed sensitivity before saving and disables detection controls for all-turn mode', async () => {
+  const app = scenario();
+  const { document, refresh } = renderer('dashboard', app);
+  const $ = id => document.getElementById(id);
+  const slider = $('question-sensitivity');
+  assert.equal($('question-value').textContent, '50');
+  slider.value = '71';
+  slider.oninput();
+  assert.equal($('question-value').textContent, '71');
+  assert.equal(app.snapshot().preferences.questionSensitivity, 50);
+  await slider.onchange();
+  for (const id of ['question-context', 'ignore-logistics']) {
+    assert.equal($(id).checked, true);
+    $(id).checked = false;
+    await $(id).onchange();
+  }
+  const preferences = app.snapshot().preferences;
+  assert.equal(preferences.questionSensitivity, 71);
+  assert.equal(preferences.questionContext, false);
+  assert.equal(preferences.ignoreLogistics, false);
+  for (const questionFilter of ['all', 'questions']) {
+    await app.action('widget-preferences', { questionFilter });
+    refresh();
+    for (const id of ['question-context', 'ignore-logistics', 'question-sensitivity', 'mic-questions']) {
+      assert.equal($(id).disabled, questionFilter === 'all', id);
+    }
+    assert.equal($('question-value').textContent, '71');
+    assert.equal($('question-context').checked, false);
+  }
+});
+
 test('panel shows a single escaped question and confidence while streaming and removes it on revision', async t => {
   const { app, turn } = await listening(t);
   const text = 'How does <cache> work?';

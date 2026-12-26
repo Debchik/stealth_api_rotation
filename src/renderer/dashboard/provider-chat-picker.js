@@ -30,6 +30,7 @@ window.createArtemioChatPicker = function createChatPicker({ $, act, setOptions,
       return [path, name];
     });
     for (const option of options) if (counts.get(option[1]) > 1) option[1] = option[0];
+    recent.projectNames = new Map(options);
     options.sort((a, b) => a[1].localeCompare(b[1], getLocale()));
     project.hidden = paths.length < 2;
     const value = !project.hidden && paths.includes(project.value) ? project.value : '';
@@ -50,7 +51,9 @@ window.createArtemioChatPicker = function createChatPicker({ $, act, setOptions,
       const stamp = !updated ? '' : updated.toDateString() === now.toDateString() ? time.format(updated)
         : updated.getFullYear() === now.getFullYear() ? date.format(updated) : updated.toLocaleDateString(locale);
       const detail = [title, chat.cwd, updated && fullDate.format(updated)].filter(Boolean).join(' · ');
-      return `<label title="${escape(detail)}"><input type="radio" name="provider-chat" value="${escape(chat.id)}"${selected === chat.id ? ' checked' : ''}><span>${escape(title)}</span><small>${escape(stamp)}</small></label>`;
+      const folder = !project.hidden && !project.value && recent.projectNames.get(chat.cwd);
+      const location = folder ? `<bdi class="chat-folder">${escape(folder)}</bdi>` : '';
+      return `<label title="${escape(detail)}"><input type="radio" name="provider-chat" value="${escape(chat.id)}"${selected === chat.id ? ' checked' : ''}><span>${escape(title)}</span>${location}<small>${escape(stamp)}</small></label>`;
     }).join(''));
     shown += page.length;
     more.hidden = shown >= matches.length;
@@ -137,7 +140,7 @@ window.createArtemioChatPicker = function createChatPicker({ $, act, setOptions,
     input.placeholder = providers[id].placeholder || 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx';
     $('provider-chat-help').textContent = t(id === 'antigravity'
       ? 'Choose a chat from the connected profile. Artёmio imports Antigravity Desktop chats automatically when you open them.'
-      : 'Choose a local chat on this Mac. Artёmio displays the messages you send from this window.');
+      : 'Choose a local chat on this computer. Artёmio displays the messages you send from this window.');
     $('provider-chat-current').hidden = !target;
     $('provider-chat-current').textContent = target ? t('Sending to {provider}: {title}', {provider,title:target.title}) : '';
     $('provider-chat-unavailable').hidden = available;
@@ -155,12 +158,19 @@ window.createArtemioChatPicker = function createChatPicker({ $, act, setOptions,
     filterChats();
   };
   search.onkeydown = event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key === 'Enter' && !selected) event.preventDefault();
     if (event.key !== 'ArrowDown' || !matches.length) return;
     event.preventDefault();
     const choice = rows.querySelector(':checked') || rows.querySelector('input');
     choice.focus();
     choice.click();
+  };
+  list.onkeydown = event => {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    search.focus();
+    search.select();
   };
   reset.onclick = () => { resetFilters(); filterChats(); search.focus(); };
   more.onclick = showNextPage;

@@ -1,4 +1,5 @@
 const scenario = require('./helpers/app-scenario.cjs');
+const testDirectory = require('./helpers/test-directory.cjs');
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');
 const {parseHTML}=require('linkedom');
 const harness=require('./helpers/workflow-harness.cjs');
@@ -25,7 +26,7 @@ function dashboard() {
     ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
     ArtemioI18n: require('../src/shared/i18n.js'),
   });
-  const scripts = ['../shared/controls', '../shared/file-icon-theme', '../shared/file-icons', 'transfer-view', 'history-view', 'mode-editor', 'materials-view', 'provider-chat-picker', 'dashboard'];
+  const scripts = ['../shared/controls', '../shared/file-icon-theme', '../shared/file-icons', 'settings-search', 'transfer-view', 'history-view', 'mode-editor', 'materials-view', 'provider-chat-picker', 'dashboard'];
   for (const script of scripts) {
     const filename = require.resolve('../src/renderer/dashboard/' + script + '.js');
     new vm.Script(fs.readFileSync(filename, 'utf8'), { filename }).runInContext(context);
@@ -50,6 +51,209 @@ function last({ actions }) {
   return JSON.parse(JSON.stringify(actions.at(-1)));
 }
 
+test('the dashboard title bar opens the app menu instead of quitting during setup and regular use', async () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  const menu = d.document.getElementById('dashboard-menu');
+  for (const permissionsOnboarding of [true, false]) {
+    d.render({ ...s, permissionsOnboarding });
+    assert.equal(menu.getAttribute('aria-haspopup'), 'menu');
+    assert.equal(menu.getAttribute('aria-label'), 'Меню Artёmio');
+    await menu.onclick();
+    assert.deepEqual(last(d), { name: 'dashboard-menu' });
+  }
+});
+
+test('Dashboard UI searches localized settings across tabs without changing their values', () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  d.render(s);
+  d.navigate('settings');
+  const $ = id => d.document.getElementById(id);
+  const input = $('settings-search');
+  const results = $('settings-results');
+  const key = name => input.onkeydown({ key: name, preventDefault() {} });
+  input.value = 'МОДЕЛЬ';
+  input.oninput();
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.match(results.firstElementChild.textContent, /^МодельАккаунт/);
+  const first = input.getAttribute('aria-activedescendant');
+  key('ArrowDown');
+  const second = input.getAttribute('aria-activedescendant');
+  assert.notEqual(first, second);
+  d.render(s);
+  assert.equal(input.getAttribute('aria-activedescendant'), second);
+  key('ArrowUp');
+  let focused = false;
+  $('answer-model').focus = () => { focused = true; };
+  key('Enter');
+  assert.equal(focused, true);
+  assert.equal(d.document.querySelector('[data-settings=account]').getAttribute('aria-current'), 'page');
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+  assert.equal(input.value, '');
+  assert.ok(d.actions.every(action => action.name === 'sources'));
+
+  $('api-key').value = 'private-test-input';
+  for (const query of ['private-test-input', 'Ключ API']) {
+    input.value = query;
+    input.oninput();
+    assert.equal(results.hidden, true);
+    assert.equal($('settings-empty').hidden, false);
+    key('Escape');
+    assert.equal(input.value, '');
+    assert.equal($('settings-empty').hidden, true);
+  }
+});
+
+test('empty settings search browses sections, preserves selection and closes on Escape', () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  d.render(s);
+  d.navigate('settings');
+  const $ = id => d.document.getElementById(id);
+  const input = $('settings-search');
+  const key = name => input.onkeydown({ key: name, preventDefault() {} });
+  assert.equal($('settings-popover').hidden, true);
+  key('ArrowDown');
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  const options = [...$('settings-results').children];
+  assert.equal(options[0].textContent, 'ИнтерфейсОсновные');
+  assert.ok(options.some(item => item.textContent === 'Модель для ответовАккаунт'));
+  key('ArrowDown');
+  d.render(s);
+  assert.equal(input.getAttribute('aria-activedescendant'), options[1].id);
+  key('Escape');
+  d.render(s);
+  assert.equal($('settings-popover').hidden, true);
+  input.onclick();
+  key('ArrowDown');
+  key('Enter');
+  assert.equal($('settings-permissions-title').hasAttribute('data-found'), true);
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+});
+
+test('settings find words in the section and field, highlight them and focus the actual control', () => {
+  const d = dashboard();
+  const s = d.fixture();
+  const $ = id => d.document.getElementById(id);
+  s.preferences.uiLocale = 'ru';
+  d.render(s);
+  d.navigate('account');
+  const input = $('settings-search');
+  input.value = '  звук   МИКР ';
+  input.oninput();
+  const first = $('settings-results').firstElementChild;
+  assert.deepEqual(Array.from(first.querySelectorAll('mark'), mark => mark.textContent), ['Микр', 'Звук']);
+  let focused;
+  $('microphone').focus = () => { focused = true; };
+  input.onkeydown({ key: 'Enter', preventDefault() {} });
+  assert.ok(focused);
+  assert.equal(d.document.querySelector('[data-settings=general]').getAttribute('aria-current'), 'page');
+  input.value = 'звук <img>';
+  input.oninput();
+  assert.equal($('settings-empty').hidden, false);
+  assert.equal($('settings-results').childElementCount, 0);
+});
+
+test('dashboard navigation supports directional keys without consuming modifier shortcuts', () => {
+  const d = dashboard();
+  d.render(d.fixture());
+  const press = (selector, key, ctrlKey = false) => {
+    const event = new d.window.Event('keydown', { bubbles: true, cancelable: true });
+    d.document.querySelector(selector).dispatchEvent(Object.assign(event, { key, ctrlKey }));
+    return event.defaultPrevented;
+  };
+  assert.ok(press('[data-page=start]', 'ArrowUp'));
+  assert.equal(d.document.getElementById('page-settings').hidden, false);
+  assert.ok(!press('[data-settings=general]', 'ArrowRight', true));
+  assert.equal(d.document.querySelector('[data-settings-page=general]').hidden, false);
+  assert.ok(press('[data-settings=general]', 'ArrowRight'));
+  assert.equal(d.document.querySelector('[data-settings-page=account]').hidden, false);
+});
+
+test('mode drafts preview chat button names and save only from the mode editor', () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  d.h.run("preferences.uiLocale = 'ru'");
+  const s = d.fixture();
+  d.render(s);
+  d.navigate('modes');
+  const label = $('mode-action-label-1');
+  const prompt = $('mode-action-prompt-1');
+  assert.equal(label.placeholder, 'Короче');
+  prompt.value = 'Мой пример';
+  prompt.dispatchEvent(new d.window.Event('input', { bubbles: true }));
+  assert.equal(label.placeholder, 'Мой пример');
+  assert.equal(label.value, '');
+  const send = (target, modifiers) => {
+    const event = new d.window.Event('keydown', { bubbles: true, cancelable: true });
+    target.dispatchEvent(Object.assign(event, { code: 'KeyS', ...modifiers }));
+    return event.defaultPrevented;
+  };
+  assert.equal(send($('base-instructions'), { metaKey: true }), false);
+  assert.equal(send(prompt, { ctrlKey: true, shiftKey: true }), false);
+  assert.equal(send(prompt, { metaKey: true, isComposing: true }), false);
+  assert.equal(send(prompt, { ctrlKey: true }), true);
+  assert.equal(last(d).name, 'save-mode');
+  assert.deepEqual(last(d).value.quickActions[1], { label: '', prompt: 'Мой пример' });
+});
+
+test('Dashboard UI keeps the draft when the user cancels switching or creating a mode', async () => {
+  const d = dashboard();
+  const s = d.fixture();
+  d.render(s);
+  const $ = id => d.document.getElementById(id);
+  const input = $('mode-instructions');
+  const draft = input.value + ' (draft)';
+  input.value = draft;
+  input.oninput();
+  assert.equal($('mode-dirty').hidden, false);
+  d.window.confirm = () => false;
+  choose($('mode-select'), 'coding', true);
+  $('mode-select').onchange();
+  assert.equal($('mode-select').value, s.modeId);
+  await $('new-mode').onclick();
+  assert.equal(d.actions.length, 0);
+  d.render(s);
+  assert.equal(input.value, draft);
+  d.window.confirm = () => true;
+  $('mode-select').value = 'coding';
+  $('mode-select').onchange();
+  assert.equal($('mode-dirty').hidden, true);
+  assert.equal(input.value, s.modes.find(mode => mode.id === 'coding').instructions);
+});
+
+test('Dashboard UI shows the current title as text and moves through history without opening chats', () => {
+  const d = dashboard();
+  const s = d.fixture();
+  const $ = id => d.document.getElementById(id);
+  s.session.title = '<img> Research';
+  s.session.messages.push({role: 'user', text: 'Question'});
+  s.sessions = [s.session, {id: 'second', title: 'Review', createdAt: Date.now()}];
+  d.render(s);
+  assert.equal($('current-chat-title').textContent, s.session.title);
+  assert.equal($('current-chat-title').children.length, 0);
+  assert.equal($('history-list').querySelector('img'), null);
+  d.navigate('history');
+  const search = $('history-search');
+  const [first, second] = $('history-list').querySelectorAll('[data-session]');
+  let focused;
+  for (const row of [search, first, second]) row.focus = () => { focused = row; };
+  for (const [target, key, expected] of [[search, 'ArrowDown', first], [first, 'ArrowDown', second],
+    [second, 'Home', first], [first, 'End', second], [first, 'ArrowUp', search]]) {
+    $('history-list').onkeydown({target, key, preventDefault() {}});
+    assert.equal(focused, expected);
+  }
+  search.onkeydown({ target: search, key: 'End', preventDefault() { assert.fail('keep native caret movement'); } });
+  assert.equal(d.actions.length, 0);
+  d.render(d.fixture());
+  assert.equal($('current-chat-title').hidden, true);
+  assert.equal($('current-chat-title').textContent, '');
+});
+
 test('shortcut settings and dashboard help display the current platform keys', () => {
  const d = dashboard();
  const s = d.fixture();
@@ -65,7 +269,7 @@ test('shortcut settings and dashboard help display the current platform keys', (
   assert.equal(shortcut('findChat'), `${primary}+F`);
   assert.equal(shortcut('listen'), `Ctrl+${alt}+L`);
   assert.equal(shortcut('visibility'), `${meta}+K`);
-  assert.ok(d.document.getElementById('dashboard-return').textContent.includes(`${primary}+,`));
+  assert.equal(d.document.querySelector('#dashboard-return kbd').textContent, `${primary}+,`);
  }
  const hideWindowsLabel = d.document.getElementById('shortcut-hideWindows-label');
  d.render({ ...s, preferences: { ...s.preferences, uiLocale: 'ru' } });
@@ -168,13 +372,16 @@ test('setup starts with permissions and submits the selected service in the seco
   assert.equal(by('setup-provider').hidden, false);
   assert.equal(by('setup-connection').getAttribute('aria-current'), 'step');
   assert.equal(by('page-permissions').getAttribute('aria-labelledby'), 'setup-provider-title');
+  choose(by('setup-model'), 'ollama', true);
+  by('setup-model').onchange();
   by('setup-access').onclick();
   assert.equal(by('setup-permissions').hidden, false);
   assert.equal(by('setup-provider').hidden, true);
   assert.equal(by('page-permissions').getAttribute('aria-labelledby'), 'permissions-title');
   by('setup-connection').onclick();
   assert.equal(d.actions.length, 0);
-  choose(by('setup-model'), 'ollama');
+  assert.equal(by('setup-model').value, 'ollama');
+  assert.match(by('setup-help').textContent, /local server/);
   await by('setup-complete').onclick();
   assert.deepEqual(last(d), { name: 'finish-permissions-onboarding', value: 'ollama' });
 });
@@ -339,9 +546,71 @@ test('history search isolates profiles, escapes snippets and navigates to the ma
   const list = $('history-list');
   assert.equal(list.querySelectorAll('[data-session]').length, 1);
   assert.match(list.textContent, /Ёж <img> Atlas/);
+  assert.deepEqual(Array.from(list.querySelectorAll('mark'), mark => mark.textContent), ['Ёж', 'Atlas']);
+  assert.match($('history-count').textContent, /1$/);
   assert.equal(list.querySelector('img'), null);
   await list.onclick({target:list.querySelector('.meeting-hit')});
   assert.deepEqual(last(d), {name:'start',value:{transcriptEntry:'speech'}});
+});
+
+test('history previews searchable choices without exposing their serialization or changing code examples', async () => {
+  const d = dashboard();
+  const markup = '<choices><choice>Compare metrics</choice></choices>';
+  d.h.run(`Object.assign(active(), {title:'Metrics review', messages:${JSON.stringify([
+    { role: 'assistant', text: 'Preface '.repeat(15) + '\n\nReady.\n' + markup },
+    { role: 'assistant', text: 'Launch', suggestions: ['Set a deadline'] },
+    { role: 'assistant', text: '', suggestions: ['Explain milestones'] },
+    { role: 'assistant', text: '`<choices>` is a literal example' },
+  ])}})`);
+  d.render(d.fixture());
+  const search = d.document.getElementById('history-search');
+  const preview = async value => {
+    search.value = value;
+    await search.oninput();
+    return d.document.querySelector('.meeting-hit').textContent;
+  };
+  assert.match(await preview('metrics'), /…Ready\. · Compare metrics$/);
+  assert.equal(d.document.querySelector('.history-copy > span mark').textContent, 'Metrics');
+  assert.match(await preview('deadline'), /Launch · Set a deadline/);
+  assert.match(await preview('milestones'), /Explain milestones/);
+  assert.match(await preview('choices'), /<choices>.*literal example/);
+});
+
+test('history highlights punctuation and markup as literal search terms', async () => {
+  const d = dashboard();
+  d.h.run("active().notes = 'Compare C++ and C# with <img> [draft]'");
+  d.render(d.fixture());
+  const search = d.document.getElementById('history-search');
+  search.value = 'C++ <img> [draft]';
+  await search.oninput();
+  const hit = d.document.querySelector('.meeting-hit');
+  assert.deepEqual(Array.from(hit.querySelectorAll('mark'), item => item.textContent), ['C++', '<img>', '[draft]']);
+  assert.equal(hit.querySelector('img'), null);
+});
+
+test('quick reply link goes straight to the editor and locale changes preserve unsaved text', () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const state = d.fixture();
+  d.render(state);
+  d.navigate('modes');
+  let sectionFocused = false;
+  $('reply-prompts').querySelector('h2').focus = () => { sectionFocused = true; };
+  d.document.querySelector('[data-section=reply-prompts]').click();
+  assert.ok(sectionFocused);
+  assert.equal(d.document.querySelector('[data-settings-page=shortcuts]').hidden, false);
+  $('quick-reply-0').value = 'Summarize in one sentence';
+  $('quick-reply-0').dispatchEvent(new d.window.Event('input', { bubbles: true }));
+  assert.equal($('replies-dirty').hidden, false);
+  state.preferences.uiLocale = 'ru';
+  state.quickReplyDefaults[0] = 'Предложи ответ';
+  d.render(state);
+  assert.equal($('quick-reply-0').value, 'Summarize in one sentence');
+  assert.equal($('quick-reply-0').placeholder, 'Предложи ответ');
+  assert.equal($('replies-dirty').hidden, false);
+  state.preferences.quickReplies[0] = $('quick-reply-0').value;
+  d.render(state);
+  assert.equal($('replies-dirty').hidden, true);
 });
 
 test('reasoning effort can be selected while using the linked Codex chat model', async () => {
@@ -379,6 +648,14 @@ test('Home lists context with checkboxes and starts or continues Artёmio', asyn
   ]);
   const inputs = byId('start-context').querySelectorAll('[data-toggle]');
   assert.deepEqual(Array.from(inputs, input => input.hasAttribute('checked')), [true, false]);
+  assert.equal(byId('start-context-off').hidden, true);
+  state.preferences.systemContext = false;
+  render();
+  assert.equal(byId('start-context-off').hidden, false);
+  assert.equal(inputs[0].checked, true);
+  state.preferences.systemContext = true;
+  render();
+  assert.equal(byId('start-context-off').hidden, true);
   const start = byId('start');
   const fresh = byId('start-new');
   assert.equal(fresh.hidden, true);
@@ -402,9 +679,9 @@ test('empty context and knowledge base show the available additions in both inte
   const d = dashboard();
   const $ = id => d.document.getElementById(id);
   const state = d.fixture();
-  for (const [locale, addContext, addFiles, pasteText, addKnowledge, emptyKnowledge] of [
-    ['ru', 'Добавить файлы или текст', 'Добавить файлы в контекст…', 'Вставить текст…', 'Добавить файлы в базу знаний…', 'В базе знаний пока нет файлов.'],
-    ['en', 'Add files or text', 'Add files to user context…', 'Paste text…', 'Add files to the knowledge base…', 'No files in the knowledge base yet.'],
+  for (const [locale, addContext, addFiles, pasteText, addKnowledge, addNote, emptyKnowledge] of [
+    ['ru', 'Добавить файлы или текст', 'Добавить файлы в контекст…', 'Вставить текст…', 'Добавить файлы…', 'Добавить заметку…', 'В базе знаний пока нет файлов и заметок.'],
+    ['en', 'Add files or text', 'Add files to user context…', 'Paste text…', 'Add files…', 'Add note…', 'No files or notes in the knowledge base yet.'],
   ]) {
     state.preferences.uiLocale = locale;
     d.render(state);
@@ -415,6 +692,10 @@ test('empty context and knowledge base show the available additions in both inte
     assert.equal($('page-materials').hidden, false);
     assert.equal($('add-text').textContent, pasteText);
     assert.equal($('knowledge-list').textContent, emptyKnowledge);
+    assert.equal($('page-materials').querySelectorAll('.materials-section').length, 2);
+    assert.equal($('add-knowledge-note').textContent, addNote);
+    assert.ok($('knowledge-list').closest('section').contains($('add-knowledge-note')));
+    assert.ok($('knowledge-list').closest('section').contains($('knowledge-note-editor')));
     for (const [button, label, list, action] of [
       ['add-files', addFiles, 'context-list', 'add-context-files'],
       ['add-knowledge-files', addKnowledge, 'knowledge-list', 'add-knowledge-files'],
@@ -430,6 +711,54 @@ test('empty context and knowledge base show the available additions in both inte
   }
 });
 
+test('Home resumes a plan before the first message and changes only the shared context preference', async () => {
+  const { state, view, render, byId } = materialsView([{ id:'one', kind:'text', name:'Brief', chars:5, enabled:true }]);
+  state.session.agenda = [{text:'Scope'}];
+  state.preferences.systemContext = false;
+  render();
+  assert.equal(byId('start-new').hidden, false);
+  assert.equal(byId('start').textContent, 'Continue current chat');
+  const toggle = byId('start-use-context');
+  assert.equal(toggle.hidden, false);
+  assert.equal(toggle.checked, false);
+  toggle.checked = true;
+  await toggle.onchange();
+  assert.deepEqual(last(view), { name: 'widget-preferences', value: {systemContext:true} });
+  state.modeId = 'plain';
+  render();
+  assert.equal(toggle.hidden, true);
+});
+
+test('reopening material editors preserves drafts and cancelling a profile change keeps both editors', () => {
+  const { state, view, render, byId } = materialsView();
+  state.materialProfiles.push({id:'team',name:'Team'});
+  render();
+  view.navigate('materials');
+  const text = byId('text-body');
+  const note = byId('knowledge-note-body');
+  byId('add-text').click();
+  text.value = 'a'.repeat(100001);
+  text.oninput();
+  assert.equal(byId('text-save').disabled, true);
+  assert.equal(byId('text-limit').hidden, false);
+  text.value = 'Still drafting';
+  text.oninput();
+  assert.equal(byId('text-save').disabled, false);
+  assert.equal(byId('text-limit').hidden, true);
+  byId('add-text').click();
+  byId('add-knowledge-note').click();
+  note.value = 'My note';
+  byId('add-knowledge-note').click();
+  view.window.confirm = () => false;
+  choose(byId('materials-select'), 'team', true);
+  byId('materials-select').onchange();
+  assert.equal(byId('materials-select').value, 'global');
+  assert.equal(text.value, 'Still drafting');
+  assert.equal(note.value, 'My note');
+  assert.equal(byId('knowledge-note-editor').hidden, false);
+  assert.equal(byId('text-editor').hidden, false);
+});
+
 test('The context editor handles both creation and revision of pasted text', async () => {
   const { view, byId } = materialsView([
     { name: 'Projects', id: 'notes', chars: 10, enabled: true, kind: 'text' },
@@ -437,8 +766,11 @@ test('The context editor handles both creation and revision of pasted text', asy
   const editor = byId('text-editor');
   const save = byId('text-save');
   const item = { text: 'Low-latency C++', name: 'Exegy posting', profileId: 'global' };
+  let readyToPaste = false;
+  byId('text-body').focus = () => { readyToPaste = true; };
   await byId('add-text').onclick();
   assert.equal(editor.hidden, false);
+  assert.equal(readyToPaste, true);
   byId('text-name').value = item.name;
   byId('text-body').value = item.text;
   await save.onclick();
@@ -1116,6 +1448,60 @@ test('interface locale switches in place and keeps response language and edit dr
   assert.match($('mode-notes-template').value, /^Summary\nDecisions\nAction items/);
 });
 
+test('each shared prompt restores its localized default without overwriting other drafts', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const act = (name, value) => d.h.run(`action(${JSON.stringify(name)}, ${JSON.stringify(value)})`);
+  d.window.artemio.action = async (name, value) => ({ ok: true, value: await act(name, value) });
+  d.render(await act('ui-locale', 'ru'));
+  d.navigate('modes');
+  const names = ['base', 'transcribe', 'fulfill'];
+  const fields = names.map(name => $(name + '-instructions'));
+  const resets = names.map(name => $('reset-' + name + '-instructions'));
+  const defaults = fields.map(field => field.value);
+  assert.match(defaults[0], /^Ты — Artёmio/);
+  assert.match(defaults[1], /^Перепиши текст/);
+  assert.match(defaults[2], /^Предыдущий ответ/);
+  for (const [i, field] of fields.entries()) {
+    assert.equal(resets[i].textContent, 'Восстановить по умолчанию');
+    assert.ok(resets[i].disabled);
+    field.value = 'Custom ' + i;
+    field.oninput();
+    assert.ok(!resets[i].disabled);
+  }
+  await $('save-base').onclick();
+  assert.equal(d.fixture().preferences.fulfillInstructions, 'Custom 2');
+  fields[0].value = 'Unrelated draft';
+  fields[0].oninput();
+  resets[2].click();
+  d.render(d.fixture());
+  assert.deepEqual(fields.map(field => field.value), ['Unrelated draft', 'Custom 1', defaults[2]]);
+  assert.equal(d.fixture().preferences.fulfillInstructions, 'Custom 2');
+  await $('save-base').onclick();
+  assert.equal(d.fixture().preferences.fulfillInstructions, defaults[2]);
+  assert.equal(d.fixture().preferences.baseInstructions, 'Unrelated draft');
+  resets[0].click();
+  resets[1].click();
+  d.render(await act('ui-locale', 'en'));
+  assert.match(fields[0].value, /^You are Artёmio/);
+  assert.match(fields[1].value, /^Transcribe the text/);
+  fields[1].value = 'Edited after reset';
+  fields[1].oninput();
+  await $('save-base').onclick();
+  d.render(await act('ui-locale', 'ru'));
+  assert.deepEqual(fields.map(field => field.value), [defaults[0], 'Edited after reset', defaults[2]]);
+  const { BASE_INSTRUCTIONS } = require('../src/conversation/mode-presets.cjs');
+  d.render(await act('preferences', { baseInstructions: BASE_INSTRUCTIONS }));
+  d.render(await act('ui-locale', 'en'));
+  assert.equal(fields[0].value, BASE_INSTRUCTIONS);
+  assert.ok(!resets[0].disabled);
+  resets[0].click();
+  await $('save-base').onclick();
+  d.render(await act('ui-locale', 'ru'));
+  assert.equal(fields[0].value, defaults[0]);
+  assert.ok(resets[0].disabled);
+});
+
 test('saving Russian settings preserves defaults and stores custom edits verbatim', async () => {
   const d = dashboard();
   const $ = id => d.document.getElementById(id);
@@ -1210,6 +1596,7 @@ test('The chat picker sorts by activity, searches titles and combines project an
   assert.deepEqual(ids(), ['today', 'other', 'week', 'old', 'unknown']);
   assert.equal($('project').hidden, false);
   assert.match($('project').textContent, /\/a\/repo/);
+  assert.equal($('rows').querySelector('.chat-folder').textContent, '/b/repo');
   assert.equal($('source').hidden, true);
   assert.equal($('reset').hidden, true);
   assert.ok($('rows').querySelector('small').textContent);
@@ -1221,6 +1608,7 @@ test('The chat picker sorts by activity, searches titles and combines project an
   change('period', '7');
   change('project', '/a/repo');
   assert.deepEqual(ids(), ['week']);
+  assert.equal($('rows').querySelector('.chat-folder'), null);
   assert.equal(d.document.getElementById('use-provider-chat').disabled, true);
   await $('form').onsubmit({ preventDefault() {} });
   change('period', '1');
@@ -1409,25 +1797,124 @@ test('history keeps TXT and exports the selected JSON chats, including the Edit 
   assert.equal(boxes()[0].checked, true);
 });
 
-test('profile memory controls are separate from imported files and scoped to the edited profile', async () => {
+test('knowledge base lists existing notes and files together with controls for each type', async () => {
   const { view, state, render, byId } = materialsView();
-  state.knowledgeDocuments = [{ id: 'note', profileId:'global', memory:true, enabled:true, name:'SQLite <b>', chars:18, updatedAt:Date.now() }];
+  state.knowledgeDocuments = [
+    { id: 'file', profileId: 'global', name: 'Guide.pdf', chars: 100 },
+    { id: 'note', profileId: 'global', memory: true, enabled: true, name: 'SQLite <b>', chars: 18, updatedAt: Date.now() },
+  ];
   render();
   view.navigate('materials');
-  const list = byId('profile-memory-list');
-  assert.match(list.textContent, /SQLite <b>/);
+  const list = byId('knowledge-list');
+  const [note, file] = list.querySelectorAll('.item');
+  assert.equal(note.querySelector('strong').textContent, 'SQLite <b>');
+  assert.match(note.querySelector('small').textContent, /^Note · /);
   assert.equal(list.querySelector('b'), null);
-  assert.doesNotMatch(byId('knowledge-list').textContent, /SQLite/);
+  assert.equal(file.querySelector('strong').textContent, 'Guide.pdf');
+  assert.match(file.querySelector('small').textContent, /^File · /);
+  assert.ok(file.querySelector('.file-icon'));
+  assert.equal(file.querySelector('[data-edit-note]'), null);
+  for (const [row, id] of [[note, 'note'], [file, 'file']]) {
+    const checkbox = row.querySelector('input[type=checkbox]');
+    assert.ok(checkbox.hasAttribute('checked'));
+    assert.ok(checkbox.getAttribute('aria-label').includes(row.querySelector('strong').textContent));
+    checkbox.checked = false;
+    await list.onchange({ target: checkbox });
+    assert.deepEqual(last(view), { name: 'set-knowledge-enabled', value: { profileId: 'global', id, enabled: false } });
+    state.knowledgeDocuments.find(item => item.id === id).enabled = false;
+    render();
+    assert.equal(list.querySelector(`[data-toggle="${id}"]`), checkbox);
+    assert.match(row.querySelector('small').textContent, /Excluded from search/);
+    await list.onclick({ target: row.querySelector('[data-remove-knowledge]') });
+    assert.deepEqual(last(view), { name: 'remove-knowledge-document', value: id });
+  }
+});
+
+test('a failed file selection reverts the checkbox in the profile being edited', async () => {
+  const { view, state, render, byId } = materialsView();
+  state.materialProfiles.push({ id: 'team', name: 'Team' });
+  state.knowledgeDocuments = [{ id: 'guide', profileId: 'team', name: 'Guide.pdf', chars: 100, enabled: false }];
+  render();
+  view.navigate('materials');
+  choose(byId('materials-select'), 'team');
+  byId('materials-select').onchange();
+  const list = byId('knowledge-list');
   const checkbox = list.querySelector('input');
-  checkbox.checked = false;
-  await list.onchange({target:checkbox});
-  assert.deepEqual(last(view), {name:'save-memory',value:{profileId:'global',id:'note',enabled:false}});
-  byId('add-memory').onclick();
-  byId('profile-memory-body').value = 'We chose SQLite.';
-  await byId('profile-memory-editor').onsubmit({preventDefault() {}});
-  assert.deepEqual(last(view), {name:'save-memory',value:{profileId:'global',name:'',text:'We chose SQLite.'}});
-  await list.onclick({target:list.querySelector('[data-memory-remove]')});
-  assert.deepEqual(last(view), {name:'remove-knowledge-document',value:'note'});
+  assert.equal(checkbox.checked, false);
+  view.window.artemio.action = async (name, value) => {
+    view.actions.push({ name, value });
+    return { ok: false };
+  };
+  checkbox.checked = true;
+  await list.onchange({ target: checkbox });
+  assert.deepEqual(last(view), { name: 'set-knowledge-enabled', value: { id: 'guide', profileId: 'team', enabled: true } });
+  assert.equal(checkbox.checked, false);
+  assert.match(list.textContent, /Excluded from search/);
+});
+
+test('pasting a long note keeps the entire draft and explains how to save it', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  d.render(s);
+  d.navigate('materials');
+  $('add-knowledge-note').click();
+  const body = $('knowledge-note-body');
+  assert.equal(body.hasAttribute('maxlength'), false);
+  assert.equal($('knowledge-note-save').disabled, true);
+  body.value = 'я'.repeat(1201);
+  body.oninput();
+  assert.equal(body.getAttribute('aria-invalid'), 'true');
+  assert.equal($(body.getAttribute('aria-errormessage')).hidden, false);
+  assert.equal($('knowledge-note-count').textContent, '1201 / 1200');
+  await $('knowledge-note-editor').onsubmit({ preventDefault() {} });
+  assert.equal(d.actions.some(action => action.name === 'save-memory'), false);
+  assert.equal(body.value.length, 1201);
+  body.value = body.value.slice(1);
+  body.oninput();
+  assert.equal(body.getAttribute('aria-invalid'), 'false');
+  assert.equal($('knowledge-note-limit').hidden, true);
+  assert.equal($('knowledge-note-save').disabled, false);
+});
+
+test('the knowledge base note editor follows the selected profile and preserves disabled notes', async t => {
+  const app = scenario({ dataDir: await testDirectory(t, 'knowledge-notes') });
+  app.run("materialProfiles = [{ id: 'team', name: 'Team' }]");
+  await app.action('save-memory', { profileId: 'team', name: 'Decision', text: 'Use SQLite.', enabled: false });
+  const view = dashboard();
+  const $ = id => view.document.getElementById(id);
+  view.window.artemio.action = async (name, value) => ({ ok: true, value: await app.action(name, value) });
+  view.render(app.snapshot());
+  view.navigate('materials');
+  const list = $('knowledge-list');
+  const editor = $('knowledge-note-editor');
+  const body = $('knowledge-note-body');
+  assert.ok(list.querySelector('.empty'));
+  $('add-knowledge-note').click();
+  body.value = 'Draft';
+  choose($('materials-select'), 'team');
+  $('materials-select').onchange();
+  assert.equal(editor.hidden, true);
+  assert.equal(body.value, '');
+  assert.equal(list.querySelector('.empty'), null);
+  assert.equal(list.querySelector('input').hasAttribute('checked'), false);
+  assert.match(list.textContent, /Excluded from search/);
+  await list.onclick({ target: list.querySelector('[data-edit-note]') });
+  assert.equal(body.value, 'Use SQLite.');
+  assert.equal($('knowledge-note-count').textContent, '11 / 1200');
+  body.value = 'Use Postgres.';
+  await editor.onsubmit({ preventDefault() {} });
+  const [saved] = app.snapshot().knowledgeDocuments;
+  assert.equal(saved.enabled, false);
+  assert.equal(await app.action('memory-text', saved.id), 'Use Postgres.');
+  $('add-knowledge-note').click();
+  body.value = 'New fact';
+  await editor.onsubmit({ preventDefault() {} });
+  view.render(app.snapshot());
+  assert.equal(list.querySelectorAll('.item').length, 2);
+  assert.match(list.textContent, /New fact/);
+  assert.equal(app.snapshot().contextItems.length, 0);
 });
 
 test('GitHub update notice opens localized notes by version, postpones and locks installation during a session', () => {
@@ -1471,4 +1958,35 @@ test('GitHub update notice opens localized notes by version, postpones and locks
   d.render({ ...s, updates: { ...s.updates, phase: 'manual' } });
   assert.equal($('install-update').hidden, true);
   assert.equal($('open-releases').hidden, false);
+});
+
+test('mode action editor saves a label and prompt and switches them with the current mode', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  d.window.artemio.action = async (name, value) => ({
+    ok: true, value: await d.h.run(`action(${JSON.stringify(name)}, ${JSON.stringify(value)})`),
+  });
+  d.render(d.fixture());
+  choose($('mode-select'), 'coding', true);
+  $('mode-select').onchange();
+  const label = $('mode-action-label-0'), prompt = $('mode-action-prompt-0');
+  label.value = 'Complexity';
+  prompt.value = 'Count comparisons.';
+  prompt.oninput();
+  assert.equal($('mode-dirty').hidden, false);
+  await $('save-mode').onclick();
+  await $('activate-mode').onclick();
+  assert.equal(d.fixture().modeActions[0].label, 'Complexity');
+  assert.equal(d.fixture().modeActions[0].prompt, 'Count comparisons.');
+  await d.h.run("action('quick-reply', 0)");
+  assert.match(d.h.calls.at(-1).text, /Count comparisons/);
+  d.h.codex.emit('completed', { status: 'completed' });
+  await d.h.run("action('mode','meeting')");
+  assert.equal(d.fixture().modeActions[0].label, 'Summarize');
+  await d.h.run("action('mode','interview')");
+  assert.equal(d.fixture().modeActions[0].label, 'Shorter');
+  await d.h.run("action('mode','coding')");
+  assert.equal(d.fixture().modeActions[0].label, 'Complexity');
+  await d.h.run("action('reset-mode','coding')");
+  assert.equal(d.fixture().modeActions[0].label, 'Explain code');
 });
