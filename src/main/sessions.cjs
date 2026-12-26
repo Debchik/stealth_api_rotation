@@ -212,7 +212,7 @@ function createSessions(environment, parts) {
     } finally { sessionsState.deletingHistory = false; }
   }
 
-  async function deleteHistory(ids, branch) {
+  async function deleteHistory(ids, branchChat) {
     if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string')) throw new Error('Select chats to delete.');
     const selected = new Set(ids);
     const checkActive = () => {
@@ -223,15 +223,16 @@ function createSessions(environment, parts) {
     if (!count) throw new Error('Chat not found.');
     const current = active();
     const { ui } = parts.presentation;
-    const { response } = await dialog.showMessageBox(parts.windows.dialogParent(), {
+    const owner = branchChat ? parts.windows.state.win : parts.windows.dialogParent();
+    const { response } = await dialog.showMessageBox(owner, {
       type: 'warning',
-      message: branch ? ui('Delete branch “{title}”?', { title: sessionTitle(ui, branch) }) : ui('Delete chats from Artёmio history?'),
-      detail: branch ? ui('This chat, its notes and its transcript will be deleted from Artёmio. Other branches will be kept.')
+      message: branchChat ? ui('Delete branch “{title}”?', { title: sessionTitle(ui, branchChat) }) : ui('Delete chats from Artёmio history?'),
+      detail: branchChat ? ui('This chat, its notes and its transcript will be deleted from Artёmio. Other branches will be kept.')
         : ui('This will delete the selected chats ({count}) along with their notes and transcripts in Artёmio.', {count}),
       buttons: [ui('Cancel'), ui('Delete')], defaultId: 0, cancelId: 0,
     });
     if (response !== 1 || lifecycleState.quitting) return false;
-    if (branch && (current !== active() || sessionSwitchLocked())) return false;
+    if (branchChat && (current !== active() || sessionSwitchLocked())) return false;
     checkActive();
 
     const previous = sessionsState.sessions.slice();
@@ -240,14 +241,17 @@ function createSessions(environment, parts) {
     const previousId = sessionsState.activeId;
     const previousChoice = parts.providers.profileChoice(providersState.selectedProvider);
     const replacingActive = deleted.some(session => session.id === sessionsState.activeId);
-    const parent = branch && sessionById(branch.branch.sessionId);
+    const parent = branchChat && sessionById(branchChat.branch.sessionId);
     const previousLinks = new Map();
     if (parent) {
       // Only the prefix up to the earlier fork is shared with the grandparent.
       for (const chat of previous) {
-        if (chat.branch?.sessionId !== branch.id) continue;
+        if (chat.branch?.sessionId !== branchChat.id) continue;
         previousLinks.set(chat, chat.branch);
-        chat.branch = { ...chat.branch, sessionId: parent.id, messageIndex: Math.min(chat.branch.messageIndex, branch.branch.messageIndex) };
+        chat.branch = {
+          ...chat.branch, sessionId: parent.id,
+          messageIndex: Math.min(chat.branch.messageIndex, branchChat.branch.messageIndex),
+        };
         parts.persistence.historyStore.markChanged(chat);
       }
     }
@@ -276,12 +280,12 @@ function createSessions(environment, parts) {
       throw new Error('Could not delete chats from history.');
     }
     if (replacingActive) {
-      answersState.requesting = false;
       recordingState.sessionRunning = false;
       parts.answers.clearPendingNotes();
       parts.answers.clearAutoReply();
       parts.windows.navigateToChat();
-      await connectForSession(active(), previousChoice);
+      try { await connectForSession(active(), previousChoice); }
+      finally { answersState.requesting = false; }
     }
     parts.presentation.update();
     deleted.forEach(parts.teleprompter.discard);
