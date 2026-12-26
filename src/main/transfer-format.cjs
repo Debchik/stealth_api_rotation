@@ -134,7 +134,7 @@ function chatData(chat, image, ui) {
 function portableSettings(input) {
   const result = strings(record(input), ['theme', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'questionFilter', 'replyPace', 'diarizationEngine'], 60);
   for (const flag of ['autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes',
-    'contentProtection', 'noFocusWhenPrivate', 'autoReply', 'micQuestions', 'questionContext', 'ignoreLogistics', 'speakAnswers', 'speakFirstTwo', 'echoSuppression', 'diarization', 'refineSpeakers',
+    'contentProtection', 'noFocusWhenPrivate', 'alwaysOnTop', 'interactiveButtons', 'autoReply', 'micQuestions', 'questionContext', 'ignoreLogistics', 'speakAnswers', 'speakFirstTwo', 'echoSuppression', 'diarization', 'refineSpeakers',
     'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot', 'showRequestDetails']) {
     if (typeof input[flag] === 'boolean') result[flag] = input[flag];
   }

@@ -233,6 +233,7 @@ function createTransfer({ dataDir }, parts) {
       parts.recording.state.audio?.setEngine?.(parts.recording.speechEngine(next), next.whisperLanguage);
       parts.recording.state.audioStatus = parts.recording.idleAudioStatus();
       parts.windows.applyAppearance();
+      parts.windows.applyTopLevel();
       parts.windows.applyPrivacy();
       parts.windows.updateApplicationMenu();
       parts.windows.updateTray();

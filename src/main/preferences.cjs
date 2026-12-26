@@ -24,6 +24,8 @@ function shortcutDefaults(apple) {
   };
   bind(action, { assist: 'Enter', screenshot: 'Shift+Enter', previousAnswer: 'Left', nextAnswer: 'Right' });
   if (apple) bind('Control+Alt', { replayAnswer: 'R' });
+  commands.restoreInteraction = 'Control+Alt+Shift+T';
+  commands.clickThrough = 'CommandOrControl+Shift+T';
   commands.findChat = 'CommandOrControl+F';
   bind(primary, { scrollUp: 'Up', scrollDown: 'Down' });
   bind(shifted, { sessionToggle: 'S', hideWindows: 'H', moveLeft: 'Left', moveRight: 'Right' });
@@ -46,7 +48,7 @@ function defaultPreferences() {
     diarizationEngine: 'community-1', refineSpeakers: false,
     baseInstructions: BASE_INSTRUCTIONS, transcribeInstructions: TRANSCRIBE_INSTRUCTIONS,
     shortcutDefaultsVersion: SHORTCUT_DEFAULTS_VERSION, shortcuts: {...DEFAULT_SHORTCUTS},
-    autoReply: false, questionFilter: 'mode', micQuestions: false, questionContext: true, ignoreLogistics: true, questionSensitivity: 50, speakAnswers: false, speakFirstTwo: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', panelOpacity: 100, answerFontSize: 14,
+    autoReply: false, questionFilter: 'mode', micQuestions: false, questionContext: true, ignoreLogistics: true, questionSensitivity: 50, speakAnswers: false, speakFirstTwo: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', alwaysOnTop: true, interactiveButtons: true, panelOpacity: 100, answerFontSize: 14,
     quickReplies: [], codexProfileHome: '', codexProfiles: [], claudeProfileHome: '', claudeProfiles: [],
     antigravityProfileHome: '', antigravityProfiles: [], connectedProviders: [],
   };

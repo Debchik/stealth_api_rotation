@@ -11,7 +11,7 @@ const { WindowHealthMonitor } = require('./windows/window-health.cjs');
 const { PanelMovement } = require('./windows/panel-movement.cjs');
 
 function createWindows(environment, parts) {
-  const { captureBinary, dataDir, linux, macOS, rendererDir, wayland, webPreferences } = environment;
+  const { captureBinary, dataDir, linux, macOS, rendererDir, wayland, nativeWayland, webPreferences } = environment;
   const answersState = parts.answers.state;
   const attachmentsState = parts.attachments.state;
   const lifecycleState = parts.lifecycle.state;
@@ -83,6 +83,7 @@ function createWindows(environment, parts) {
 
   function applyPrivacy() {
     windowsState.privacy?.apply(settingsState.preferences);
+    if (windowsState.interactionLocked && !linux) windowsState.win.setFocusable(false);
     applyWindowPrivacy(windowsState.dashboard);
     applyWindowPrivacy(windowsState.about);
   }
@@ -223,9 +224,79 @@ function createWindows(environment, parts) {
     panel.setPosition(x, y);
   }
 
+  function applyTopLevel() {
+    windowsState.win?.setAlwaysOnTop(settingsState.preferences.alwaysOnTop !== false, 'modal-panel');
+  }
+
+  let ignoringClicks = false, pointerTimer;
+  // Linux has no forwarded mousemove. Poll only while inside a pass-through region.
+  function trackPointer() {
+    const win = windowsState.win;
+    if (!ignoringClicks || windowsState.interactionLocked || !win || win.isDestroyed()) return;
+    if (!nativeWayland) {
+      try {
+        const { x, y, width, height } = win.getContentBounds();
+        const point = screen.getCursorScreenPoint();
+        if (point.x >= x && point.y >= y && point.x < x + width && point.y < y + height) {
+          win.webContents.send('command', { pointerAt: [point.x - x, point.y - y] });
+          pointerTimer = setTimeout(trackPointer, 32);
+          return;
+        }
+      } catch { /* Restore input when the compositor cannot report the cursor. */ }
+    }
+    win.webContents.send('command', { pointerAt: null });
+    setClickRegion(false);
+  }
+
+  function setClickRegion(pass) {
+    const win = windowsState.win;
+    const ignore = !!(windowsState.interactionLocked || (pass && windowsState.clickThrough && !parts.panelLayout.state.compact));
+    if (!win || win.isDestroyed()) return;
+    clearTimeout(pointerTimer);
+    if (ignore !== ignoringClicks) {
+      if (ignore && !linux) win.setIgnoreMouseEvents(true, { forward: true });
+      else win.setIgnoreMouseEvents(ignore);
+      ignoringClicks = ignore;
+    }
+    // Native Wayland has no global cursor position. Wait for a real region
+    // change or restore shortcut instead of toggling hit testing on a timer.
+    if (linux && !nativeWayland && ignore && !windowsState.interactionLocked) {
+      pointerTimer = setTimeout(trackPointer, 32);
+    }
+  }
+
+  function resetClickRegion() {
+    if (windowsState.interactionLocked) {
+      windowsState.interactionLocked = false;
+      if (!linux && !windowsState.win.isDestroyed()) windowsState.win.setFocusable(!windowsState.privacy?.noFocus);
+    }
+    windowsState.clickThrough = false;
+    setClickRegion(false);
+  }
+
   const actions = {
     ...menus.actions,
-    'compact': async (payload) => { parts.panelLayout.setCompact(Boolean(payload)); return parts.presentation.snapshot(); },
+    'lock-interaction': () => {
+      if (!windowsState.canUnlock || parts.panelLayout.state.compact || answersState.requestPreview) return false;
+      windowsState.interactionLocked = true;
+      if (!linux) windowsState.win.setFocusable(false);
+      setClickRegion(true);
+      parts.presentation.update();
+      return true;
+    },
+    'restore-interaction': () => {
+      resetClickRegion();
+      parts.presentation.update();
+    },
+    'toggle-click-through': enabled => {
+      if (windowsState.interactionLocked || (nativeWayland && !windowsState.canUnlock && enabled !== false)) return false;
+      windowsState.clickThrough = typeof enabled === 'boolean' ? enabled : !windowsState.clickThrough;
+      if (!windowsState.clickThrough) setClickRegion(false);
+      parts.presentation.update();
+      return windowsState.clickThrough;
+    },
+    'pointer-region': pass => setClickRegion(pass === true),
+    'compact': async (payload) => { if (payload && windowsState.interactionLocked) resetClickRegion(); else if (payload) setClickRegion(false); parts.panelLayout.setCompact(Boolean(payload)); return parts.presentation.snapshot(); },
     'quick-settings': async (payload) => { return parts.panelLayout.setQuickSettings(payload); },
     'preview-panel-opacity': async (opacity) => {
       if (Number.isFinite(opacity)) applyAppearance(Math.round(opacity));
@@ -259,9 +330,15 @@ function createWindows(environment, parts) {
 
   async function initializeWindows() {
     const dimensions = parts.panelLayout.initialSize();
-    windowsState.win = new BrowserWindow({ show:false, ...(macOS?{type:'panel'}:{}), acceptFirstMouse:true, fullscreenable:false, hiddenInMissionControl:settingsState.preferences.contentProtection, skipTaskbar:settingsState.preferences.contentProtection, ...dimensions, title: APP_NAME, backgroundColor: '#00000000', transparent: true, frame: false, roundedCorners: true, hasShadow: false, alwaysOnTop: true, webPreferences });
+    windowsState.win = new BrowserWindow({ show:false, ...(macOS?{type:'panel'}:{}), acceptFirstMouse:true, fullscreenable:false, hiddenInMissionControl:settingsState.preferences.contentProtection, skipTaskbar:settingsState.preferences.contentProtection, ...dimensions, title: APP_NAME, backgroundColor: '#00000000', transparent: true, frame: false, roundedCorners: true, hasShadow: false, alwaysOnTop: settingsState.preferences.alwaysOnTop !== false, webPreferences });
     for (const event of ['blur', 'hide', 'closed']) windowsState.win.on(event, () => displayHighlight.hide());
     windowsState.win.on('hide', parts.attachments.clearFileMentionSearch);
+    for (const event of ['hide', 'minimize']) windowsState.win.on(event, () => {
+      if (windowsState.interactionLocked) resetClickRegion();
+      else setClickRegion(false);
+      parts.presentation.update();
+    });
+    for (const event of ['did-start-loading', 'render-process-gone']) windowsState.win.webContents.on(event, resetClickRegion);
     const stopLive = () => void parts.live.endLive();
     for (const event of ['hide', 'minimize', 'closed']) windowsState.win.on(event, stopLive);
     for (const event of ['did-start-loading', 'render-process-gone']) windowsState.win.webContents.on(event, stopLive);
@@ -282,6 +359,7 @@ function createWindows(environment, parts) {
       getContext:()=>({busy: answersState.busy,requesting: answersState.requesting,capturing: attachmentsState.capturing,listening: recordingState.listening,audioBusy: recordingState.audioBusy,private:settingsState.preferences.contentProtection,noFocus:settingsState.preferences.noFocusWhenPrivate})});
     if (macOS) windowsState.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     windowsState.win.webContents.on('before-input-event', (event, input) => {
+      if (windowsState.interactionLocked) return event.preventDefault();
       if(windowsState.movement?.handleInput(input))event.preventDefault();
       else parts.shortcuts.runPanelShortcut(event,input);
     });
@@ -300,7 +378,7 @@ function createWindows(environment, parts) {
       displayHighlight.hide();
       parts.presentation.update();
     });
-    windowsState.win.setAlwaysOnTop(true,'modal-panel');
+    applyTopLevel();
   }
 
   function initializeTheme() {
@@ -309,6 +387,7 @@ function createWindows(environment, parts) {
   }
 
   function closeWindowResources() {
+    clearTimeout(pointerTimer);
     parts.panelLayout.clearQuickSettingsResize();
     displayHighlight.hide();
     void windowsState.movement?.dispose();
@@ -322,7 +401,7 @@ function createWindows(environment, parts) {
     showWindow, navigateToChat, openDashboard, move,
     chooseFiles, dialogParent, displayHighlight, toggleWindow,
     toggleAllWindows, updateApplicationMenu, updateTray, loadAbout, applyAppearance,
-    applyPrivacy, updateWindowBackground,
+    applyPrivacy, applyTopLevel, updateWindowBackground,
     createDashboard, actions,
   };
 }

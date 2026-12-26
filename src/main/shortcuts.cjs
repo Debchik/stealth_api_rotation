@@ -34,7 +34,7 @@ function createShortcuts(environment, parts) {
   ]);
 
   function focusedShortcut(name, key) {
-    if (name === 'findChat') return true;
+    if (name === 'findChat' || name === 'clickThrough') return true;
     const [modifier, button, extra] = key.split('+');
     if (extra || modifier !== (macOS ? 'command' : 'control')) return false;
     return (name.startsWith('quickReply') && /^[1-9]$/.test(button))
@@ -71,7 +71,9 @@ function createShortcuts(environment, parts) {
     const name=Object.keys(settingsState.preferences.shortcuts).find(name=>focusedShortcut(name,key) && shortcutKey(settingsState.preferences.shortcuts[name])===key);
     if (!name) return;
     event.preventDefault();
-    if (name === 'findChat') {
+    if (name === 'clickThrough') {
+      if (!input.isAutoRepeat) void parts.actions.action('toggle-click-through').catch(e => parts.presentation.report(e));
+    } else if (name === 'findChat') {
       if (!input.isAutoRepeat) windowsState.win.webContents.send('command','find-chat');
     } else if(name.startsWith('quickReply')) {
       if(!input.isAutoRepeat) void parts.actions.action('quick-reply',Number(name.slice('quickReply'.length))-1).catch(e=>parts.presentation.report(e));
@@ -163,6 +165,7 @@ function createShortcuts(environment, parts) {
       ? parts.actions.action(name) : parts.actions.action(name, payload);
     const send = (channel, value) => () => windowsState.win.webContents.send(channel, value);
     const handlers = {
+      restoreInteraction: invoke('restore-interaction'),
       focus: invoke('type-question'), listen: invoke('listen'), new: invoke('new'),
       replayAnswer: invoke('replay-answer'), sessionToggle: invoke('toggle-session'),
       visibility: parts.windows.toggleWindow, hideWindows: parts.windows.toggleAllWindows,
@@ -190,6 +193,10 @@ function createShortcuts(environment, parts) {
       if (used.has(key)) throw new Error('Assign a different key combination to each shortcut.');
       used.add(key);
     }
+    if (windowsState.interactionLocked || (environment.nativeWayland && windowsState.clickThrough)) {
+      await parts.actions.action('restore-interaction');
+    }
+    windowsState.canUnlock = false;
     globalShortcut.unregisterAll();
     shortcutsState.backgroundScrollShortcuts.clear();
     if(windowsState.movement) {
@@ -201,10 +208,11 @@ function createShortcuts(environment, parts) {
       let registered=false;
       try {
         registered=globalShortcut.register(accelerator,()=>{
-          if (!recordingState.permissionsOnboarding || name === 'visibility' || name === 'hideWindows')
+          if (!recordingState.permissionsOnboarding || name === 'restoreInteraction' || name === 'visibility' || name === 'hideWindows')
             void Promise.resolve().then(handlers[name]).catch(e=>parts.presentation.report(e));
         });
       } catch {}
+      if (name === 'restoreInteraction') windowsState.canUnlock = registered;
       if(!registered) {
         const error = new UiError('Shortcut {shortcut} is unavailable. Choose another combination.', { shortcut: formatShortcut(accelerator, { windows, linux }) });
         if(startup) parts.presentation.report(error);
@@ -236,6 +244,7 @@ function createShortcuts(environment, parts) {
       await updateShortcutRegistration(async () => {
         await registerShortcuts(settingsState.preferences.shortcuts, true);
         syncBackgroundScrollShortcuts();
+        parts.presentation.update();
       });
     } catch (error) {
       parts.presentation.report(error);

@@ -13,7 +13,7 @@ const { QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { REPLY_PACES } = require('../conversation/reply-pace.cjs');
 const { buildInstructions } = require('../conversation/prompts.cjs');
 
-const WIDGET_FLAGS = ['autoReply', 'speakFirstTwo', 'micQuestions', 'questionContext', 'ignoreLogistics', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
+const WIDGET_FLAGS = ['alwaysOnTop', 'interactiveButtons', 'autoReply', 'speakFirstTwo', 'micQuestions', 'questionContext', 'ignoreLogistics', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
 const SETTINGS_FLAGS = [
   'autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes', 'contentProtection', 'noFocusWhenPrivate', 'showRequestDetails',
 ];
@@ -158,6 +158,7 @@ function createSettings(environment, parts) {
       for (const [key,min,max] of [['panelOpacity',35,100],['answerFontSize',12,24]]) {
         if (Number.isFinite(payload[key])) settingsState.preferences[key]=Math.max(min,Math.min(max,Math.round(payload[key])));
       }
+      if (typeof payload.alwaysOnTop === 'boolean') parts.windows.applyTopLevel();
       if (Number.isFinite(payload.panelOpacity)) parts.windows.applyAppearance();
       parts.persistence.save();parts.presentation.update();return parts.presentation.snapshot();
     },

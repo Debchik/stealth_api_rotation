@@ -51,7 +51,7 @@ function createPresentation(environment, parts) {
     return {
       runnableLanguages, updates: { ...parts.updates.state }, tracker: parts.tracker.trackerStatus(session),
       diarizationEngines: DIARIZATION_ENGINES,
-      selectedProvider: providersState.selectedProvider, providers: PROVIDERS, windows, linux, wayland, applicationAudio, ...selection, models: providersState.models, account: providersState.account,
+      selectedProvider: providersState.selectedProvider, providers: PROVIDERS, windows, linux, wayland, nativeWayland: environment.nativeWayland, applicationAudio, ...selection, models: providersState.models, account: providersState.account,
       configuredProviderIds: parts.providers.configuredProviderIds(),
       apiConnection: isDirectProvider(providersState.selectedProvider) ? parts.providers.apiConnections.settings(providersState.selectedProvider) : undefined,
       reasoningEfforts: parts.providers.reasoningEfforts(selection.selectedModel || session?.codexTarget?.model),
@@ -71,7 +71,8 @@ function createPresentation(environment, parts) {
       preferences: {...settingsState.preferences, baseInstructions:parts.settings.baseInstructionsForEditor(), transcribeInstructions:parts.settings.screenshotInstructions()},
       briefReplyActive: parts.answers.briefReplyActive(), canRestartBriefly: parts.answers.canRestartBriefly(),
       generatingNotes: parts.answers.generatingNotes(),
-      privacyStatus: windowsState.privacy?.state(),
+      privacyStatus: windowsState.privacy?.state(), clickThrough: !!windowsState.clickThrough,
+      interactionLocked: !!windowsState.interactionLocked, canUnlock: !!windowsState.canUnlock,
       permissions: parts.recording.capturePermissions.status(), permissionsOnboarding: recordingState.permissionsOnboarding,
       displays: (screen.getAllDisplays?.() || []).map((display, index) => ({ id: String(display.id), label: display.label, index: index + 1 })),
       compact: parts.panelLayout.state.compact, requesting: answersState.requesting, capturing: attachmentsState.capturing, captureStartedAt: recordingState.captureStartedAt, busy: answersState.busy, transcribing: !!answersState.transcription,

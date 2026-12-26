@@ -20,7 +20,7 @@ function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir = '/t
  };
  const electron = {
    app: {
-     commandLine: { appendSwitch() {} }, setPath() {}, setName() {},
+     commandLine: { appendSwitch() {}, getSwitchValue() { return ''; } }, setPath() {}, setName() {},
      on(name, callback) { return appEvents.set(name, callback); },
      whenReady: () => new Promise(() => {}),
      getPath: () => dataDir, requestSingleInstanceLock: () => true,
@@ -66,7 +66,7 @@ function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir = '/t
    setBounds({ height }) { this.height = height; },
    webContents: { send: (...args) => events.push(args) },
    isVisible: () => true, isFocused: () => true, isDestroyed: () => false,
-   focus() {}, hide() {}, show() {}, setContentProtection() {},
+   focus() {}, hide() {}, show() {}, setContentProtection() {}, setAlwaysOnTop() {},
  };
  const ignoreWrite = async () => {};
  const disk = { stat: fs.promises.stat, writeFile: ignoreWrite, rm: ignoreWrite, rename: ignoreWrite, ...fileSystem };

@@ -53,9 +53,27 @@
     <span data-i18n>Keyboard shortcuts</span>
     <svg aria-hidden="true" viewBox="0 0 12 12"><path d="m4 2 4 4-4 4"/></svg>
   </button>
-  <label class="quick-row"><span data-i18n>Preview before sending</span><input id="quick-preview" type="checkbox"></label>
   <button id="audio-check-open" class="quick-row quick-action" type="button" aria-haspopup="dialog" disabled data-i18n>Check audio</button>
   <label class="quick-row"><span data-i18n>Microphone</span><select id="quick-mic"></select></label>
+  <label class="quick-row"><span data-i18n>Preview before sending</span><input id="quick-preview" type="checkbox" role="switch"></label>
+  <h3 data-i18n>Window</h3>
+  <div class="quick-appearance">
+    <div class="quick-slider"><label for="quick-opacity" data-i18n>Window opacity</label><output id="opacity-value" for="quick-opacity"></output><input id="quick-opacity" type="range" min="35" max="100"></div>
+    <div class="quick-slider"><label for="quick-font" data-i18n>Text size</label><output id="font-value" for="quick-font"></output><input id="quick-font" type="range" min="12" max="24"></div>
+  </div>
+  <label class="quick-row"><span data-i18n>Always on top</span><input id="quick-on-top" type="checkbox" role="switch"></label>
+  <label class="quick-row" id="click-through-row"><span data-i18n>Click through answer text</span><input id="quick-click-through" type="checkbox" role="switch" aria-controls="quick-buttons"></label>
+  <label class="quick-row"><span data-i18n>Keep answer buttons interactive</span><input id="quick-buttons" type="checkbox" role="switch"></label>
+  <button class="quick-row quick-action" type="button" id="quick-lock"><span data-i18n>Lock panel interaction</span><small id="quick-unlock"></small></button>
+  <h3 data-i18n>Screenshots</h3>
+  <div class="quick-row">
+    <label for="quick-display" data-i18n>Screenshot monitor</label>
+    <select id="quick-display">
+      <button type="button"><selectedcontent></selectedcontent></button>
+    </select>
+  </div>
+  <label class="quick-row"><span data-i18n>Queue multiple screenshots</span><input id="quick-multi" type="checkbox" role="switch"></label>
+  <h3 id="quick-audio-title" data-i18n>Audio</h3>
   <div id="quick-live-settings" hidden>
     <label class="quick-row"><span data-i18n>GPT Live voice</span><select id="quick-live-voice" aria-describedby="quick-live-hint"></select></label>
     <p id="quick-live-hint" class="hint" role="status"></p>
@@ -63,23 +81,15 @@
     <p class="hint" data-i18n>Live uses your system microphone and speakers. OpenAI receives your voice and recent chat context.</p>
   </div>
   <div id="quick-voice-settings" hidden>
-    <label class="quick-row"><span data-i18n>Speak answers</span><input id="quick-voice-enabled" type="checkbox"></label>
+    <label class="quick-row"><span data-i18n>Speak answers</span><input id="quick-voice-enabled" type="checkbox" role="switch"></label>
     <label class="quick-row"><span data-i18n>Audio output</span><select id="quick-voice-output"></select></label>
   </div>
-  <div class="quick-row">
-    <label for="quick-display" data-i18n>Screenshot monitor</label>
-    <select id="quick-display">
-      <button type="button"><selectedcontent></selectedcontent></button>
-    </select>
-  </div>
-  <div class="quick-slider"><label for="quick-opacity" data-i18n>Window opacity</label><output id="opacity-value" for="quick-opacity"></output><input id="quick-opacity" type="range" min="35" max="100"></div>
-  <div class="quick-slider"><label for="quick-font" data-i18n>Text size</label><output id="font-value" for="quick-font"></output><input id="quick-font" type="range" min="12" max="24"></div>
-  <label class="quick-row"><span data-i18n>Automatic replies</span><input id="quick-auto" type="checkbox" aria-describedby="quick-auto-help"></label>
+  <h3 data-i18n>Answers</h3>
+  <label class="quick-row"><span data-i18n>Automatic replies</span><input id="quick-auto" type="checkbox" role="switch" aria-describedby="quick-auto-help"></label>
   <p class="hint" id="quick-auto-help" data-i18n>While listening, reply automatically after a pause in the conversation, once the transcript is ready.</p>
-  <label class="quick-row"><span data-i18n>System context</span><input id="quick-system-context" type="checkbox"></label>
-  <label class="quick-row"><span data-i18n>Knowledge base</span><input id="quick-knowledge" type="checkbox"></label>
+  <label class="quick-row"><span data-i18n>System context</span><input id="quick-system-context" type="checkbox" role="switch"></label>
+  <label class="quick-row"><span data-i18n>Knowledge base</span><input id="quick-knowledge" type="checkbox" role="switch"></label>
   <button type="button" id="quick-materials" class="quiet" data-i18n>Manage materials…</button>
-  <label class="quick-row"><span data-i18n>Queue multiple screenshots</span><input id="quick-multi" type="checkbox"></label>
   <hr>
   <button type="button" id="quick-quit" data-i18n>Quit Artёmio</button>
 </section>

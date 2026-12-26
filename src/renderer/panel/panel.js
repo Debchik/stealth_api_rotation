@@ -76,6 +76,7 @@ function showView(view) {
   }
   if(currentView!==name) $('content').scrollTop=0;
   currentView = name;
+  changeClickRegion(false);
   const panels = document.querySelectorAll('.view');
   for (const panel of panels) panel.hidden = panel.id !== currentView;
   if (state) {
@@ -295,6 +296,8 @@ function render(s) {
   }
   restoreDraft(s.session);
   state = s;
+  document.body.toggleAttribute('inert', !!s.interactionLocked);
+  if (!s.clickThrough || s.compact || s.requestPreview) changeClickRegion(false);
   if (languageChanged && fileMention) renderFileMentions();
   renderPrivacyToggle(!!s.preferences.contentProtection);
   renderReplyPace(s);
@@ -960,6 +963,29 @@ question.onkeydown = event => {
   event.preventDefault();
   composer.requestSubmit();
 };
+let passingClicks = false;
+function changeClickRegion(pass) {
+  if (pass === passingClicks) return;
+  passingClicks = pass;
+  void act('pointer-region', pass);
+}
+function checkPointer({ clientX, clientY, buttons }) {
+  if (!state?.clickThrough || state.compact || state.requestPreview || buttons) return changeClickRegion(false);
+  const target = document.elementFromPoint(clientX, clientY);
+  if (state.preferences.interactiveButtons === false) {
+    return changeClickRegion(!!target?.closest('#messages .assistant, .transcript-reply'));
+  }
+  changeClickRegion(!!target?.closest('#messages .assistant .markdown, .transcript-reply .markdown') &&
+    !target.closest('a,button,input,textarea,select,summary,[contenteditable],[role="button"],.code-block,dialog'));
+}
+window.addEventListener('mousemove', checkPointer);
+// Linux may send a leave as soon as the window stops accepting input.
+document.addEventListener('mouseleave', () => {
+  if (!state?.linux) changeClickRegion(false);
+});
+window.addEventListener('mouseenter', event => {
+  if (state?.linux) checkPointer(event);
+});
 window.addEventListener('blur', () => closeFileMentions());
 document.addEventListener('keydown', event => {
   if (outgoingDialog.open || event.isComposing || imagePreview.active || codeBlocks.open || $('audio-check-dialog').open || explanationDialog.open) return;
@@ -1066,6 +1092,8 @@ const panelCommands = new Map([
 ]);
 for (const kind of ['assist', 'latest', 'screen-transcript']) panelCommands.set(kind, () => submit(kind));
 window.artemio.onCommand?.(name => {
+  if (name?.pointerAt === null) return changeClickRegion(false);
+  if (Array.isArray(name?.pointerAt)) return checkPointer({ clientX: name.pointerAt[0], clientY: name.pointerAt[1] });
   if (outgoingDialog.open) return;
   if (name?.endLive) return liveView.release(name.endLive);
   void panelCommands.get(name)?.();

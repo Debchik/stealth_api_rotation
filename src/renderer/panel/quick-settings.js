@@ -61,6 +61,21 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
     renderLiveVoices(getState());
   };
 
+  const sliders = [
+    { input: $('quick-opacity'), key: 'panelOpacity', output: $('opacity-value'), unit: '%', fallback: 100 },
+    { input: $('quick-font'), key: 'answerFontSize', output: $('font-value'), unit: ' px', fallback: 14 },
+  ];
+  function displaySlider({ input, output, unit }) {
+    const text = input.value + unit;
+    if (output.textContent === text) return;
+    const min = Number(input.getAttribute('min'));
+    const max = Number(input.getAttribute('max'));
+    const progress = (Number(input.value) - min) / (max - min);
+    input.style.setProperty('--progress', `${progress * 100}%`);
+    output.textContent = text;
+    input.setAttribute('aria-valuetext', text);
+  }
+
   function renderQuickSettings(s) {
     const p=s.preferences;
     const microphones=[['',t('System default microphone')],...quickMicrophones.map(item=>[item.id,item.name])];
@@ -78,10 +93,22 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
     if(p.displayId && !options.some(([id])=>id===p.displayId)) options.push([p.displayId,t('Disconnected monitor')]);
     updateOptions($('quick-display'),options,p.displayId || '');
     $('quick-display').parentElement.hidden = !!s.wayland;
-    for (const [id,label,value] of [['quick-opacity','opacity-value',p.panelOpacity||100],['quick-font','font-value',p.answerFontSize||14]]) {
-      if(document.activeElement!==$(id)) $(id).value=value;
-      $(label).textContent=label==='opacity-value' ? `${$(id).value}%` : `${$(id).value} px`;
+    for (const slider of sliders) {
+      const { input, key, fallback } = slider;
+      if (document.activeElement !== input) input.value = p[key] || fallback;
+      displaySlider(slider);
     }
+    $('quick-on-top').checked = s.preferences.alwaysOnTop !== false;
+    $('quick-buttons').checked = s.preferences.interactiveButtons !== false;
+    $('quick-buttons').disabled = !s.clickThrough || !!s.nativeWayland;
+    $('quick-buttons').parentElement.hidden = !!s.nativeWayland;
+    $('quick-click-through').disabled = !!s.nativeWayland && !s.canUnlock && !s.clickThrough;
+    $('quick-lock').disabled = !s.canUnlock || s.interactionLocked || !!s.requestPreview;
+    $('quick-unlock').textContent = s.canUnlock
+      ? t('Unlock with {shortcut}', { shortcut: ArtemioI18n.formatShortcut(s.preferences.shortcuts.restoreInteraction, s) })
+      : t('Set a restore shortcut');
+    $('click-through-row').title = s.nativeWayland ? $('quick-unlock').textContent : formatShortcutLabel(s);
+    $('quick-click-through').checked = !!s.clickThrough;
     $('quick-auto').checked=!!p.autoReply;
     const canUseContext = s.supportsModes && s.modeId !== 'plain';
     for (const [id, key] of [['quick-system-context','systemContext'],['quick-knowledge','knowledgeSearch']]) {
@@ -146,6 +173,15 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
       return page ? act('open-dashboard', page) : act('open-settings');
     };
   }
+  function formatShortcutLabel(s) {
+    const shortcut = s.preferences.shortcuts?.clickThrough;
+    return shortcut ? ArtemioI18n.formatShortcut(shortcut, s) : '';
+  }
+  $('quick-lock').onclick = () => {
+    closeQuickSettings();
+    return act('lock-interaction');
+  };
+  $('quick-click-through').onchange = () => act('toggle-click-through', $('quick-click-through').checked);
   const { bindActions, bindSelections } = window.ArtemioControls;
   bindActions(act, { 'quick-quit': 'quit' });
   bindSelections(act, 'settings', { 'quick-mic': 'microphone' });
@@ -161,18 +197,19 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
     void act('preview-display', displayId);
     return act('widget-preferences', { displayId });
   };
-  for (const [id,key] of [['quick-auto','autoReply'],['quick-voice-enabled','speakAnswers'],['quick-system-context','systemContext'],['quick-knowledge','knowledgeSearch'],['quick-multi','multiScreenshot']]) {
+  for (const [id,key] of [['quick-on-top','alwaysOnTop'],['quick-buttons','interactiveButtons'],['quick-auto','autoReply'],['quick-voice-enabled','speakAnswers'],['quick-system-context','systemContext'],['quick-knowledge','knowledgeSearch'],['quick-multi','multiScreenshot']]) {
     $(id).onchange=()=>act('widget-preferences',{[key]:$(id).checked});
   }
-  for (const [id,key,output,unit] of [['quick-opacity','panelOpacity','opacity-value','%'],['quick-font','answerFontSize','font-value',' px']]) {
-    $(id).oninput=()=>{
-      const value=Number($(id).value);
-      $(output).textContent=`${value}${unit}`;
-      if(key==='answerFontSize') document.documentElement.style.setProperty('--artemio-text-size',`${value}px`);
+  for (const slider of sliders) {
+    const { input, key } = slider;
+    input.oninput = () => {
+      const value = Number(input.value);
+      displaySlider(slider);
+      if (key === 'answerFontSize') document.documentElement.style.setProperty('--artemio-text-size', `${value}px`);
       else if (getState()?.linux) document.documentElement.style.opacity = String(value / 100);
       else void act('preview-panel-opacity', value);
     };
-    $(id).onchange=()=>act('widget-preferences',{[key]:Number($(id).value)});
+    input.onchange = () => act('widget-preferences', { [key]: Number(input.value) });
   }
 
   function render(snapshot, collapsing) {

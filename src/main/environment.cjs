@@ -10,7 +10,13 @@ function createEnvironment() {
   const windows = process.platform === 'win32';
   const macOS = process.platform === 'darwin';
   const linux = process.platform === 'linux';
-  const wayland = linux && !!process.env.WAYLAND_DISPLAY && app.commandLine.getSwitchValue('ozone-platform') !== 'x11';
+  const ozone = linux && app.commandLine.getSwitchValue('ozone-platform');
+  const wayland = linux && !!process.env.WAYLAND_DISPLAY && ozone !== 'x11';
+  // Keep the Wayland capture portal. Prefer XWayland for pointer tracking
+  // when available, unless the user explicitly selected a backend.
+  const xwayland = wayland && !!process.env.DISPLAY && (!ozone || ozone === 'auto');
+  if (xwayland) app.commandLine.appendSwitch('ozone-platform', 'x11');
+  const nativeWayland = wayland && !xwayland;
   const applicationAudio = macOS || (windows && Number(os.release().split('.')[2]) >= 20348);
   // Keep shortcut positions stable across keyboard layouts on macOS.
   if (macOS) app.commandLine.appendSwitch('disable-features', 'LayoutAwareGlobalHotkeys');
@@ -40,7 +46,7 @@ function createEnvironment() {
     env: { ELECTRON_RUN_AS_NODE: '1' },
   } : {};
   const uiFixture = process.argv.includes('--ui-fixture');
-  return { runFile, windows, macOS, linux, wayland, applicationAudio, appDataDir, importFrom, root, rendererDir, webPreferences, python, dataDir, launchFolder, captureBinary, captureLaunch, uiFixture };
+  return { runFile, windows, macOS, linux, wayland, nativeWayland, applicationAudio, appDataDir, importFrom, root, rendererDir, webPreferences, python, dataDir, launchFolder, captureBinary, captureLaunch, uiFixture };
 }
 
 module.exports = { createEnvironment };
