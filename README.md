@@ -116,7 +116,7 @@ Demo timing is illustrative. Actual response times depend on your API provider o
 1. Install or build for [macOS](#macos-requirements), [Windows](#windows) or [Linux](#linux). If your Mac blocks the app, [check your security settings](#first-launch-on-macos). On first launch, choose whether to allow microphone and screen access. Select **Next** to choose a provider or **Skip** to go straight to **Home**. After setup, the default speech model is **GigaAM v4** (about 242 MB).
 2. In **Dashboard → Settings → Account**, [connect a model](#connect-models). For local answers, start Ollama or LM Studio on this computer and choose a downloaded chat model. For screenshots, choose a model with image support.
 3. On **Home**, choose **New meeting** or **Continue project chat**. Select the materials profile next to the mode in the floating panel.
-4. Choose **Quick settings → Check audio**. With everyone’s permission, click **Start session**. Try asking “How can I suggest a different deadline politely?” and click **Send**. Artёmio uses the latest exchange to suggest a reply. To save decisions afterward, select **Session → Generate notes**.
+4. Choose **Quick settings → Check audio**. With everyone’s permission, click **Start session**. Try typing “How can I suggest a different deadline politely?” and press **Enter** or click the arrow next to the message field. Artёmio uses the latest exchange to suggest a reply. To save decisions afterward, select **Session → Generate notes**.
 
 **Before sending to a cloud model**, check the selected profile and attachments. Even with local transcription, the provider receives the text and files included in the request. Switching providers can share previous turns. [What leaves the device](#data-and-account-usage)
 
@@ -188,11 +188,13 @@ Approximate sizes for a fresh download. Artёmio downloads the selected local mo
 
 - **Personal suggestions.** Ask for an explanation, a short reply or a question about the terms on offer. Include your role, meeting goal and preferred tone in your instructions.
 - **Meeting materials.** Ask about a slide or look up a detail in a document. After the call, generate notes with your own template and revisit the conversation in **History**.
-- **Voice.** Use separate microphone and computer audio, echo suppression and optional speaker labels. On macOS, listen to completed answers through a chosen output. With Codex voice access, use **GPT Live** for a two-way conversation.
+- **Voice.** Use separate microphone and computer audio, echo suppression and optional speaker labels. On macOS, hear each sentence through the selected output as the answer arrives. With Codex voice access, use **GPT Live** for a two-way conversation.
 - **Overlay.** Adjust opacity, text size, audio source and capture display. Privacy mode hides the Dock and menu bar icons on macOS and the taskbar button on Windows. Check [capture limits](#limits) before sharing your screen.
 - **Files.** Attach text, PDFs, Office and OpenDocument files, EPUBs, scans or images. [Supported formats and limits](#limits)
 
 Choose one of **19 built-in modes**, duplicate a preset or create your own instructions and notes template in **Dashboard → Modes**.
+
+[Using quick actions, the meeting tracker and the local code runner](docs/meeting-tools.md)
 
 ### Built-in modes
 
@@ -361,6 +363,8 @@ Desktop chats appear with an **Antigravity Desktop** label when they are saved l
 | Open Dashboard in Artёmio | ⌘ + , | Ctrl + , |
 | Replay the latest reply | Ctrl + Option + R | — |
 
+In **Dashboard → Settings**, press **⌘ + F** on macOS or **Ctrl + F** on Windows and Linux to focus **Find a setting**. Type part of a label, choose a match with ↑ or ↓ and press Enter to jump to it. Esc clears the search. In **History**, the same shortcut focuses chat search. Use ↓ to move from the search field to the first result.
+
 Customize shortcuts and quick reply prompts in **Dashboard → Settings → Keyboard shortcuts**. You can attach images or documents to each quick reply. Updates replace old defaults only when the new keys are free. **Restore defaults** applies the keys above.
 
 By default, quick replies require focus. On macOS, the scroll shortcuts work while the floating panel is visible. On Windows and Linux, focus the panel first. Quick Assist uses the physical backslash key (**à** on Canadian–CSA).
@@ -417,14 +421,18 @@ By default, quick replies require focus. On macOS, the scroll shortcuts work whi
 <details>
 <summary><strong>Modes, profiles and document search</strong></summary>
 
-- Open **Mode** to select a mode or toggle **Transcribe screenshots**. In **Dashboard → Modes**, edit a mode and its notes template, duplicate the current draft, or create a mode from scratch. Use **Restore defaults** to restore the selected built-in mode's original name, instructions, and notes template. Use **Make active** to try a copy in chat. The preview shows the instructions assembled for an Artёmio chat. In **Shared prompts**, edit the base instructions and the screenshot transcription prompt.
-- Open **Dashboard → Context** to manage user context, memory and the knowledge base for each profile. Existing documents and new chats use **Global** by default. Create a profile for a project or task, then choose it next to the mode in the chat toolbar. Each chat remembers its profile.
+- Open **Mode** to select a mode or toggle **Transcribe screenshots**. In **Dashboard → Modes**, edit a mode and its notes template, duplicate the current draft, or create a mode from scratch. Use **Restore defaults** to restore the selected built-in mode's original name, instructions, and notes template. Use **Make active** to try a copy in chat. The preview shows the instructions assembled for an Artёmio chat. Under **Shared prompts**, edit the assistant instructions, screenshot transcription instructions, or the prompt for **Fulfill request anyway**. Use **Restore defaults** beside a field to restore just that prompt, then click **Save instructions**.
+- Open **Dashboard → Context** to manage user context and the knowledge base for each profile. Existing documents and new chats use **Global** by default. Create a profile for a project or task, then choose it next to the mode in the chat toolbar. Each chat remembers its profile.
 - Under **User context**, choose **Add files to user context…** or **Paste text…** to add your résumé or a project overview. When user context is on, Artёmio includes the full text of the selected files and notes in the chat instructions. Both sections accept the same file formats as chat attachments.
-- Under **Profile memory**, save a fact or decision of up to 1,200 characters. In chat, select part of a reply and click the bookmark below it. With no selection, the editor opens the whole reply. Review the text and profile before saving. Artёmio stores memories locally only when you save them. You can edit an entry, uncheck it to pause it or remove it.
-- Choose **Add files to the knowledge base…** to select manuals or reference guides. Keyword and semantic search run on your device. When you add your first file or memory, Artёmio builds a local index using [multilingual E5-small](https://huggingface.co/intfloat/multilingual-e5-small), with a one-time 135 MB download. Keyword search stays available during setup.
-- With **Knowledge base** on, Artёmio searches the selected profile’s documents and enabled memories using your typed question. If the question is blank, it uses the last utterance in the request, then screenshot text if no speech is available. The provider receives up to five excerpts. When matches are weak, the request goes out without sources. This can miss paraphrases. Automatic and brief replies use keyword search only.
-- **Knowledge base sources** labels saved entries as **profile memory**. Turning off the knowledge base or choosing **Plain** stops retrieval from documents and memories. Previously sent excerpts may remain in linked chat history even after you remove a memory.
-- **Refine search queries with the selected model** is off by default. If you enable it, the selected provider receives an excerpt of the query and suggests alternative search phrases when both local keyword and semantic search find few matches.
+- Under **Knowledge base**, choose **Add files…** to import manuals or reference guides, or **Add note…** to save a fact or decision of up to 1,200 characters. New files and notes are checked by default. Uncheck an item to exclude it from searches without removing it. Check it again to resume searching it. You can also edit notes.
+- To save a note from chat, select part of a reply and click the bookmark below it. With no selection, the editor opens the whole reply. Review the text and profile. Artёmio stores the note on your device only when you click **Save**.
+- Keyword and semantic search run on your device. When you add your first file or note, Artёmio builds a local index using [multilingual E5-small](https://huggingface.co/intfloat/multilingual-e5-small), with a one-time 135 MB download. Keyword search stays available during setup.
+- With **Knowledge base** on, Artёmio searches the checked files and notes in the selected profile using your typed question. If the question is blank, it uses the last utterance in the request, then screenshot text if no speech is available. The provider receives up to five notes and file excerpts in total. When matches are weak, the request goes out without sources. Automatic and brief replies use keyword search only.
+- Artёmio ranks notes and file excerpts together using the same rules. When a short passage shares only one isolated keyword with the question, semantic search requires a closer match in meaning. **Knowledge base sources** labels each saved note as **note**.
+- If a short question has no direct match, Artёmio also checks for paraphrases in the selected files. The local model looks for a passage that supports several key concepts together. For weaker matches it checks the surrounding text and looks for separate words supporting each concept. This additional check returns at most one short excerpt and skips notes. Questions from a questionnaire without answers are filtered out.
+- For a second pass over file matches, Artёmio downloads [mMARCO mMiniLMv2](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) once in the background (119 MB) and verifies its checksum. This local model compares the question with passages and shorter excerpts, keeping at most one file excerpt. If the model is unavailable, keyword search and E5 continue working. For questions about prices, dates, names or quantities, Artёmio also checks file excerpts for the requested kind of information. Notes skip these extra checks.
+- **Refine search queries with the selected model** is off by default. If you enable it, the selected provider receives an excerpt of the query and suggests alternative search phrases when both local keyword and semantic search find few matches. These phrases can find checked files and notes that the original query missed. Artёmio can include these matches in the request.
+- Turning off the knowledge base or choosing **Plain** stops retrieval from files and notes. Previously sent excerpts may remain in linked chat history even after you remove the source.
 
 </details>
 
@@ -436,6 +444,7 @@ By default, quick replies require focus. On macOS, the scroll shortcuts work whi
 - Open **Find in chat** from the **···** menu or use its shortcut while Artёmio has focus. Press Enter or Shift + Enter to move between highlighted matches and Esc to close the search.
 - In **Dashboard → History**, search chats, notes, and transcripts. **Current chat · TXT** saves a readable copy. **Export JSON…** lets you select chats to transfer. **Import JSON…** adds independent copies of selected chats from a chat or profile export. Use **Edit** to export or delete selected chats. Linked sessions can open in the corresponding Codex or Claude Code client.
 - **…** contains Quick Assist, Transcript, Notes, New chat and Dashboard. On macOS, the menu-bar icon also opens the Dashboard when Privacy mode is off. Use the eye or incognito icon to turn Privacy mode on or off. The panel stays open.
+- To quit, choose **··· → Quit Artёmio** in the top right of the Dashboard or the bottom left of the floating panel.
 - **New chat** (also ⌘ + N on macOS and Ctrl + N on Windows and Linux) leaves an already fresh chat in place, preserving its draft and queued images.
 
 </details>
@@ -518,7 +527,7 @@ Application data lives in `~/Library/Application Support/Artёmio/` on macOS, `%
 
 In **Settings → General settings → Transfer profile**, select **Export profile**. On the other device, select **Import profile**, open the JSON file and check the groups and chats you want. Clear **Include attachments** to skip attachments. To import settings alone, click **Deselect all**, then check **App settings**.
 
-Each import adds new copies of chats, custom modes and materials. Selected settings, shortcuts, built-in modes and instructions, quick replies and the global dictionary replace current values. Images are copied into the new profile. Materials include memories and their enabled state. Documents transfer as saved text and context files become independent text entries. Original documents, prepared model requests, links to external sessions, API keys, sign-ins, project permissions, device settings and downloaded models stay on the original device.
+Each import adds new copies of chats, custom modes and materials. Selected settings, shortcuts, built-in modes and instructions, quick replies and the global dictionary replace current values. Images are copied into the new profile. The export preserves the search selection for each knowledge base file and note. Documents transfer as saved text and context files become independent text entries. Original documents, prepared model requests, links to external sessions, API keys, sign-ins, project permissions, device settings and downloaded models stay on the original device.
 
 **The JSON file is unencrypted.** Messages, instructions and attachments can contain private information. Store it securely and only import files you trust. Each file is limited to 128 MB. Transfer large histories in batches through **History**. Import accepts JSON files created by Artёmio export.
 
@@ -565,7 +574,7 @@ History does not expire automatically. Provider CLIs can keep separate copies. A
 | Speech | GigaAM v4, OpenAI Whisper large-v3-turbo, NVIDIA Parakeet TDT 0.6B v3, sherpa-onnx, Python 3.12 with MLX (`mlx-whisper`, `parakeet-mlx`), pyannote and WeSpeaker |
 | Voice and browser | GPT Live over WebRTC, macOS speech synthesis, Chromium Manifest V3, AudioWorklet and Native Messaging |
 | Models | Codex App Server, Claude Code CLI and Claude Agent SDK, Antigravity CLI over ACP, OpenAI-compatible Chat Completions, Anthropic Messages, `gpt-tokenizer` |
-| Search and documents | BM25, multilingual E5-small, Hugging Face Tokenizers, ONNX Runtime, reciprocal rank fusion, PDFKit, Vision, pypdf, Tesseract, Poppler |
+| Search and documents | BM25, multilingual E5-small, mMARCO mMiniLMv2, Hugging Face Tokenizers, ONNX Runtime, reciprocal rank fusion, PDFKit, Vision, pypdf, Tesseract, Poppler |
 | Answers | Marked, DOMPurify, KaTeX, Prism Code Editor, highlight.js, Dagre, SVG, Material Icon Theme |
 | Build and quality | npm, Make, Electron Packager, NSIS, dpkg-deb, Node test runner, Swift tests, Oxlint, Stylelint, HTML Validate, Ruff, Stryker, GitHub Actions |
 
