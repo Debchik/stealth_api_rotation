@@ -1,0 +1,270 @@
+--- a/README.md
++++ b/README.md
+@@ -408,6 +408,7 @@
+ <details>
+ <summary><strong>Switching models, brief replies and retries</strong></summary>
+ 
++- Suggested follow-up questions use the language of the conversation. If the chat starts with just numbers, such as `2+2` and `4`, the questions use the interface language.
+ - Once the response is complete, you can switch providers by clicking the name next to **Model**. The provider name stays with each finished response.
+ - Open **Model** or **Dashboard → Settings → Account** to choose a model, reasoning effort and answer speed. Claude Code supplies the model list and the options for each model. Hover over the provider label on a Claude Code answer to see the model ID reported by the CLI. Fast mode can use additional credits. Artёmio reports when Claude Code confirms that a Fast request used standard speed.
+ - Click **Stop answer** to interrupt generation. Click **Pause** to pause recording without ending the session. Use the arrows beneath the answer to browse earlier replies.
+--- a/README.ru.md
++++ b/README.ru.md
+@@ -408,6 +408,7 @@
+ <details>
+ <summary><strong>Смена модели, короткие ответы и повторные запросы</strong></summary>
+ 
++- Уточняющие вопросы под ответом появляются на языке переписки. Если в чате пока только числа, например `2+2` и `4`, вопросы будут на языке интерфейса.
+ - Нажмите название сервиса рядом с выбором модели, чтобы его сменить. Перед переключением дождитесь текущего ответа. Под готовым ответом указан сервис, который его прислал.
+ - Откройте **Модель** или раздел **Панель управления → Настройки → Аккаунт**, чтобы выбрать модель, глубину анализа и скорость ответа. Claude Code предоставляет список моделей и доступные для них параметры. Наведите указатель на подпись сервиса под ответом Claude Code, чтобы увидеть ID модели, который вернул CLI. Ускоренные ответы могут тратить больше лимита. Artёmio покажет, если Claude Code обработал запрос на стандартной скорости вместо запрошенной ускоренной.
+ - Нажмите **Остановить ответ**, чтобы прервать генерацию, или **Пауза**, чтобы приостановить запись в текущем сеансе. Стрелки под ответом открывают предыдущие ответы.
+--- a/src/conversation/suggestions.cjs
++++ b/src/conversation/suggestions.cjs
+@@ -1,10 +1,41 @@
+-const { answerParts, followupFooter, jsonContent } = require('../shared/answer-voice.js');
++const { answerParts, followupFooter, jsonContent, validSuggestions } = require('../shared/answer-voice.js');
++const { selectedAnswer } = require('./answer-versions.cjs');
+ 
+ function wantsSuggestions(text = '') {
+   return !/(?:\b(?:json|yaml|xml|csv|verbatim|exactly|only code|code only)\b|без изменений|дословно|только код|строго по формату)/iu.test(text);
+ }
+ 
+-function completeSuggestions(answer) {
++function prose(text) {
++  return text.replace(/https?:\/\/\S+|\x60[^\x60]*\x60|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/g, ' ').trim();
++}
++
++function textLocale(text) {
++  if (/[а-яё]{2}/iu.test(text)) return 'ru';
++  if (/[a-z]{2}/iu.test(text)) return 'en';
++  if (/\p{L}{2}/u.test(text)) return 'other';
++}
++
++function messageLocale(message) {
++  if (message.labelKey || message.transcriptQuote || typeof message.text !== 'string') return;
++  if (message.role === 'assistant' && message.state && message.state !== 'completed') return;
++  // Speaker labels such as "Computer" are added by the app.
++  const label = message.transcriptLabel;
++  if (Array.isArray(label?.lines)) {
++    const typed = message.text.slice(0, label.offset);
++    return textLocale(prose(typed)) || textLocale(prose(label.lines.map(line => line.text).join(' ')));
++  }
++  return textLocale(prose(message.text));
++}
++
++function previousLocale(messages, index) {
++  for (let i = index - 1; i >= 0; i--) {
++    const locale = messageLocale(selectedAnswer(messages[i]));
++    if (locale) return locale;
++  }
++}
++
++function completeSuggestions(messages, index, uiLocale) {
++  const answer = messages[index];
+   if (!answer.text.trim() || jsonContent(answer.text) || answerParts(answer.text).choices.length) return;
+   const footer = followupFooter(answer.text);
+   if (!footer && /^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1\s*$/.test(answer.text)) return;
+@@ -12,10 +43,17 @@
+     answer.rawText = answer.text;
+     answer.text = footer.text;
+   }
+-  // No second provider call. Use a short excerpt from the reply as a topic.
+-  const text = answer.text.replace(/https?:\/\/\S+|\x60[^\x60]*\x60/g, ' ').trim();
++  const text = prose(answer.text);
++  const language = textLocale(text);
++  const locale = language || previousLocale(messages, index) || uiLocale;
++  answer.suggestions = suggestions(text, footer?.choices || [], locale, !language);
++}
++
++function suggestions(text, choices, locale, neutral) {
++  // A model's follow-up questions are not evidence of the chat language.
++  if (neutral && locale !== 'other') choices = choices.filter(value => textLocale(value) === locale);
+   const topic = text.match(/[\p{L}\p{N}][\p{L}\p{N} +#-]{2,44}/u)?.[0].trim();
+-  const ru = /[а-яё]/iu.test(text);
++  const ru = locale === 'ru';
+   const local = ru ? [
+     topic ? 'Можете привести пример по теме «' + topic + '»?' : 'Можете привести конкретный пример?',
+     'Какие ограничения стоит учесть?', 'Как применить это на практике?', 'Какие есть альтернативы?',
+@@ -23,7 +61,20 @@
+     topic ? 'Can you give an example related to “' + topic + '”?' : 'Can you give a concrete example?',
+     'What limitations should I consider?', 'How can I apply this in practice?', 'What are the alternatives?',
+   ];
+-  answer.suggestions = [...new Set([...(footer?.choices || []), ...local])].slice(0, 3);
++  return [...new Set([...choices, ...local])].slice(0, 3);
+ }
+ 
+-module.exports = { wantsSuggestions, completeSuggestions };
++// Refresh language-neutral opening turns in the display copy only, including
++// chats saved by older builds and chats reopened after an interface change.
++function localizeOpeningSuggestions(messages, uiLocale) {
++  for (const message of messages) {
++    if (messageLocale(message)) break;
++    if (message.role !== 'assistant' || typeof message.text !== 'string' || !validSuggestions(message.suggestions)) continue;
++    if (message.suggestions.every(value => textLocale(value) === uiLocale)) continue;
++    const choices = typeof message.rawText === 'string' && followupFooter(message.rawText)?.choices;
++    message.suggestions = suggestions(prose(message.text), choices || message.suggestions, uiLocale, true);
++  }
++  return messages;
++}
++
++module.exports = { wantsSuggestions, completeSuggestions, localizeOpeningSuggestions };
+--- a/src/main/answers.cjs
++++ b/src/main/answers.cjs
+@@ -16,7 +16,7 @@
+ const { marked } = require('marked');
+ const { linkedChatProvider, routeState } = require('../providers/chat-routing.cjs');
+ const { isDirectProvider } = require('../providers/catalog.cjs');
+-const { textMessage } = require('../shared/i18n.js');
++const { textMessage, localeResponseLanguage } = require('../shared/i18n.js');
+ const { createSentenceStream } = require('../speech/sentence-stream.cjs');
+ const { wantsSuggestions, completeSuggestions } = require('../conversation/suggestions.cjs');
+ const { answerSpeechText } = require('../shared/answer-voice.js');
+@@ -122,7 +122,7 @@
+     const instructions = [
+       (linked !== 'codex' || session.codexModeSelected) && prepared.instructions,
+       files.instructions,
+-      suggestions && prompt('system/suggestions'),
++      suggestions && prompt('system/suggestions', 'en', { language: localeResponseLanguage(preferences.uiLocale) }),
+       brief && !linked && prompt('system/brief-reply'),
+     ].filter(Boolean).join('\n\n');
+     const effort = brief ? reduced : smart ? parts.providers.smartEffort(model, selected) : selected;
+@@ -888,7 +888,7 @@
+       const a = finishAnswer(messages, index, status, error);
+       const finishedAnswer = a?.state === 'completed';
+       if (finishedAnswer) {
+-        if (chatTurn && target.suggestions) completeSuggestions(a);
++        if (chatTurn && target.suggestions) completeSuggestions(messages, index, settingsState.preferences.uiLocale);
+         a.completedAt = Date.now() / 1000;
+         a.responseTiming = finishTiming(target);
+       }
+--- a/src/main/presentation.cjs
++++ b/src/main/presentation.cjs
+@@ -8,6 +8,7 @@
+ const { modeActions, actionDefaults } = require('../conversation/mode-actions.cjs');
+ const { quickReplyPrompts } = require('../conversation/answer-actions.cjs');
+ const { selectedAnswer, selectedAnswerIndex } = require('../conversation/answer-versions.cjs');
++const { localizeOpeningSuggestions } = require('../conversation/suggestions.cjs');
+ const { groupTranscript } = require('../conversation/transcript-groups.cjs');
+ const { YANDEX_BROWSER } = require('../speech/browser-microphone.cjs');
+ 
+@@ -138,7 +139,7 @@
+       attachments: (session?.attachments || []).map(({id, preview, name, source, kind}) => ({id, preview, name, source, kind})),
+       session: session && {
+         ...session, transcriptGroups: groupTranscript(session.transcript),
+-        messages: session.messages.map(message => presentMessage(message, session)),
++        messages: localizeOpeningSuggestions(session.messages.map(message => presentMessage(message, session)), settingsState.preferences.uiLocale),
+         transcriptReplies: (session.transcriptReplies || []).map(reply => presentMessage(reply, session)),
+       },
+       sessions: !includeHistory ? [] : sessionsState.sessions.filter(parts.sessions.hasHistory).map(s => ({
+--- a/src/prompts/system/suggestions.md
++++ b/src/prompts/system/suggestions.md
+@@ -1 +1 @@
+-After a normal conversational answer, append one separate line of JSON with exactly three short, distinct follow-up questions the user could ask about your answer, in the answer's language. Use the form <followups>{"suggestions":["…?","…?","…?"]}</followups> without a code fence or heading. Omit this line when the user requests exact output, a document, only code or a specific format.
++After a normal conversational answer, append one separate line of JSON with exactly three short, distinct follow-up questions the user could ask about your answer. Write the questions in the language of the answer or, for a number or formula, the conversation. If neither establishes a language, use {{language}} for the questions. Use the form <followups>{"suggestions":["…?","…?","…?"]}</followups> without a code fence or heading. Omit this line when the user requests exact output, a document, only code or a specific format.
+--- a/tests/panel-interactions.test.cjs
++++ b/tests/panel-interactions.test.cjs
+@@ -537,6 +537,104 @@
+   assert.equal(commands[0][1].text, 'What is a partition?');
+ });
+ 
++test('a chat starting with arithmetic shows and sends follow-ups in the interface language', async () => {
++  const app = scenario();
++  await app.action('ui-locale', 'ru');
++  const request = await app.send({ text: '2+2' });
++  app.complete({ text: '4' });
++  const { document, receive, commands } = openPanel();
++  receive(app.snapshot());
++  const buttons = document.querySelectorAll('.response-choice');
++  assert.equal(buttons.length, 3);
++  assert.ok([...buttons].every(button => /[а-яё]/iu.test(button.textContent)));
++  assert.match(request.instructions, /follow-up[^\n]*Russian/);
++  assert.equal(request.text, '2+2');
++  assert.equal(app.calls.length, 1);
++  await buttons[0].onclick();
++  assert.equal(commands[0][1].text, 'Можете привести конкретный пример?');
++});
++
++test('neutral turns follow the latest conversation language before the interface language', async () => {
++  for (const [locale, question, pattern] of [
++    ['ru', 'What is two plus two?', /[a-z]/i],
++    ['en', 'Сколько будет два плюс два?', /[а-яё]/iu],
++  ]) {
++    const app = scenario();
++    await app.action('ui-locale', locale);
++    for (const text of [question, '3+3', '👍']) {
++      await app.send({ text });
++      app.complete({ text: text === question ? '4' : '6' });
++      assert.ok(app.chat().messages.at(-1).suggestions.every(value => pattern.test(value)));
++    }
++  }
++});
++
++test('unrelated footer language cannot establish the language of a numeric chat', async () => {
++  const app = scenario();
++  await app.action('ui-locale', 'ru');
++  await app.send({ text: '2+2' });
++  const raw = '4\n<followups>{"suggestions":["Why?","Как проверить?","What else?"]}</followups>';
++  app.complete({ text: raw });
++  const answer = app.chat().messages.at(-1);
++  assert.equal(answer.rawText, raw);
++  assert.equal(answer.text, '4');
++  assert.equal(answer.suggestions[0], 'Как проверить?');
++  assert.equal(answer.suggestions.length, 3);
++  assert.ok(answer.suggestions.every(value => /[а-яё]/iu.test(value)));
++  await app.action('ui-locale', 'en');
++  await app.send({ text: '2+3' });
++  app.complete({ text: '5' });
++  assert.ok(app.chat().messages.at(-1).suggestions.every(value => /[a-z]/i.test(value)));
++});
++
++test('switching the interface updates saved neutral suggestions without rewriting history or later English turns', async () => {
++  const app = scenario();
++  await app.action('ui-locale', 'en');
++  await app.send({ text: '2+2' });
++  app.complete({ text: '4' });
++  await app.send({ text: 'Can you explain?' });
++  app.complete({ text: 'Two pairs make four.' });
++  await app.send({ text: '3+3' });
++  app.complete({ text: '6' });
++  const saved = app.snapshot().session.messages;
++  assert.ok(saved[1].suggestions.every(value => /[a-z]/i.test(value)));
++  await app.action('ui-locale', 'ru');
++  const { document, receive } = openPanel();
++  const snapshot = app.snapshot();
++  receive(snapshot);
++  const first = document.querySelector('.response-choice');
++  assert.equal(first.textContent, '1. Можете привести конкретный пример?');
++  assert.deepEqual(snapshot.session.messages[3].suggestions, saved[3].suggestions);
++  assert.deepEqual(snapshot.session.messages[5].suggestions, saved[5].suggestions);
++  assert.deepEqual(Array.from(app.chat().messages[1].suggestions), saved[1].suggestions);
++});
++
++test('math notation, links, code and generated speaker labels are not conversation language', async () => {
++  const app = scenario();
++  await app.action('ui-locale', 'ru');
++  app.speak('2 + 2?');
++  await app.send({ text: '' });
++  app.complete({ text: '\\(\\boxed{4}\\)' });
++  await app.send({ text: 'https://example.com' });
++  app.complete({ text: '\x604\x60' });
++  for (const index of [1, 3]) {
++    assert.ok(app.chat().messages[index].suggestions.every(value => /[а-яё]/iu.test(value)));
++  }
++});
++
++test('the selected answer version supplies the language when the next turn has no words', async () => {
++  const app = scenario();
++  await app.action('ui-locale', 'en');
++  await app.send({ text: '2+2' });
++  app.complete({ text: 'Четыре.' });
++  await app.action('retry', { sessionId: app.chat().id, messageIndex: 1 });
++  app.complete({ text: 'Four.' });
++  await app.action('select-answer-version', { sessionId: app.chat().id, messageIndex: 1, step: -1 });
++  await app.send({ text: '3+3' });
++  app.complete({ text: '6' });
++  assert.ok(app.chat().messages.at(-1).suggestions.every(value => /[а-яё]/iu.test(value)));
++});
++
+ test('JSON suggestions are validated and fenced examples remain code', () => {
+   const { answerParts } = require('../src/shared/answer-voice.js');
+   const valid = '{"suggestions":[" One? ","Two?"]}';
