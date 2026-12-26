@@ -144,6 +144,7 @@ jobs:
           test "${#apps[@]}" = 1
           app="${apps[0]}"
           mkdir dist
+          node scripts/build-dmg.cjs "$app" dist
           ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$app" "dist/artemio-$VERSION-darwin-arm64.zip"
           cp "$app/Contents/Resources/app/artemio-$VERSION-source.zip" dist/
           unzip -tq "dist/artemio-$VERSION-source.zip"
@@ -250,7 +251,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          macos=("artemio-$VERSION-darwin-arm64.zip")
+          macos=("artemio-$VERSION-darwin-arm64.dmg" "artemio-$VERSION-darwin-arm64.zip")
           windows=(
             "artemio-$VERSION-windows-x64-setup.exe"
             "artemio-$VERSION-windows-x64.zip"
@@ -341,7 +342,7 @@ jobs:
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "Artёmio $TAG" --notes-file "$notes" ./*
           release=$(releases)
-          jq -e '.draft and (.assets | length == 10) and all(.assets[]; .state == "uploaded")' <<< "$release" >/dev/null
+          jq -e '.draft and (.assets | length == 11) and all(.assets[]; .state == "uploaded")' <<< "$release" >/dev/null
           diff -u <(printf '%s\n' * | sort) <(jq -r '.assets[].name' <<< "$release" | sort)
           # The in-app updater relies on GitHub's digest for the selected package.
           jq -er '.assets[] | ((.digest | ltrimstr("sha256:")) + "  " + .name)' <<< "$release" |

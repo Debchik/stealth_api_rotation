@@ -7,6 +7,8 @@ __pycache__/
 *.py[cod]
 .analysis/
 .build/
+/src/shared/locales.browser.js
+/src/renderer/browser-extension/locales.browser.js
 /native/windows/bin/
 /native/windows/obj/
 runtime.json
@@ -17,6 +19,8 @@ runtime.json
 !.env.example
 api-connections.json
 api-connections.json.tmp
+artemio-cli.json
+artemio-cli.json.*.tmp
 identity.json
 password
 *.keychain*

@@ -48,7 +48,7 @@ check-python:
 #                 Development and builds                  #
 ###########################################################
 
-.PHONY: dev dev-ui build-native build build-app install run
+.PHONY: dev dev-ui build-native build build-app dmg install run
 
 dev: check-python build-native ## Run Electron from source with separate development data.
 	ARTEMIO_DATA_DIR="$(CURDIR)/.build/dev" $(NPM) start
@@ -56,10 +56,13 @@ dev: check-python build-native ## Run Electron from source with separate develop
 dev-ui: check-python build-native ## Open the UI fixture with a sample conversation.
 	ARTEMIO_DATA_DIR="$(CURDIR)/.build/dev-ui" $(NPM) start -- --ui-fixture
 
-build-native: ## Compile the Swift capture and FluidAudio helpers.
+build-native: ## Compile the native macOS helpers.
 	$(NODE) scripts/build.cjs --native-only
 
 build: build-app ## Build a signed .app under .build/package.
+
+dmg: build-app ## Package the app and the global artemio-cli command in a macOS installer.
+	$(NODE) scripts/build-dmg.cjs
 
 build-app: check-python
 	$(NPM) run build -- --package-only
@@ -81,7 +84,7 @@ test: test-js test-native ## Run the JavaScript and native Swift suites on macOS
 test-js: ## Run the offline JavaScript suite.
 	$(NPM) test
 
-test-native: ## Run the native Swift audio tests.
+test-native: ## Run the native macOS tests.
 	$(NPM) run test:native
 
 test-asr: check-python ## Test the local Parakeet lifecycle with WAV=/path/to/speech.wav.

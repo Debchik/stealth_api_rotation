@@ -1,9 +1,11 @@
-const { bundledClaude, copyNotices } = require('./package-notices.cjs');
+const { stageRuntime } = require('./package-runtime.cjs');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { description, maintainers: [maintainer] } = require('../package.json');
 const { APP_NAME, APP_ID, APP_VERSION, BUNDLE_ID, SOURCE_ARCHIVE } = require('../src/shared/branding.cjs');
+const { desktopActions } = require('../src/main/desktop-actions.cjs');
+const { interfaceLocales, translator } = require('../src/shared/i18n.js');
 
 const project = path.resolve(__dirname, '..');
 const output = path.join(project, '.build', 'linux');
@@ -11,6 +13,19 @@ const args = process.argv.slice(2);
 const arch = args.find(arg => !arg.startsWith('-')) || (process.platform === 'linux' ? process.arch : 'x64');
 const { configureRelease, validateRelease } = require('./release.cjs');
 const deb = args.includes('--deb');
+
+function desktopEntry(executable) {
+  return [
+    '[Desktop Entry]', 'Type=Application', `Name=${APP_NAME}`, `Exec=${executable}`,
+    `Icon=${BUNDLE_ID}`, `StartupWMClass=${APP_NAME}`, 'Terminal=false', 'Categories=Utility;',
+    `Actions=${desktopActions.map(action => action.page).join(';')};`, '',
+    ...desktopActions.flatMap(({ page, label, argument }) => [
+      `[Desktop Action ${page}]`,
+      ...interfaceLocales.map(({ id }) => `Name${id === 'en' ? '' : '[' + id + ']'}=${translator(id)(label)}`),
+      `Exec=${executable} ${argument}`, '',
+    ]),
+  ].join('\n');
+}
 
 async function writeCopyright(directory, app) {
   const docs = path.join(directory, 'usr/share/doc', APP_ID);
@@ -47,20 +62,19 @@ async function buildDeb(folder, stage, arch, destination = output) {
   await writeCopyright(directory, app);
   await fs.chmod(path.join(app, 'chrome-sandbox'), 0o4755);
   await fs.symlink(`${installed}/${APP_ID}`, path.join(directory, 'usr/bin', APP_ID));
+  await fs.symlink(`${installed}/${APP_ID}-cli`, path.join(directory, 'usr/bin', APP_ID + '-cli'));
   await fs.copyFile(path.join(project, 'assets', 'artemio.png'), path.join(icons, `${BUNDLE_ID}.png`));
-  await fs.writeFile(path.join(applications, `${BUNDLE_ID}.desktop`), [
-    '[Desktop Entry]', 'Type=Application', `Name=${APP_NAME}`, `Exec=${installed}/${APP_ID}`,
-    `Icon=${BUNDLE_ID}`, `StartupWMClass=${APP_NAME}`, 'Terminal=false', 'Categories=Utility;', '',
-  ].join('\n'));
+  await fs.writeFile(path.join(applications, `${BUNDLE_ID}.desktop`), desktopEntry(`${installed}/${APP_ID}`));
   await fs.writeFile(path.join(control, 'control'), [
     `Package: ${APP_ID}`, `Version: ${APP_VERSION}`, `Architecture: ${architecture}`,
     'Section: utils', 'Priority: optional', `Maintainer: ${maintainer.name} <${maintainer.email}>`,
     'Depends: libasound2t64 | libasound2, libatk1.0-0t64 | libatk1.0-0, libatk-bridge2.0-0t64 | libatk-bridge2.0-0, libatspi2.0-0t64 | libatspi2.0-0, libc6, libcairo2, libcups2t64 | libcups2, libdbus-1-3, libdrm2, libexpat1, libgbm1, libglib2.0-0t64 | libglib2.0-0, libgtk-3-0t64 | libgtk-3-0, libnspr4, libnss3, libpango-1.0-0, libstdc++6, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, pulseaudio-utils, xdg-utils',
+    'Recommends: python3-gi, gir1.2-atspi-2.0, python3-xlib',
     `Description: ${description}`, '',
   ].join('\n'));
   const filename = `${APP_ID}_${APP_VERSION}_${architecture}.deb`;
   const temporary = path.join(stage, filename);
-  execFileSync('dpkg-deb', ['-Zgzip', '-z3', '--root-owner-group', '--build', directory, temporary], { stdio: 'inherit' });
+  execFileSync('dpkg-deb', ['-Zxz', '-z6', '--root-owner-group', '--build', directory, temporary], { stdio: 'inherit' });
   await fs.rename(temporary, path.join(destination, filename));
   await publish?.(path.join(destination, filename));
   console.log(`Built ${path.join(destination, filename)}`);
@@ -70,8 +84,6 @@ async function main() {
   if (!['x64', 'arm64'].includes(arch) || args.some(arg => arg !== arch && arg !== '--deb')) {
     throw new Error('Usage: npm run build:linux -- [x64|arm64] [--deb]');
   }
-  const npm = process.env.npm_execpath;
-  if (!npm) throw new Error('Run this build with npm run build:linux.');
   validateRelease('linux');
   const { packager } = require('@electron/packager');
   await fs.mkdir(output, { recursive: true });
@@ -79,24 +91,11 @@ async function main() {
   const source = path.join(stage, 'app');
   try {
     await fs.mkdir(source);
-    for (const entry of ['package.json', 'package-lock.json', 'src', 'assets']) {
-      await fs.cp(path.join(project, entry), path.join(source, entry), {
-        recursive: true, filter: file => path.basename(file) !== '.DS_Store',
-      });
-    }
-    execFileSync(process.execPath, [npm, 'ci', '--omit=dev', '--os=linux', `--cpu=${arch}`, '--libc=glibc'], {
-      cwd: source, stdio: 'inherit', env: { ...process.env, ONNXRUNTIME_NODE_INSTALL: 'skip' },
-    });
-    await fs.access(path.join(source, 'node_modules', `sherpa-onnx-linux-${arch}`, 'sherpa-onnx.node'));
-    // The ONNX Runtime package ships binaries for every platform. Keep the target CPU runtime.
-    const ort = path.join(source, 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6');
-    await Promise.all(['darwin', 'win32', `linux/${arch === 'x64' ? 'arm64' : 'x64'}`]
-      .map(platform => fs.rm(path.join(ort, platform), { recursive: true, force: true })));
+    const options = await stageRuntime(source, 'linux', arch);
     const [folder] = await packager({
-      ignore: [bundledClaude], afterCopy: [copyNotices],
-      dir: source, name: APP_ID, executableName: APP_ID, platform: 'linux', arch,
+      ...options, name: APP_ID, executableName: APP_ID,
       electronVersion: require('electron/package.json').version, out: stage, tmpdir: path.join(stage, 'electron'),
-      overwrite: true, asar: false, prune: false,
+      overwrite: true, asar: false,
     });
     await fs.rm(source, { recursive: true, force: true });
     const publish = configureRelease(path.join(folder, 'resources'), 'linux', arch, 'tar');
@@ -117,4 +116,4 @@ async function main() {
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
 
-module.exports = { buildDeb };
+module.exports = { buildDeb, desktopEntry };

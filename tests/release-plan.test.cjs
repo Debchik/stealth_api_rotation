@@ -92,6 +92,7 @@ test('reject unrelated runs, divergent history, shared changes and stale platfor
     assert.throws(() => plan(windowsOnly, api([run], {}), () => diff), /compatible build for macos, linux/);
   }
   assert.throws(() => plan(windowsOnly, api(), () => ['native/macos/Entry.swift']), /compatible build for macos on/);
+  assert.throws(() => plan(windowsOnly, api(), () => ['scripts/build-dmg.cjs']), /compatible build for macos on/);
   assert.throws(() => plan(windowsOnly, api(), () => ['scripts/build-linux.cjs']), /compatible build for linux on/);
   assert.throws(() => plan({ ...manual, BUILD_LINUX: 'true' }, api(), () => ['scripts/build-windows.cjs']),
     /compatible build for windows on/);

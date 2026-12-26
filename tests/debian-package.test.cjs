@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { buildDeb } = require('../scripts/build-linux.cjs');
 const { copyNotices } = require('../scripts/package-notices.cjs');
+const { writeCliLauncher } = require('../scripts/package-runtime.cjs');
 const { APP_ID, APP_VERSION, SOURCE_ARCHIVE } = require('../src/shared/branding.cjs');
 
 const hasDpkg = spawnSync('dpkg-deb', ['--version']).status === 0;
@@ -17,12 +18,13 @@ test('Debian package carries its maintainer, licence, source and component notic
   const buildPath = join(folder, 'resources/app');
   const output = join(temp, 'output');
   await fs.mkdir(output);
-  for (const name of ['src/renderer/browser-extension', 'src/renderer/panel/diagram-icons.LICENSE.txt']) {
+  for (const name of ['src/cli/index.cjs', 'src/renderer/browser-extension', 'src/renderer/panel/diagram-icons.LICENSE.txt']) {
     await fs.cp(join(root, name), join(buildPath, name), { recursive: true });
   }
   await fs.writeFile(join(folder, 'chrome-sandbox'), 'sandbox');
   await fs.writeFile(join(folder, 'LICENSE'), 'Electron licence');
   await copyNotices({ buildPath, platform: 'linux' });
+  await writeCliLauncher({ buildPath, platform: 'linux' });
   const url = process.env.ARTEMIO_UPDATE_URL;
   delete process.env.ARTEMIO_UPDATE_URL;
   t.after(() => { if (url !== undefined) process.env.ARTEMIO_UPDATE_URL = url; });
@@ -39,4 +41,6 @@ test('Debian package carries its maintainer, licence, source and component notic
   assert.match(text, /Electron licence/);
   assert.match(text, /Artёmio third-party notices/);
   await fs.access(join(extracted, 'opt', APP_ID, 'resources/app', SOURCE_ARCHIVE));
+  assert.equal(await fs.readlink(join(extracted, 'usr/bin/artemio-cli')), '/opt/artemio/artemio-cli');
+  await fs.access(join(extracted, 'opt/artemio/artemio-cli'), fs.constants.X_OK);
 });
