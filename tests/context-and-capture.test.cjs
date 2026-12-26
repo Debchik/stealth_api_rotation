@@ -10,8 +10,9 @@ test('pasted context counts trimmed characters and applies the same cap on creat
   const { run } = harness();
   await assert.rejects(run("action('add-context-text',{text:'  '})"), /Paste some text/);
   await assert.rejects(run("action('add-context-text',{text:'a'.repeat(100001)})"), /100,000/);
-  await run("action('add-context-text',{name:'  '+ 'x'.repeat(81),text:' ' + 'я'.repeat(100000) + ' '})");
+  const { createdContextId } = await run("action('add-context-text',{name:'  '+ 'x'.repeat(81),text:' ' + 'я'.repeat(100000) + ' '})");
   const item = run('contextItems[0]');
+  assert.equal(createdContextId, item.id);
   assert.equal(item.name, 'x'.repeat(80));
   assert.equal(item.chars, 100000);
   await assert.rejects(run("action('update-context',{id:contextItems[0].id,text:'a'.repeat(100001)})"), /100,000/);
@@ -75,9 +76,9 @@ test('display sizing preserves the aspect ratio and a specific monitor never fal
   const sizes = [];
   electron.desktopCapturer.getSources = async options => {
     sizes.push({ ...options.thumbnailSize });
-    return [{ display_id: 'other', thumbnail: { isEmpty: () => false, toPNG: () => Buffer.from('ok') } }];
+    return [{ display_id: sizes.length === 1 ? 'other' : '8', thumbnail: { isEmpty: () => false, toPNG: () => Buffer.from('ok') } }];
   };
-  await assert.rejects(run("preferences.displayId='8';captureScreen()"), /Screen & System Audio/);
+  await assert.rejects(run("preferences.displayId='8';captureScreen()"), /selected monitor is disconnected/);
   display.size = { width: 960, height: 600 };
   await run("preferences.displayId='';captureScreen()");
   assert.deepEqual(sizes, [{ width: 1080, height: 1920 }, { width: 960, height: 600 }]);

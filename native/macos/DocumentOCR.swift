@@ -31,12 +31,19 @@ enum DocumentOCR {
             guard let page = document.page(at: index)
             else { throw AudioError.message("OCR could not read this file.") }
             let embedded = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !embedded.isEmpty { return embedded }
-            let size = CGFloat(imageSize)
-            let thumbnail = page.thumbnail(of: CGSize(width: size, height: size), for: .cropBox)
-            guard let image = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil)
-            else { throw AudioError.message("OCR could not read this file.") }
-            return try recognize(image)
+            // A scanned page can have a selectable page number but no body text.
+            if !embedded.isEmpty && (embedded.count > 5 || !embedded.allSatisfy(\.isNumber)) { return embedded }
+            do {
+                let size = CGFloat(imageSize)
+                let thumbnail = page.thumbnail(of: CGSize(width: size, height: size), for: .cropBox)
+                guard let image = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                else { throw AudioError.message("OCR could not read this file.") }
+                let text = try recognize(image)
+                return text.isEmpty ? embedded : text
+            } catch {
+                if embedded.isEmpty { throw error }
+                return embedded
+            }
         }
     }
 
@@ -58,9 +65,19 @@ enum DocumentOCR {
         return pages.joined(separator: "\n\n")
     }
 
-    private static func recognize(_ image: CGImage) throws -> String {
+    static func screen(_ data: Data) throws -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { throw AudioError.message("Invalid screen frame.") }
+        return try recognize(image, screen: true)
+    }
+
+    private static func recognize(_ image: CGImage, screen: Bool = false) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
+        if screen {
+            request.usesLanguageCorrection = false
+        }
         request.automaticallyDetectsLanguage = true
         let supported = try request.supportedRecognitionLanguages()
         request.recognitionLanguages = ["ru-RU", "en-US"].filter { supported.contains($0) }
