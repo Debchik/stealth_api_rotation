@@ -218,7 +218,7 @@ window.createArtemioChatMessages = function createChatMessages({
 
   function updateResponseControls(article, replacement) {
     // The Markdown subtree owns selection, scroll and code controls across updates.
-    for (const selector of ['.message-state', '.response-actions']) {
+    for (const selector of ['.message-state', '.response-actions', '.code-evaluation']) {
       const current = article.querySelector(selector);
       const incoming = replacement.querySelector(selector);
       current?.remove();
@@ -235,9 +235,47 @@ window.createArtemioChatMessages = function createChatMessages({
     nav.scrollIntoView({ block: 'nearest' });
   }
 
+  function evaluationView(result) {
+    const section = document.createElement('section');
+    section.className = 'code-result code-evaluation';
+    section.setAttribute('aria-live', 'polite');
+    const statuses = {
+      success: 'Execution completed', failed: 'Execution failed', running: 'Running code…', cancelled: 'Execution cancelled',
+      'timed-out': 'Execution timed out', 'memory-limit': 'Memory exceeded 512 MiB', 'output-limit': 'Output exceeded 64 KB',
+      'not-run': 'Could not verify or run one complete code block in the original language.',
+      'different-output': 'Output differs between runs. Times cannot be compared.',
+    };
+    const header = document.createElement('div');
+    header.className = 'code-result-header';
+    const title = result.baseline ? 'Original code' : result.action === 'tests' ? 'Tests' : 'Optimize';
+    header.textContent = t(title) + ' · ' + t(statuses[result.status]);
+    if (result.before != null) header.textContent += ' · ' +
+      t('Median of 3 runs including startup and compilation: {before} → {after} ms', { before: result.before, after: result.after });
+    else if (result.executionTimeMs != null) header.textContent += ' · ' + t('{time} ms', { time: result.executionTimeMs });
+    if (result.status === 'running') {
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.textContent = t('Cancel');
+      cancel.onclick = () => act('cancel-run-code');
+      header.append(cancel);
+    }
+    section.append(header);
+    for (const stream of ['stdout', 'stderr']) {
+      if (!result[stream]) continue;
+      const pre = document.createElement('pre');
+      pre.className = 'code-' + stream;
+      pre.textContent = result[stream];
+      section.append(pre);
+    }
+    return section;
+  }
+
   function renderResponse(article, message, index, options) {
     const holder = document.createElement('div');
     holder.innerHTML = assistantMarkup(message, index, options.retry, options.voice);
+    if (message.state === 'completed') {
+      if (message.codeEvaluation) holder.append(evaluationView(message.codeEvaluation));
+    }
     const current = article.querySelector('.markdown');
     const incoming = holder.querySelector('.markdown');
     const key = options.locale + '\n' + incoming.innerHTML;

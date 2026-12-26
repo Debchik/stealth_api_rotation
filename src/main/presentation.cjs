@@ -1,3 +1,4 @@
+const { runnableLanguages } = require('./code-runner.cjs');
 const { screen } = require('electron');
 const { DIARIZATION_ENGINES } = require('./preferences.cjs');
 const { PROVIDERS, isDirectProvider } = require('../providers/catalog.cjs');
@@ -32,6 +33,8 @@ function createPresentation(environment, parts) {
   function presentMessage(message, session) {
     if (message.role !== 'assistant') return message;
     const { answerVersions: _versions, selectedAnswerVersion: _selected, ...answer } = selectedAnswer(message);
+    const evaluation = answersState.evaluations?.get(selectedAnswer(message));
+    if (evaluation && !answer.codeVersions?.[0]?.selected) answer.codeEvaluation = evaluation;
     if (typeof answer.error === 'string') {
       answer.error = parts.answers.answerError(answer.error, answer.provider || chatProvider(session));
     }
@@ -46,7 +49,7 @@ function createPresentation(environment, parts) {
     const session = parts.sessions.active();
     const selection = parts.providers.answerSettings(session);
     return {
-      updates: { ...parts.updates.state }, tracker: parts.tracker.trackerStatus(session),
+      runnableLanguages, updates: { ...parts.updates.state }, tracker: parts.tracker.trackerStatus(session),
       diarizationEngines: DIARIZATION_ENGINES,
       selectedProvider: providersState.selectedProvider, providers: PROVIDERS, windows, linux, wayland, applicationAudio, ...selection, models: providersState.models, account: providersState.account,
       configuredProviderIds: parts.providers.configuredProviderIds(),

@@ -963,7 +963,9 @@ question.onkeydown = event => {
 window.addEventListener('blur', () => closeFileMentions());
 document.addEventListener('keydown', event => {
   if (outgoingDialog.open || event.isComposing || imagePreview.active || codeBlocks.open || $('audio-check-dialog').open || explanationDialog.open) return;
-  if (event.key === 'Escape' && chatMessages.timingOpen) return;
+  if (currentView === 'chat' && !state?.compact && $('quick-settings').hidden) {
+    if ($('chat-search').hidden && codeBlocks.runShortcut(event)) return;
+  }
   if (event.key === 'Escape' && quickSettings.cancelDisplayPreview()) return;
   if (event.key === 'Escape' && !$('quick-settings').hidden) {
     event.preventDefault();

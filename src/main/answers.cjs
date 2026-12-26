@@ -1,6 +1,8 @@
 const { prompt } = require('../prompts/registry.cjs');
 const { copyRecord } = require('../prompts/overrides.cjs');
 const { createCodexFiles } = require('./codex-files.cjs');
+const { runCode, runnableLanguages } = require('./code-runner.cjs');
+const { evaluateCode } = require('./code-evaluation.cjs');
 const { createRequestPreview } = require('./request-preview.cjs');
 const { createAnswerFollowups } = require('./answer-followups.cjs');
 const { transcriptKey } = require('../conversation/transcript-window.cjs');
@@ -42,6 +44,7 @@ function createAnswers(environment, parts) {
   const recentTurns = new WeakMap();
 
   Object.assign(answersState, {
+    evaluations: new WeakMap(),
     busy: false,
     requesting: false,
     transcription: null,
@@ -349,6 +352,7 @@ function createAnswers(environment, parts) {
           s.titleFromTranscript=!!prepared.transcriptLabel;
         }
         if (retryIndex >= 0) {
+          invalidateCode(selectedAnswer(messages[retryIndex]));
           carryAnswerVersions(messages[retryIndex], answer);
           messages[retryIndex] = answer;
           const question = messages[retryIndex - 1];
@@ -364,9 +368,9 @@ function createAnswers(environment, parts) {
       }
       const index = retryIndex >= 0 ? retryIndex : messages.length - 1;
       paintTarget = undefined;
-      target = activeAnswer = { messages, index, chatTurn, brief, timing, started: performance.now(),
+      target = activeAnswer = { messages, index, chatTurn, codeTask: options.codeTask, brief, timing, started: performance.now(),
         notesRequest: kind === 'notes' ? prepared : undefined,
-        canRestart: available && !brief && chatTurn && conversational(kind) };
+        canRestart: !options.codeTask && available && !brief && chatTurn && conversational(kind) };
       if (canSpeakAnswers() && !['notes', 'recap', 'email'].includes(kind)) {
         target.voice = createSentenceStream(text => {
           const audio = recordingState.audio;
@@ -527,6 +531,7 @@ function createAnswers(environment, parts) {
   }
 
   function closeAnswerWork() {
+    cancelRunCode();
     preview.cancel();
     activeAnswer?.notesRepair?.abort();
     answersState.codeGeneration?.abort();
@@ -602,6 +607,102 @@ function createAnswers(environment, parts) {
     return blocks[index];
   }
 
+  let execution;
+
+  function startExecution(...blocks) {
+    const controller = new AbortController();
+    execution = { controller, blocks };
+    return controller;
+  }
+
+  function cancelRunCode() {
+    execution?.controller.abort();
+  }
+
+  function invalidateCode(message, fenceIndex) {
+    if (execution?.blocks.some(block => block.message === message &&
+        (fenceIndex === undefined || block.fenceIndex === fenceIndex))) cancelRunCode();
+  }
+
+  function verifiedBlock(payload) {
+    const { sessionId, messageIndex, fenceIndex, version, language, code } = payload || {};
+    const message = codeMessage(sessionId, messageIndex);
+    if (execution || lifecycleState.quitting || !message?.text || (message.state && message.state !== 'completed') ||
+        !Number.isSafeInteger(fenceIndex) || fenceIndex < 0) return false;
+    const block = codeFence(message.text, fenceIndex);
+    const history = message.codeVersions?.[fenceIndex];
+    if (!block || (history?.selected || 0) !== version) return false;
+    const selected = version ? history.versions[version - 1] : undefined;
+    const source = selected?.code ?? block.text;
+    const { resolveCodeLanguage, codeLanguageId } = require('../renderer/panel/code-highlighting.mjs');
+    const actual = selected?.language ?? codeLanguageId(resolveCodeLanguage(source, block.lang, block.codeBlockStyle));
+    if (language !== actual || code !== source.replace(/\n$/, '')) return false;
+    return { message, source, actual };
+  }
+
+  async function executeBlock(payload) {
+    const verified = verifiedBlock(payload);
+    if (!verified) return false;
+    const { message, source, actual } = verified;
+    const { sessionId, messageIndex, fenceIndex, version } = payload;
+    const controller = startExecution({ message, fenceIndex });
+    try {
+      const result = await runCode(actual, source, controller.signal);
+      if (message !== codeMessage(sessionId, messageIndex) || (message.codeVersions?.[fenceIndex]?.selected || 0) !== version) return false;
+      return result;
+    } finally {
+      execution = undefined;
+    }
+  }
+
+  async function startCodeTask(payload) {
+    const verified = verifiedBlock(payload);
+    if (!verified || !runnableLanguages.includes(verified.actual) || !['tests', 'optimize'].includes(payload.action) ||
+        answersState.busy || answersState.requesting || parts.live?.liveStatus()) return false;
+    const instruction = payload.action === 'tests'
+      ? 'Write self-contained runnable tests for this code, including edge cases. Include the implementation and assertions in one code block.'
+      : 'Optimize this code while preserving its behavior. Return the complete implementation and explain the time and space tradeoffs.';
+    const text = parts.presentation.ui(instruction) + '\n' +
+      parts.presentation.ui('Use one complete fenced block in the same language. Run offline without input or dependencies.') +
+      '\n\n' + JSON.stringify({ language: verified.actual, code: verified.source }, null, 2);
+    return ask({ kind: 'assist', fromAnswer: true, text }, [], { codeTask: { ...verified, payload } });
+  }
+
+  async function finishCodeTask(task, answer, index) {
+    const { actual, payload, source, message } = task;
+    const current = () => codeMessage(payload.sessionId, index) === answer &&
+      codeMessage(payload.sessionId, payload.messageIndex) === message &&
+      (message.codeVersions?.[payload.fenceIndex]?.selected || 0) === payload.version &&
+      !answer.codeVersions?.[0]?.selected && !lifecycleState.quitting;
+    if (!current()) return;
+    const { codeLanguageId } = require('../renderer/panel/code-highlighting.mjs');
+    const block = codeFence(answer.text, 0);
+    const candidate = block && !codeFence(answer.text, 1) && generatedCode(block.raw, actual, codeLanguageId);
+    const publish = result => {
+      answersState.evaluations.set(answer, { action: payload.action, ...result });
+      parts.presentation.update();
+    };
+    if (!candidate || execution || verifiedBlock(payload)?.source !== source) {
+      publish({ status: 'not-run' });
+      return;
+    }
+    const controller = startExecution({ message, fenceIndex: payload.fenceIndex }, { message: answer, fenceIndex: 0 });
+    try {
+      publish({ status: 'running' });
+      const run = code => {
+        if (!current() || controller.signal.aborted) return { status: 'cancelled' };
+        return runCode(actual, code, controller.signal);
+      };
+      const result = await evaluateCode(run, payload.action, source, candidate, controller.signal);
+      publish(current() && !controller.signal.aborted ? result : { status: 'cancelled' });
+    } catch (error) {
+      publish({ status: 'not-run' });
+      if (current()) parts.presentation.report(error);
+    } finally {
+      execution = undefined;
+    }
+  }
+
   function generatedCode(output, language, codeLanguageId) {
     const tokens = marked.lexer(output.trim());
     const [block] = tokens;
@@ -645,6 +746,7 @@ function createAnswers(environment, parts) {
       const code = generatedCode(output, language, codeLanguageId);
       if (!code) return false;
       const history = ((message.codeVersions ||= {})[fenceIndex] ||= { versions: [], selected: 0 });
+      invalidateCode(message, fenceIndex);
       history.versions.push({ language, code });
       history.selected = history.versions.length;
       session.codeLanguage = language;
@@ -800,6 +902,7 @@ function createAnswers(environment, parts) {
         else delete s.notesTranscriptKeys;
         s.notes=a.text; s.notesAt=Date.now(); s.notesTiming=a.responseTiming;
       }
+      if (finishedAnswer && target.codeTask) void finishCodeTask(target.codeTask, a, index).catch(parts.presentation.report);
       if (finishedAnswer) target.voice?.('', true);
       else if (target.voice) recordingState.audio?.stopVoice?.();
       if (status === 'failed') parts.presentation.report(error);
@@ -840,6 +943,9 @@ function createAnswers(environment, parts) {
       answersState.codeGeneration?.abort();
       return;
     },
+    'code-task': startCodeTask,
+    'run-code': executeBlock,
+    'cancel-run-code': cancelRunCode,
     'chat-code-language': async (payload) => {
       const { sessionId, language } = payload || {};
       const session = parts.sessions.active();
@@ -864,6 +970,7 @@ function createAnswers(environment, parts) {
       const next = step === -1 || step === 1 ? Math.max(0, Math.min(last, history.selected + step)) : version;
       if (!Number.isSafeInteger(next) || next < 0 || next > last) return false;
       if (next === history.selected) return true;
+      invalidateCode(message, fenceIndex);
       history.selected = next;
       parts.persistence.save(); parts.presentation.update();
       return true;
@@ -894,6 +1001,7 @@ function createAnswers(environment, parts) {
       const latest = message.answerVersions.length;
       const next = selectedAnswerIndex(message) + step;
       if (next < 0 || next > latest) return false;
+      invalidateCode(selectedAnswer(message));
       if (next === latest) delete message.selectedAnswerVersion;
       else message.selectedAnswerVersion = next;
       parts.persistence.save(); parts.presentation.update();
@@ -918,7 +1026,7 @@ function createAnswers(environment, parts) {
   };
 
   return {
-    pendingPaint, confirmRequest: preview.confirm, stopAnswerVoice, closeAnswerWork, codexFolderContext: codexFiles.context,
+    pendingPaint, cancelRunCode, confirmRequest: preview.confirm, stopAnswerVoice, closeAnswerWork, codexFolderContext: codexFiles.context,
     canRestartBriefly, briefRestartAction, briefReplyActive: () => !!activeAnswer?.brief,
     generatingNotes: () => requestingNotes || !!(activeAnswer?.notesRequest && !activeAnswer.chatTurn),
     ask, replayAnswer, answerError, quickReplyPrompt, bindProviderEvents, actions,

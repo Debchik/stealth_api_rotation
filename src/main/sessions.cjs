@@ -93,6 +93,7 @@ function createSessions(environment, parts) {
     const previous = active();
     if (sessionsState.activeId !== session.id) {
       parts.tracker.reset();
+      parts.answers.cancelRunCode();
       recordingState.audio?.discardRefinement?.();
       recordingState.audioProcessingStatus = '';
     }
