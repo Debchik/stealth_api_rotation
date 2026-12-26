@@ -1,4 +1,5 @@
 const { createEnvironment } = require('./environment.cjs');
+const { createMeetingTracker } = require('./meeting-tracker.cjs');
 const { createSettings } = require('./settings.cjs');
 const { createPresentation } = require('./presentation.cjs');
 const { createMaterials } = require('./materials.cjs');
@@ -57,6 +58,7 @@ function createApplication() {
   Object.assign(parts.answers, createAnswers(environment, parts));
   Object.assign(parts.recording, createRecording(environment, parts));
   parts.live = createLive(parts);
+  parts.tracker = createMeetingTracker(parts);
   Object.assign(parts.shortcuts, createShortcuts(environment, parts));
   parts.updates = createUpdates(environment, parts, require('electron'));
   parts.transfer = createTransfer(environment, parts);

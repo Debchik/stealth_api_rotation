@@ -201,6 +201,7 @@ function createSettings(environment, parts) {
       const resumeUpdates = !settingsState.preferences.autoUpdates && next.autoUpdates;
       const speakerChanged = next.diarization !== settingsState.preferences.diarization ||
         next.diarizationEngine !== settingsState.preferences.diarizationEngine;
+      if (next.previewRequests && !settingsState.preferences.previewRequests) parts.tracker.reset();
       settingsState.preferences = next;
       if (speakerChanged || browserChanged) {
         recordingState.audio?.prepareSpeakers?.(next.diarization && !next.microphoneBrowser ? next.diarizationEngine : null);

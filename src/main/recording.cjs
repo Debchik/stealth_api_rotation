@@ -128,6 +128,7 @@ function createRecording(environment, parts) {
     // Keep ties in delivery order, including late arrivals from a previous Listen run.
     transcript.sort((left, right) => left.at - right.at);
     parts.answers.queueTranscript(session.id, entry.id, item);
+    if (!entry.duringVoicePlayback) parts.tracker.schedule(session);
     parts.persistence.save();
     parts.presentation.update();
   }

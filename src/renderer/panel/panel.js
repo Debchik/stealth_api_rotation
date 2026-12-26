@@ -36,6 +36,7 @@ async function act(name, value) {
 const chatSearch = window.createArtemioChatSearch({ $, t: (key, values) => t(key, values) });
 const imagePreview = window.createArtemioImagePreview({ $, act, imageName, isCompact: () => !!state?.compact });
 const quickSettings = window.createArtemioQuickSettings({ $, act, t: (key, values) => t(key, values), updateOptions, getState: () => state });
+const meetingTracker = window.createArtemioMeetingTracker({ $, act, t: key => t(key), showEntry: showTranscriptEntry });
 const audioCheck = window.createArtemioAudioCheckView({ $, act, t: (key, values) => t(key, values), getState: () => state });
 const recordingView = window.createArtemioRecordingView({
   $, t: (key, values) => t(key, values), getLocale: () => locale, getState: () => state,
@@ -333,6 +334,7 @@ function render(s) {
   materialsButton.title = t('Materials profile: {name}', {name:materialsName});
   materialsButton.setAttribute('aria-label', materialsButton.title);
   audioCheck.render(s);
+  meetingTracker.render(s);
   recordingView.render(s);
   liveView.render(s);
   const sending = s.busy || s.requesting;

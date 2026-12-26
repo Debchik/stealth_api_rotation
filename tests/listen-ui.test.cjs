@@ -35,7 +35,7 @@ function mockExplanationDialog(document) {
 
 function loadPanelScripts(context) {
   context.NodeFilter = NodeFilter;
-  for (const script of ['../shared/controls.js', '../shared/file-icon-theme.js', '../shared/file-icons.js', 'chat-search.js', 'image-preview.js', 'quick-settings.js', 'audio-check-view.js', 'chat-viewport.js', 'code-block-controls.js', 'chat-messages.js', 'recording-view.js', 'assistant-wave.js', 'live.js', 'project-folders.js', 'note-sources.js', 'panel.js']) {
+  for (const script of ['../shared/controls.js', '../shared/file-icon-theme.js', '../shared/file-icons.js', 'chat-search.js', 'image-preview.js', 'quick-settings.js', 'audio-check-view.js', 'chat-viewport.js', 'code-block-controls.js', 'chat-messages.js', 'recording-view.js', 'assistant-wave.js', 'live.js', 'project-folders.js', 'note-sources.js', 'meeting-tracker.js', 'panel.js']) {
     const filename = require.resolve('../src/renderer/panel/' + script);
     vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
   }

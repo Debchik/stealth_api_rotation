@@ -918,7 +918,7 @@ function createAnswers(environment, parts) {
   };
 
   return {
-    pendingPaint, stopAnswerVoice, closeAnswerWork, codexFolderContext: codexFiles.context,
+    pendingPaint, confirmRequest: preview.confirm, stopAnswerVoice, closeAnswerWork, codexFolderContext: codexFiles.context,
     canRestartBriefly, briefRestartAction, briefReplyActive: () => !!activeAnswer?.brief,
     generatingNotes: () => requestingNotes || !!(activeAnswer?.notesRequest && !activeAnswer.chatTurn),
     ask, replayAnswer, answerError, quickReplyPrompt, bindProviderEvents, actions,

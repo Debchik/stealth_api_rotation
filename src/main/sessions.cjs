@@ -67,7 +67,7 @@ function createSessions(environment, parts) {
 
   function hasHistory(session) {
     return session.title !== EMPTY_TITLE || session.messages.length || session.transcript.length ||
-      session.notes || session.draft || session.attachments?.length || session.threadId || session.codexProject ||
+      session.agenda?.length || session.notes || session.draft || session.attachments?.length || session.threadId || session.codexProject ||
       linkedChatProvider(session) || externalThread(session, 'codex') || externalThread(session, 'claude');
   }
 
@@ -78,7 +78,7 @@ function createSessions(environment, parts) {
   function isFreshChat() {
     const session = active();
     if (!session) return session;
-    if (session.messages.length || session.transcript.length || session.threadId) return false;
+    if (session.agenda?.length || session.messages.length || session.transcript.length || session.threadId) return false;
     return !(linkedChatProvider(session) || session.notes || session.codexProject);
   }
 
@@ -92,6 +92,7 @@ function createSessions(environment, parts) {
   function activateSession(session) {
     const previous = active();
     if (sessionsState.activeId !== session.id) {
+      parts.tracker.reset();
       recordingState.audio?.discardRefinement?.();
       recordingState.audioProcessingStatus = '';
     }

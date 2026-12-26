@@ -46,7 +46,7 @@ function createPresentation(environment, parts) {
     const session = parts.sessions.active();
     const selection = parts.providers.answerSettings(session);
     return {
-      updates: { ...parts.updates.state },
+      updates: { ...parts.updates.state }, tracker: parts.tracker.trackerStatus(session),
       diarizationEngines: DIARIZATION_ENGINES,
       selectedProvider: providersState.selectedProvider, providers: PROVIDERS, windows, linux, wayland, applicationAudio, ...selection, models: providersState.models, account: providersState.account,
       configuredProviderIds: parts.providers.configuredProviderIds(),

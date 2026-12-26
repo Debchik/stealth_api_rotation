@@ -7,6 +7,7 @@ const { finishAnswer } = require('../conversation/answer-versions.cjs');
 const { restoreTranscriptLabels } = require('../conversation/transcript-window.cjs');
 const { PROVIDERS } = require('../providers/catalog.cjs');
 const { restorePreferences } = require('./preferences.cjs');
+const { ensureAgendaIds } = require('./meeting-tracker.cjs');
 
 const CONVERSATION_VERSION = 2;
 
@@ -32,6 +33,12 @@ function restoreSession(session) {
     throw new Error('Invalid saved conversation.');
   }
   session.transcript ??= [];
+  if (session.agenda && (!records(session.agenda) || session.agenda.length > 60 ||
+      session.agenda.some(item => typeof item.stage !== 'string' || typeof item.text !== 'string' ||
+        item.stage.length > 300 || item.text.length > 300 || typeof item.done !== 'boolean'))) {
+    delete session.agenda;
+  }
+  if (session.agenda) ensureAgendaIds(session.agenda);
   upgradeConversation(session);
   const project = session.codexProject;
   if (project) {

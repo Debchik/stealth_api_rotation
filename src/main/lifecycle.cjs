@@ -70,6 +70,7 @@ function createLifecycle(environment, parts) {
     parts.updates.stop();
     parts.presentation.cancelPendingUpdate();
     parts.attachments.clearFileMentionSearch();
+    parts.tracker.reset();
     parts.answers.closeAnswerWork();
     const live = parts.live.endLive();
     parts.shortcuts.closeShortcuts();

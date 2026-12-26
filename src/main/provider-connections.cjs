@@ -185,6 +185,7 @@ function createProviders(environment, parts) {
   async function connect(preferredProfile) {
     if (providersState.connecting) return providersState.connecting;
     if (answersState.busy) throw new Error('Stop the current answer first, then reconnect.');
+    parts.tracker.reset();
     providersState.connecting = (async () => {
       const provider = providersState.selectedProvider;
       providersState.pendingAccountRefresh = undefined;
@@ -412,6 +413,7 @@ function createProviders(environment, parts) {
         }
         parts.answers.clearAutoReply();
         if (payload.removeKey) {
+          parts.tracker.reset();
           providersState.codex.disconnect(provider);
           providersState.connected = false; providersState.models = []; providersState.connectionAuth = ''; presentationState.status = null; presentationState.problem = '';
         } else await connect();

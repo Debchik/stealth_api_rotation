@@ -131,8 +131,11 @@
 <div id="error" class="error" role="alert" hidden><span></span><button type="button" id="dismiss-error" aria-label="Dismiss error" data-i18n-attrs="aria-label">×</button></div>
 <div id="panel-conversation">
 <nav id="view-nav" aria-label="Panel views" data-i18n-attrs="aria-label">
-  <button type="button" id="show-session" data-view="transcript" aria-pressed="false" aria-controls="transcript" data-i18n>Session</button>
-  <button type="button" class="selected" id="show-chat" data-view="chat" aria-pressed="true" aria-controls="chat" data-i18n>Chat</button>
+  <div class="view-switch">
+    <button type="button" id="show-session" data-view="transcript" aria-pressed="false" aria-controls="transcript" data-i18n>Session</button>
+    <button type="button" class="selected" id="show-chat" data-view="chat" aria-pressed="true" aria-controls="chat" data-i18n>Chat</button>
+    <button type="button" id="show-tracker" data-view="tracker" aria-pressed="false" aria-controls="tracker" data-i18n>Tracker</button>
+  </div>
   <button type="button" id="codex-project" aria-expanded="false" aria-controls="project-menu" hidden>
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
     <bdi id="codex-project-name"></bdi>
@@ -189,6 +192,34 @@
       </div>
       <div id="notes-content" class="markdown"></div>
     </section>
+  </section>
+  <section id="tracker" class="view" aria-labelledby="show-tracker" hidden>
+    <div class="session-heading">
+      <h2 data-i18n>Meeting plan</h2>
+      <span id="tracker-count" role="status"></span><span id="tracker-percent"></span>
+      <button id="tracker-edit" type="button" class="quiet" data-i18n>Edit plan</button>
+    </div>
+    <div id="tracker-editor">
+      <label for="tracker-plan" data-i18n>Write one topic per line. Start a stage with # and a space.</label>
+      <textarea id="tracker-plan" maxlength="20000" rows="6" spellcheck="true"></textarea>
+      <input id="tracker-file" type="file" accept=".md,.txt,.markdown,text/plain,text/markdown" hidden>
+      <p id="tracker-error" role="alert" hidden></p>
+      <div class="tracker-editor-actions">
+        <button id="tracker-import" type="button" class="quiet" data-i18n>Import TXT or Markdown</button>
+        <button id="tracker-cancel" type="button" class="quiet" data-i18n>Cancel</button>
+        <button id="tracker-save" type="button" class="secondary" data-i18n>Save plan</button>
+      </div>
+    </div>
+    <div id="tracker-progress" hidden>
+      <progress id="tracker-bar" aria-label="Meeting progress" data-i18n-attrs="aria-label"></progress>
+      <div id="tracker-stages"></div>
+      <div class="tracker-actions">
+        <label><input id="tracker-auto" type="checkbox" role="switch" aria-describedby="tracker-hint tracker-status"> <span data-i18n>Check automatically</span></label>
+        <button id="tracker-check" type="button" class="secondary" aria-describedby="tracker-hint tracker-status"></button>
+      </div>
+      <p id="tracker-status" role="status" hidden></p>
+      <p id="tracker-hint" data-i18n>Checks send the plan and transcript to the selected model. Automatic checks run after five new utterances or 15 seconds.</p>
+    </div>
   </section>
 </main>
 <button type="button" aria-controls="content" id="jump-latest" title="Jump to latest" aria-label="Jump to latest" hidden data-i18n-attrs="title,aria-label">
@@ -377,5 +408,6 @@
 <script defer src="live.js"></script>
 <script defer src="project-folders.js"></script>
 <script defer src="note-sources.js"></script>
+<script defer src="meeting-tracker.js"></script>
 <script defer src="panel.js"></script>
 </body></html>

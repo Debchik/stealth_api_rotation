@@ -10,6 +10,7 @@ const { transcriptKey } = require('../conversation/transcript-groups.cjs');
 const { markEdit } = require('../prompts/overrides.cjs');
 const { compileVocabulary } = require('../speech/vocabulary.cjs');
 const { MEMORY_LIMIT } = require('../knowledge/library.cjs');
+const { ensureAgendaIds } = require('./meeting-tracker.cjs');
 
 const FORMAT = 'artemio';
 const VERSION = 1;
@@ -119,6 +120,10 @@ function chatData(chat, image, ui) {
     ...strings(chat, ['codeLanguage'], 100),
     modeId: string(chat.modeId ?? 'general', 128), materialProfileId: string(chat.materialProfileId ?? 'global', 128),
     messages: list(chat.messages).map(item => message(item)), transcript,
+    agenda: ensureAgendaIds(list(chat.agenda ?? [], 60).map(row => ({
+      stage: string(record(row).stage, 300), text: string(row.text, 300), done: row.done === true,
+      manual: row.manual === true, ...strings(row, ['id'], 128), ...strings(row, ['source'], 65536),
+    }))),
     transcriptReplies: list(chat.transcriptReplies ?? []).map(item => message(item)),
     notes: string(chat.notes ?? ''), draft: string(chat.draft ?? ''),
     notesTranscriptKeys: list(chat.notesTranscriptKeys ?? []).map(key => string(key, 65536)),
@@ -302,6 +307,7 @@ function importChat(chat, sessionRecord, modeIds, profileIds, attachments) {
   };
   return {
     ...session, title: chat.title, createdAt: chat.createdAt, listenedMs: chat.listenedMs, codeLanguage: chat.codeLanguage,
+    agenda: chat.agenda?.map(row => ({ ...row, source: keys.get(row.source) })),
     notes: chat.notes, draft: chat.draft, materialProfileId: profileIds.get(chat.materialProfileId) ?? 'global',
     messages: chat.messages.map(restore), transcriptReplies: chat.transcriptReplies.map(restore),
     sentTranscriptKeys: session.transcript.map(line => line.id),

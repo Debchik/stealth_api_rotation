@@ -103,7 +103,10 @@ function createProviderModels(parts) {
 
   const actions = {
     'answer-model': async payload => {
+      const session = parts.sessions.active();
+      const model = answerSettings(session).selectedModel;
       selectAnswerModel(payload);
+      if (answerSettings(session).selectedModel !== model) parts.tracker.reset();
       parts.persistence.save();
       parts.presentation.update();
       return parts.presentation.snapshot();

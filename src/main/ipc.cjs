@@ -40,7 +40,7 @@ function createIpc(parts) {
         return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
       }
       if (['test-vocabulary', 'save-vocabulary', 'check-updates', 'install-update', 'open-releases', 'response-statistics', 'search-history', 'configure-api', 'setup-browser-microphone', 'export-browser-microphone'].includes(name) && event.sender !== windowsState.dashboard?.webContents) return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
-      if (['answer-painted', 'resolve-request-preview', 'quick-settings', 'preview-panel-opacity', 'preview-display', 'attach-file-mention', 'choose-file-search-directory', 'codex-project', 'check-audio', 'stop-audio-check'].includes(name) && event.sender !== windowsState.win?.webContents) return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
+      if (['run-code', 'code-task', 'cancel-run-code', 'tracker-plan', 'tracker-mark', 'tracker-auto', 'tracker-check', 'pointer-region', 'lock-interaction', 'toggle-click-through', 'answer-painted', 'resolve-request-preview', 'quick-settings', 'preview-panel-opacity', 'preview-display', 'attach-file-mention', 'choose-file-search-directory', 'codex-project', 'check-audio', 'stop-audio-check'].includes(name) && event.sender !== windowsState.win?.webContents) return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
       try { return { ok: true, value: await parts.actions.action(name, payload) }; }
       catch (error) {
         const notice = parts.presentation.report(error);
