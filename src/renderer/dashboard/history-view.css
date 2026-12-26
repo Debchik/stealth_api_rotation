@@ -1,3 +1,54 @@
+#history-usage { padding:12px 14px; font-variant-numeric: tabular-nums; container-type: inline-size; }
+#usage-summary { margin-inline-start: auto; font-size: 12px; color: var(--muted); font-weight: 500; text-align: end; }
+#history-usage[open] #usage-summary { display: none; }
+.usage-toolbar { display: flex; align-items: center; gap: 16px; justify-content: space-between; }
+.usage-toolbar .hint { margin: 0; line-height: 1.4; }
+#usage-period { flex: none; padding-block: 5px; font-size: 12px; }
+#usage-data { margin-top: 14px; font-size: 12px; }
+.usage-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1.55fr;
+  margin: 0;
+  padding: 12px 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.usage-metrics div { padding-inline: 14px; }
+.usage-metrics div + div { border-inline-start: 1px solid var(--line); }
+.usage-metrics dt { color: var(--muted); }
+.usage-metrics dd { margin: 4px 0 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.usage-input { --segment: var(--accent); }
+.usage-output { --segment: var(--connected); }
+.usage-other { --segment: var(--muted); }
+.usage-bar { display: block; width: 100%; height: 7px; border-radius: 6px; margin: 16px 0 8px; }
+.usage-bar rect { fill: var(--segment); }
+.usage-legend { display: flex; gap: 6px 16px; flex-wrap: wrap; color: var(--muted); }
+.usage-legend b { margin-inline-start: 2px; color: var(--text); font-weight: 550; }
+.usage-legend [class]::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 5px;
+  background: var(--segment);
+  border-radius: 50%;
+}
+#usage-data table { table-layout: fixed; border-collapse: collapse; width: 100%; margin-top: 12px; }
+#usage-data :is(th,td) { text-align: end; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+#usage-data th:first-child { width: 36%; text-align: start; padding-inline-start: 0; }
+#usage-data thead th { color: var(--muted); font-weight: 450; }
+#usage-data tbody th { font-weight: 550; }
+#usage-data small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.usage-help { margin-top: 12px; }
+.usage-help summary { color: var(--muted); cursor: pointer; }
+.usage-help summary:hover { color: var(--accent); }
+.history-copy [data-usage-chat]:empty { display: none; }
+@container (width < 550px) {
+  .usage-metrics div { padding-inline: 10px; }
+  .usage-metrics dd { font-size: 17px; }
+  .usage-legend { column-gap: 12px; }
+  #usage-data th:first-child { width: 32%; }
+}
 .history-overview {
   display: grid;
   align-items: start;

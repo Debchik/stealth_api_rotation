@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const AdmZip = require('adm-zip');
 const { createWindowsZip } = require('../scripts/build-windows.cjs');
+const { writeCliLauncher } = require('../scripts/package-runtime.cjs');
 const { APP_NAME, APP_ID, CAPTURE_BINARY, SOURCE_ARCHIVE } = require('../src/shared/branding.cjs');
 
 async function temporaryDirectory(t) {
@@ -23,11 +24,17 @@ for (const arch of ['x64', 'arm64']) {
       [`${APP_ID}.exe`, Buffer.from(arch)],
       [`resources/${CAPTURE_BINARY}.exe`, Buffer.from([0, 1, 255])],
       [`resources/app/${SOURCE_ARCHIVE}`, Buffer.from('source')],
+      ['resources/app/src/cli/index.cjs', Buffer.from('console.log("CLI");')],
       ['resources/app/данные/тест.txt', Buffer.from('текст')],
     ]);
     await fs.mkdir(join(folder, 'resources', 'app', 'данные'), { recursive: true });
+    await fs.mkdir(join(folder, 'resources', 'app', 'src', 'cli'), { recursive: true });
     await fs.writeFile(join(cwd, 'Сборки Windows', 'outside.txt'), 'exclude me');
     for (const [name, data] of files) await fs.writeFile(join(folder, name), data);
+    await writeCliLauncher({ buildPath: join(folder, 'resources', 'app'), platform: 'win32' });
+    const launcher = await fs.readFile(join(folder, 'artemio-cli.cmd'));
+    assert.ok(launcher.toString().includes('"%~dp0artemio.exe" "%~dp0resources\\app\\src\\cli\\index.cjs" %*\r\n'));
+    files.set('artemio-cli.cmd', launcher);
 
     const zip = new AdmZip(createWindowsZip(folder));
     const entries = zip.getEntries().filter(entry => !entry.isDirectory);

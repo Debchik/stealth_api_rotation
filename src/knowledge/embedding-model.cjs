@@ -5,8 +5,7 @@ const { createHash } = require('node:crypto');
 const { parentPort, workerData } = require('node:worker_threads');
 const { downloadModelFile } = require('../speech/workers/model-download.cjs');
 
-const REVISION = '761b726dd34fb83930e26aab4e9ac3899aa1fa78';
-const DIMENSIONS = 384;
+const { REVISION, DIMENSIONS } = require('./vector-format.cjs');
 const MODEL_URL = `https://huggingface.co/Xenova/multilingual-e5-small/resolve/${REVISION}/`;
 const MODEL_FILES = {
   'model.onnx': ['onnx/model_int8.onnx', 118054593, '4d24e2bc01a447951524466ef533e52944bf48509e6552810bcee1a2711cb02c'],
@@ -21,7 +20,14 @@ async function matchesFile(file, size, checksum) {
   return hash.digest('hex') === checksum;
 }
 
-async function loadModel(directory, onDownload) {
+// Keep the subject at the beginning and the question or value at the end.
+function fitTokens(ids, limit) {
+  if (ids.length <= limit) return ids;
+  const head = Math.ceil(limit / 2);
+  return [...ids.slice(0, head), ...ids.slice(ids.length - (limit - head))];
+}
+
+async function loadModel(directory, onDownload, onRerankerStatus) {
   const { Tokenizer } = require('@huggingface/tokenizers');
   const { InferenceSession, Tensor } = require('onnxruntime-node');
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
@@ -40,6 +46,7 @@ async function loadModel(directory, onDownload) {
   });
   const pad = BigInt(tokenizer.token_to_id(config.pad_token));
   const end = tokenizer.token_to_id(config.eos_token);
+  const limit = config.model_max_length;
 
   function inputs(tokens) {
     const width = Math.max(...tokens.map(ids => ids.length));
@@ -56,27 +63,58 @@ async function loadModel(directory, onDownload) {
     };
   }
 
-  async function embed(texts, query) {
-    // E5 uses distinct prefixes for questions and documents, in every language.
-    const prefix = query ? 'query: ' : 'passage: ';
-    const tokens = texts.map(text => {
-      const { ids } = tokenizer.encode(prefix + text, { add_special_tokens: true });
-      return ids.length <= config.model_max_length ? ids : [...ids.slice(0, config.model_max_length - 1), end];
-    });
+  function windows(prefix, text) {
+    const { ids } = tokenizer.encode(prefix + text, { add_special_tokens: true });
+    if (ids.length <= limit) return [{ ids, from: 0, to: ids.length }];
+    // Repeat the task prefix and a little left context in each continuation.
+    // Only pool new content. Count the prefix and final separator once each.
+    const head = tokenizer.encode(prefix.trimEnd(), { add_special_tokens: true }).ids.slice(0, -1);
+    const capacity = limit - head.length - 1;
+    if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Invalid search model token limit.');
+    const overlap = Math.min(32, Math.floor(capacity / 4));
+    const parts = [];
+    for (let start = 0;;) {
+      const before = start ? head : [];
+      const stop = Math.min(start + limit - before.length - 1, ids.length - 1);
+      const final = stop === ids.length - 1;
+      const tokens = [...before, ...ids.slice(start, stop), end];
+      parts.push({ ids: tokens, from: start ? head.length + overlap : 0, to: tokens.length - (final ? 0 : 1) });
+      if (final) return parts;
+      start = stop - overlap;
+    }
+  }
+
+  async function pool(rows) {
+    const tokens = rows.map(row => row.ids);
     const feeds = inputs(tokens);
     const shape = feeds.input_ids.dims;
     const width = shape[1];
     const { last_hidden_state: hidden } = await session.run({
       ...feeds, token_type_ids: new Tensor('int64', new BigInt64Array(tokens.length * width), shape),
     });
-    const vectors = new Float32Array(texts.length * DIMENSIONS);
     const data = hidden.data;
-    for (const [row, sequence] of tokens.entries()) {
-      const vector = vectors.subarray(row * DIMENSIONS, (row + 1) * DIMENSIONS);
-      for (let token = 0; token < sequence.length; token++) {
+    for (const [row, { vector, from, to }] of rows.entries()) {
+      for (let token = from; token < to; token++) {
         const offset = (row * width + token) * DIMENSIONS;
         for (let column = 0; column < DIMENSIONS; column++) vector[column] += data[offset + column];
       }
+    }
+  }
+
+  async function embed(texts, query) {
+    // Keeping the first batch intact preserves int8 scaling for short texts.
+    const prefix = query ? 'query: ' : 'passage: ';
+    const vectors = new Float32Array(texts.length * DIMENSIONS);
+    const batches = [];
+    for (const [i, text] of texts.entries()) {
+      const vector = vectors.subarray(i * DIMENSIONS, (i + 1) * DIMENSIONS);
+      for (const [j, part] of windows(prefix, text).entries()) {
+        (batches[j] ??= []).push({ ...part, vector });
+      }
+    }
+    for (const batch of batches) await pool(batch);
+    for (let i = 0; i < vectors.length; i += DIMENSIONS) {
+      const vector = vectors.subarray(i, i + DIMENSIONS);
       const magnitude = Math.hypot(...vector);
       if (magnitude > 0) for (let column = 0; column < DIMENSIONS; column++) vector[column] /= magnitude;
     }
@@ -85,20 +123,32 @@ async function loadModel(directory, onDownload) {
 
   // Both pinned models use the same XLM-R vocabulary and pair separators.
   // Fetch only the weights. A missing or broken reranker must not disable E5.
-  let scorer, loading;
+  let scorer, loading = false, retryAt = 0, backoff = 30_000;
+  function scorerFailed() {
+    scorer = null;
+    loading = false;
+    retryAt = Date.now() + backoff;
+    backoff = Math.min(backoff * 2, 300_000);
+    onRerankerStatus('unavailable');
+  }
+
   async function loadScorer() {
+    loading = true;
     const file = path.join(directory, 'reranker-1427fd65.onnx');
     const checksum = [118620017, '1825907d6c1a9001ff78124780bbde20a614a8c3df3b63409cf3c72c6fe5c8b4'];
     const open = async () => {
       scorer = await InferenceSession.create(file, {
         executionProviders: ['cpu'], intraOpNumThreads: 2, interOpNumThreads: 1,
       });
+      loading = false;
+      onRerankerStatus('ready');
     };
     if (!await matchesFile(file, ...checksum)) {
       const url = 'https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/resolve/' +
         '1427fd652930e4ba29e8149678df786c240d8825/onnx/model_qint8_arm64.onnx';
       // A slow download must not hold up the embedding queue or the first chat.
-      void downloadModelFile(url, file, checksum).then(open).catch(() => {});
+      onRerankerStatus('downloading');
+      void downloadModelFile(url, file, checksum).then(open).catch(scorerFailed);
       return;
     }
     await open();
@@ -106,22 +156,33 @@ async function loadModel(directory, onDownload) {
 
   async function scorePairs(question, texts, until) {
     if (!scorer) {
-      loading ||= loadScorer().catch(() => null);
-      await loading;
+      if (loading || Date.now() < retryAt) return null;
+      await loadScorer().catch(scorerFailed);
       if (!scorer) return null;
     }
     const scores = [];
+    const { ids: questionIds } = tokenizer.encode(question, { add_special_tokens: true });
     // Individual pairs keep int8 quantization independent of other candidates.
     for (const text of texts) {
       if (Date.now() >= until) return null;
-      const { ids } = tokenizer.encode(question, { text_pair: text, add_special_tokens: true });
-      if (ids.length > config.model_max_length) {
-        ids.length = config.model_max_length;
-        ids[ids.length - 1] = end;
+      // XLM-R pairs are <s> question </s></s> passage </s>. Reserve at
+      // least half the content budget for the passage when it needs it.
+      const { ids: passage } = tokenizer.encode(text, { add_special_tokens: false });
+      const reserved = Math.min(passage.length, Math.floor((limit - 4) / 2));
+      const first = fitTokens(questionIds, limit - reserved - 2);
+      const ids = text ? [...first, end, ...fitTokens(passage, limit - first.length - 2), end] : first;
+      try {
+        const { logits } = await scorer.run(inputs([ids]));
+        if (!Number.isFinite(logits.data[0])) throw new Error('Invalid reranker score.');
+        scores.push(logits.data[0]);
+      } catch {
+        const failed = scorer;
+        scorerFailed();
+        void failed.release().catch(() => {});
+        return null;
       }
-      const { logits } = await scorer.run(inputs([ids]));
-      scores.push(logits.data[0]);
     }
+    backoff = 30_000;
     return scores;
   }
   return { embed, scorePairs };
@@ -133,7 +194,9 @@ if (parentPort) {
   parentPort.on('message', ({ id, texts, query, question, until }) => {
     queue = queue.then(async () => {
       try {
-        model ||= await loadModel(workerData.directory, () => parentPort.postMessage({ downloading: true }));
+        model ||= await loadModel(workerData.directory,
+          () => parentPort.postMessage({ downloading: true }),
+          rerankerStatus => parentPort.postMessage({ rerankerStatus }));
         if (question !== undefined) {
           const scores = await model.scorePairs(question, texts, until).catch(() => null);
           parentPort.postMessage({ id, scores });
@@ -142,7 +205,7 @@ if (parentPort) {
         const vectors = await model.embed(texts, query);
         parentPort.postMessage({ id, vectors }, [vectors.buffer]);
       } catch (error) {
-        parentPort.postMessage({ id, error: error.message });
+        parentPort.postMessage({ id, error: error.message, inputFailed: !!model });
       }
     });
   });

@@ -5,8 +5,11 @@ const { codexLaunches } = require('./profiles.cjs');
 const { RpcProcess, startCodexRpc, findCodex } = require('./rpc-process.cjs');
 
 const { BASE_INSTRUCTIONS } = require('../../conversation/mode-presets.cjs');
-const { runShortCompletion } = require('./short-completion.cjs');
+const { runShortCompletion, prepareShortCompletion } = require('./short-completion.cjs');
 const { loadCodexAccount, listCodexModels, readDictationAccess } = require('./account.cjs');
+const { codexLimits } = require('../usage-limits.cjs');
+const { codexImageInput } = require('../image-attachment.cjs');
+const { tokenCounts, sumTokenCounts } = require('../token-usage.cjs');
 const { runRealtime, liveVoices } = require('./realtime.cjs');
 const { liveContext } = require('../../conversation/live-context.cjs');
 
@@ -22,8 +25,8 @@ function threadSummary(thread) {
 
 function turnInput({ text, images = [], image }) {
   const input = text?.trim() ? [{ type: 'text', text }] : [];
-  for (const path of images) input.push({ type: 'localImage', path });
-  if (image) input.push({ type: 'localImage', path: image });
+  for (const source of images) input.push(codexImageInput(source));
+  if (image) input.push(codexImageInput(image));
   if (!input.length) throw new Error('Add a message, record speech or attach an image to send.');
   return input;
 }
@@ -65,6 +68,7 @@ class CodexClient extends EventEmitter {
   modelWindows = new Map();
   observedWindows = new Map();
   threadUsage = new Map();
+  #turnUsage = new Map();
   pendingChanges = new Map();
   pendingApprovals = new Map();
   async connect(profile) {
@@ -101,6 +105,7 @@ class CodexClient extends EventEmitter {
       const threadId = this.ephemeralThread;
       this.ephemeralThread = null;
       this.thread = null;
+      this.profile = null;
       this.instructionProfiles.delete(threadId);
       this.threadUsage.delete(threadId);
       if (this.rpc && !this.rpc.closed) void this.rpc.request('thread/unsubscribe', { threadId }, 3000).catch(() => {});
@@ -108,6 +113,7 @@ class CodexClient extends EventEmitter {
     this.reviewFileChanges = null;
     this.reviewAccess = null;
     this.#clearChanges();
+    this.#turnUsage.clear();
     this.turn = null;
     this.turnStarted = false;
     this.cancelRequested = false;
@@ -200,21 +206,35 @@ class CodexClient extends EventEmitter {
       case 'thread/tokenUsage/updated':
         this.#recordUsage(data.tokenUsage);
         break;
-      case 'turn/completed':
+      case 'turn/completed': {
+        const usage = sumTokenCounts(this.#turnUsage.values());
+        if (usage && typeof this.turnModel === 'string' && this.turnModel.trim()) usage.model = this.turnModel.trim();
         this.#releaseTurn();
-        this.emit('completed', data.turn);
+        this.emit('completed', usage ? { ...data.turn, usage } : data.turn);
         break;
+      }
     }
   }
 
   #recordUsage(usage) {
     const model = this.turnModel;
     const window = usage?.modelContextWindow;
-    const tokens = usage?.last?.totalTokens;
+    const last = usage?.last;
+    const tokens = last?.totalTokens;
     if (model && window > 0) this.observedWindows.set(model, window);
-    if (this.thread && tokens > 0) {
+    if (!last) return;
+    // The total is a thread-wide counter. Use it only to identify repeated
+    // snapshots of a call, including calls made after a tool result. Older
+    // servers without a counter can only give us the latest snapshot.
+    const counter = usage.total?.totalTokens;
+    const cumulative = Number.isSafeInteger(counter) && counter > 0 ? counter : undefined;
+    const previous = this.threadUsage.get(this.thread)?.cumulative;
+    const counts = tokenCounts(last.inputTokens, last.outputTokens, last.cachedInputTokens, last.cacheWriteInputTokens)
+      ?? (Number.isSafeInteger(tokens) && tokens > 0 ? { totalTokens: tokens } : undefined);
+    if (counts && (!cumulative || cumulative !== previous)) this.#turnUsage.set(cumulative, counts);
+    if (this.thread && Number.isSafeInteger(tokens) && tokens > 0) {
       const instructions = this.instructionProfiles.get(this.thread);
-      this.threadUsage.set(this.thread, { model, window, tokens, instructions });
+      this.threadUsage.set(this.thread, { model, window, tokens, instructions, cumulative });
     }
   }
 
@@ -225,6 +245,10 @@ class CodexClient extends EventEmitter {
   }
 
   listModels() { return listCodexModels(this.rpc); }
+
+  async readUsageLimits() {
+    return codexLimits(await this.rpc.request('account/rateLimits/read', {}, 8000));
+  }
 
   async dictationAccess(launches, refreshToken) {
     // Only borrow the connected profile's process when the caller selected that exact launch.
@@ -309,6 +333,9 @@ class CodexClient extends EventEmitter {
     return this.generateText({ ...request, maxOutput: 2001,
       baseInstructions: prompt('system/codex-search'),
     });
+  }
+  prepareText(request) {
+    return prepareShortCompletion(this.rpc, this, request);
   }
   generateText(request) {
     return runShortCompletion(this.rpc, this, request);
@@ -469,7 +496,7 @@ class CodexClient extends EventEmitter {
       const { turn } = await this.rpc.request('turn/start', params, 60_000);
       // The completion notification may already have released this turn.
       if (this.busy) this.turn = turn.id;
-      return { threadId: this.thread };
+      return request.ephemeral ? {} : { threadId: this.thread };
     } catch (error) {
       this.#releaseTurn();
       if (existingCodexChat) this.thread = null;

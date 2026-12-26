@@ -18,6 +18,7 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     },
   });
   const profile = $('history-profile');
+  const list = $('history-list');
   const transcriptOrNotes = $('history-with-transcript-or-notes');
   const hasTranscriptOrNotes = chat => chat.hasTranscript || chat.hasNotes;
   let profileId = '';
@@ -67,6 +68,124 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     container.append(table);
   }
 
+  const period = $('usage-period');
+  const usagePanel = $('history-usage');
+  const usageData = $('usage-data');
+  const summary = $('usage-summary');
+  let usageKey, usageSequence = 0, usageFailed = false;
+  let chatUsage = new Map();
+
+  function usageBreakdown(total) {
+    const { inputTokens, outputTokens, totalTokens, cachedInputTokens } = total;
+    const unknown = totalTokens - inputTokens - outputTokens;
+    const groups = [
+      ['input', 'Input tokens', inputTokens],
+      ['output', 'Output tokens', outputTokens],
+      ['other', 'No breakdown', unknown],
+    ].filter(([, , tokens]) => tokens > 0);
+    let offset = 0;
+    const bars = groups.map(([kind, , tokens]) => {
+      const width = tokens / totalTokens * 100;
+      const rect = `<rect class="usage-${kind}" x="${offset}%" width="${width}%" height="100%"/>`;
+      offset += width;
+      return rect;
+    });
+    const cached = cachedInputTokens ? ` (${t('From cache').toLocaleLowerCase(getLocale())} ${number(cachedInputTokens)})` : '';
+    const legend = groups.map(([kind, key, tokens]) => {
+      const estimate = total.estimated && kind !== 'other' ? '≈' : '';
+      return `<span class="usage-${kind}">${t(key)} <b>${estimate}${number(tokens)}</b>${kind === 'input' ? cached : ''}</span>`;
+    });
+    return `<svg class="usage-bar" aria-hidden="true">${bars.join('')}</svg>
+      <div class="usage-legend">${legend.join('')}</div>`;
+  }
+
+  function usageContent({ total, models }) {
+    const locale = getLocale();
+    const tokens = item => (item.estimated ? '≈' : '') + number(item.totalTokens);
+    const cost = item => escape(ArtemioI18n.usageCost(locale, item));
+    const partial = item => item.priced > 0 && item.priced < item.requests;
+    const costLabel = partial(total) ? 'Partial cost' : total.costEstimated ? 'Estimated API cost' : 'API cost';
+    const metric = (key, value) => `<div><dt>${t(key)}</dt><dd>${value}</dd></div>`;
+    const coverage = [
+      partial(total) && t('Cost available for {count} of {total} requests.', { count: total.priced, total: total.requests }),
+      total.estimated === total.requests ? t('Artёmio estimated the token count.')
+        : total.estimated && t('Token estimates for {count} of {total} requests.', { count: total.estimated, total: total.requests }),
+    ].filter(Boolean).join(' ');
+    const rows = models.map(item => {
+      const name = item.provider ? providerName(item.provider) : t('Unknown');
+      const detail = item.model ? `<small>${escape(name)}</small>` : '';
+      const subtotal = partial(item) ? `<small>${t('Partial cost')}</small>` : '';
+      return `<tr><th scope="row">${escape(item.model || name)}${detail}</th>
+        <td>${number(item.requests)}</td><td>${tokens(item)}</td><td>${cost(item)}${subtotal}</td></tr>`;
+    });
+    const headers = ['Model', 'Requests', 'Total tokens', 'API cost'].map(key => `<th scope="col">${t(key)}</th>`);
+    const help = [
+      t('Tokens measure how much data the model processes. Input includes the prompt and context. Output includes the reply.'),
+      total.cachedInputTokens && t('Cached tokens are included in the input.'),
+      t('Costs are in US dollars. ≈ marks an estimate. A dash means the price is unknown.'),
+      total.costEstimated && t('Estimates use standard API rates. Your actual charges may differ, especially on a subscription.'),
+    ].filter(Boolean).join(' ');
+    return `<dl class="usage-metrics">${metric('Requests', number(total.requests))}
+        ${metric('Total tokens', tokens(total))}${metric(costLabel, total.priced ? cost(total) : t('No price available'))}</dl>
+      ${usageBreakdown(total)}
+      ${coverage ? `<p class="hint usage-coverage">${coverage}</p>` : ''}
+      <table><thead><tr>${headers.join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>
+      <details class="usage-help"><summary>${t('How to read these numbers')}</summary>
+        <p class="hint">${help}</p>
+        <p class="hint">${t('Includes replies, notes, transcript explanations and screenshot transcriptions with usage data. Excludes GPT Live and background tasks.')}</p>
+      </details>`;
+  }
+
+  function updateChatUsage() {
+    for (const row of list.querySelectorAll('[data-usage-chat]')) {
+      const usage = chatUsage.get(row.dataset.usageChat);
+      row.textContent = usage ? ArtemioI18n.usageSummary(getLocale(), usage) : '';
+    }
+  }
+
+  async function loadUsage(listChanged = false) {
+    if ($('page-history').hidden) return;
+    const days = Number(period.value) || 0;
+    const { session } = snapshot;
+    const key = JSON.stringify([visibleIds, getLocale(), days, days && new Date().toDateString(),
+      session?.id, session?.messages.map(item => [item.completedAt, item.versionCount]), session?.additionalUsageCount]);
+    if (key === usageKey) {
+      if (listChanged) updateChatUsage();
+      return;
+    }
+    usageKey = key;
+    usageFailed = false;
+    const sequence = ++usageSequence;
+    chatUsage.clear();
+    updateChatUsage();
+    summary.textContent = '';
+    usageData.textContent = t('Loading');
+    const result = await act('usage-statistics', { ids: visibleIds, days });
+    if (sequence !== usageSequence) return;
+    if (!result.ok || !result.value?.total) {
+      usageFailed = true;
+      usageData.textContent = t('Could not load usage statistics.');
+      return;
+    }
+    const { total, chats } = result.value;
+    const periodLabel = days && period.querySelector(`option[value="${days}"]`)?.textContent;
+    summary.textContent = [periodLabel, total.requests && ArtemioI18n.usageSummary(getLocale(), total)].filter(Boolean).join(' · ');
+    if (!total.requests) {
+      usageData.textContent = t(days || snapshot.sessions.length
+        ? 'No usage recorded for this period.' : 'Send a message to see token usage here.');
+      return;
+    }
+    usageData.innerHTML = usageContent(result.value);
+    chatUsage = new Map(chats.map(item => [item.id, item]));
+    updateChatUsage();
+  }
+  period.onchange = () => loadUsage();
+  usagePanel.ontoggle = () => {
+    if (!usagePanel.open) return;
+    if (usageFailed) usageKey = undefined;
+    return loadUsage();
+  };
+
   async function search() {
     const sequence = ++searchSequence;
     const query = $('history-search').value.trim();
@@ -91,6 +210,15 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
       .map(word => word.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&').replace(/[её]/gi, '[её]'));
     const pattern = new RegExp('(' + terms.join('|') + ')', 'iu');
     return snippet.split(pattern).map((text, i) => i % 2 ? '<mark>' + escape(text) + '</mark>' : escape(text)).join('');
+  }
+
+  function restoreFocus(previous) {
+    if (!previous || $('page-history').hidden || (document.activeElement && document.activeElement !== document.body && document.activeElement !== previous)) return;
+    const { session, historySelect, historyOpen, provider } = previous.dataset;
+    const row = [...list.querySelectorAll('button, input')].find(({ dataset }) =>
+      (session && dataset.session === session) || (historySelect && dataset.historySelect === historySelect) ||
+      (historyOpen && dataset.historyOpen === historyOpen && dataset.provider === provider));
+    (row || $('history-search')).focus();
   }
 
   function renderHistory(s) {
@@ -125,11 +253,14 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
       if (timingKey !== next) void loadTiming();
       timingKey = next;
     }
-    if (key !== historyKey) {
+    const listChanged = key !== historyKey;
+    if (listChanged) {
       historyKey = key;
+      const active = document.activeElement;
+      const previous = active && list.contains(active) && active;
       $('history-count').textContent = searchStatus ? t('History') : t('Chats · {count}', { count: number(chats.length) });
       const stamp = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
-      $('history-list').innerHTML = chats.map(chat => {
+      list.innerHTML = chats.map(chat => {
         const current = chat.id === s.session?.id;
         const title = chat.title || t('New conversation');
         const date = new Date(chat.createdAt);
@@ -145,7 +276,7 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
           ? '<small class="meeting-hit"><span>' + escape(source) + '</span> ' + highlightSnippet(hit.snippet, query) + '</small>' : '';
         const caption = hit ? highlightSnippet(title, query) : escape(title);
         const details = meta.length ? '<small class="history-meta">' + meta.map(item => '<span>' + escape(item) + '</span>').join('') + '</small>' : '';
-        const copy = `<span class="history-copy"><span title="${escape(title)}">${caption}</span>${time}${details}${snippet}</span>`;
+        const copy = `<span class="history-copy"><span title="${escape(title)}">${caption}</span>${time}${details}<small data-usage-chat="${escape(chat.id)}"></small>${snippet}</span>`;
         const id = escape(chat.id);
         const open = (chat.externalProviders || []).map(provider => `<button class="secondary history-external" data-history-open="${id}" data-provider="${escape(provider)}">${t('Open in {provider}', {provider:providerName(provider)})}</button>`).join('');
         return `<div class="history-row${current ? ' current' : ''}">${editingHistory
@@ -155,13 +286,15 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
         searchStatus ? '' : '<p class="hint">' + t(filtered ? 'Try a different search or reset the filters.'
           : 'Send a message or start a session to see your chats here.') + '</p>'
       }</div>`;
+      if (previous && !historyPending) restoreFocus(previous);
     }
+    void loadUsage(listChanged);
     $('history-edit').textContent = t(editingHistory ? 'Done' : 'Edit');
     $('history-edit').setAttribute('aria-expanded', String(editingHistory));
     $('history-edit').disabled = historyPending || (!editingHistory && !s.sessions.length);
     $('history-edit-tools').hidden = !editingHistory;
     $('history-search').disabled = historyPending;
-    $('export').hidden = editingHistory;
+    $('export').hidden = editingHistory || !!s.session?.incognito;
     $('history-export').hidden = $('history-import').hidden = editingHistory;
     $('history-export').disabled = historyPending || !chats.length;
     $('history-import').disabled = historyPending;
@@ -181,33 +314,6 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
   }
 
   $('history-search').oninput = search;
-  // Keep the search and results connected without intercepting keys on the filters.
-  function navigateResults(event) {
-    if (historyPending || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
-        !['ArrowUp', 'ArrowDown', 'Home', 'End', 'Escape'].includes(event.key)) return;
-    const search = $('history-search');
-    // Keep Home and End available for editing the query.
-    const edge = event.key === 'Home' || event.key === 'End';
-    if (edge && event.target === search) return;
-    if (event.key === 'Escape') {
-      if (event.target !== search) {
-        event.preventDefault();
-        search.focus();
-        search.select();
-      }
-      return;
-    }
-    const rows = [search, ...$('history-list').querySelectorAll('[data-session], [data-history-select]')];
-    const index = rows.indexOf(event.target);
-    if (index < 0) return;
-    const next = edge ? rows[event.key === 'Home' ? 1 : rows.length - 1]
-      : rows[index + (event.key === 'ArrowDown' ? 1 : -1)];
-    if (next) {
-      event.preventDefault();
-      next.focus();
-    }
-  }
-  $('history-search').onkeydown = $('history-list').onkeydown = navigateResults;
   $('history-reset').onclick = () => {
     profileId = '';
     transcriptOrNotes.checked = false;
@@ -235,6 +341,7 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
   };
   $('history-delete').onclick = async () => {
     if (historyPending || !selectedChats.size) return;
+    const restore = document.activeElement === $('history-delete');
     historyPending = true;
     renderHistory(snapshot);
     try {
@@ -244,13 +351,20 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
         if (!result.value.sessions.length) editingHistory = false;
         onChange(result.value);
       }
-    } finally { historyPending = false; renderHistory(snapshot); }
+    } finally {
+      historyPending = false;
+      renderHistory(snapshot);
+      if (restore && document.activeElement === document.body && !$('page-history').hidden) {
+        ($('history-edit').disabled ? $('history-search') : $('history-edit')).focus();
+      }
+    }
   };
   $('history-list').onclick = async event => {
     if (historyPending) return;
     const external = event.target.closest('[data-history-open]');
     const row = event.target.closest('[data-session]');
     if (!external && !row) return;
+    const previous = document.activeElement === (external || row) && document.activeElement;
     historyPending = true; historyStatus = '';
     renderHistory(snapshot);
     try {
@@ -261,7 +375,11 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
         const hit = hits.get(row.dataset.session);
         await act('start', hit?.transcriptEntry ? {transcriptEntry:hit.transcriptEntry} : hit?.source === 'notes' ? {notes:true} : undefined);
       }
-    } finally { historyPending = false; renderHistory(snapshot); }
+    } finally {
+      historyPending = false;
+      renderHistory(snapshot);
+      restoreFocus(previous);
+    }
   };
   $('export').onclick = () => act('export');
   $('history-export').onclick = () => transfer.exportChats(visibleChats, new Set([snapshot.session?.id]));

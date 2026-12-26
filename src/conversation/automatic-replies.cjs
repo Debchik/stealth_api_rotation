@@ -135,4 +135,4 @@ function planAutomaticReply(session, pendingKeys, preferences = {}, mode = sessi
   }
 }
 
-module.exports = { planAutomaticReply, detectQuestion };
+module.exports = { questionWords, planAutomaticReply, detectQuestion };

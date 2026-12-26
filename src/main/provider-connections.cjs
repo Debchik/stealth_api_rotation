@@ -107,7 +107,7 @@ function createProviders(environment, parts) {
 
   function disconnectProvider() {
     if (terminalLogin) closeTerminalLogin(terminalLogin);
-    providersState.codex?.disconnect();
+    return providersState.codex?.disconnect();
   }
 
   function usePreviewConnection() {
@@ -265,6 +265,27 @@ function createProviders(environment, parts) {
     if (provider === 'antigravity') return providersState.connectedAntigravityHome;
   }
 
+  // The panel and dashboard can request the same limits concurrently. A reconnect
+  // replaces the account object even when the profile folder stays the same.
+  let pendingLimits;
+  async function readUsageLimits() {
+    const { selectedProvider, account, connectionAuth, codex } = providersState;
+    if (!account || !providersState.connected || providersState.connecting || lifecycleState.quitting) return [];
+    const auth = account.type || connectionAuth;
+    if (!(selectedProvider === 'codex' && auth === 'chatgpt') &&
+        !(selectedProvider === 'claude' && ['oauth', 'claude.ai'].includes(auth))) return [];
+    try {
+      if (pendingLimits?.account !== account) pendingLimits = { account, request: codex.readUsageLimits() };
+      const limits = await pendingLimits.request;
+      return providersState.connected && account === providersState.account ? limits : [];
+    } catch {
+      // Older CLIs may not expose usage. Keep the active chat usable.
+      return null;
+    } finally {
+      if (pendingLimits?.account === account) pendingLimits = undefined;
+    }
+  }
+
   function closeTerminalLogin(login) {
     if (terminalLogin === login) terminalLogin = undefined;
     clearTimeout(login.timer);
@@ -396,7 +417,15 @@ function createProviders(environment, parts) {
   const actions = {
     ...chats.actions,
     ...models.actions,
+    'usage-limits': readUsageLimits,
     'connect': async () => { checkProfileChange(); await connect(); return parts.presentation.snapshot(); },
+    'save-api-settings': async ({ provider, baseURL, manualModel, apiKey }) => {
+      // The user may already be viewing a different provider when autosave fires.
+      // Only the explicit connection action can replace a live connection.
+      if (!await apiConnections.configure(provider, { baseURL, manualModel, apiKey }, confirmLocalHTTP, true)) return null;
+      if (providersState.selectedProvider === provider) parts.presentation.update();
+      return apiConnections.settings(provider);
+    },
     'configure-api': async (payload) => {
       checkProfileChange();
       const provider = providersState.selectedProvider;

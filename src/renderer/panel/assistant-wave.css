@@ -61,6 +61,9 @@
   #question-keys { justify-content: start; gap: 8px 14px; }
 }
 
+:root[data-palette="artemio-graphite"]:not([data-accent]) #assistant-wave { filter: grayscale(1); }
+:root[data-palette="artemio-oled"] #welcome-art img { animation: none; }
+
 #assistant-wave {
   position: absolute;
   pointer-events: none;
@@ -91,6 +94,12 @@
   background:
     radial-gradient(ellipse 42% 42% at 62% 48%, #ae86ff70, transparent),
     radial-gradient(ellipse 42% 40% at 38% 54%, #7c9cff80, transparent);
+}
+
+:root:is([data-palette], [data-accent]) #assistant-wave:not(.painted) {
+  background:
+    radial-gradient(ellipse 42% 42% at 62% 48%, color-mix(in srgb, var(--accent-hover) 44%, transparent), transparent),
+    radial-gradient(ellipse 42% 40% at 38% 54%, color-mix(in srgb, var(--accent) 50%, transparent), transparent);
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -3,6 +3,7 @@ const { UiError } = require('../shared/errors.cjs');
 const { linkedChatProvider, routeRequest, routeState } = require('../providers/chat-routing.cjs');
 const { isDirectProvider } = require('../providers/catalog.cjs');
 const { ACTIONS } = require('./answer-actions.cjs');
+const { historyMessage } = require('./answer-versions.cjs');
 const { buildInstructions, buildRequest } = require('./prompts.cjs');
 const { responseLanguage } = require('./mode-presets.cjs');
 const { modeActions } = require('./mode-actions.cjs');
@@ -41,7 +42,7 @@ function selectSessionEntry(session, request) {
 
 function savedSessionRequest(message, answer) {
   if (message?.role !== 'user' || message.transcriptQuote) return;
-  const { text, labelKey, transcriptLabel, images = [], knowledgeQuery = text?.slice(0, 4000) } = message;
+  const { text, labelKey, transcriptLabel, images = [], knowledgeQuery } = message;
   const { knowledgeSources: _sources, ...context } = message.context || {};
   const kind = Object.hasOwn(ACTIONS, answer.kind) ? answer.kind : 'assist';
   const fallbackPrompt = labelKey ? ACTIONS[kind].prompt : text || '';
@@ -90,6 +91,14 @@ function retryForSession(session, requestedIndex, { clarification, provider } = 
     historyEnd: replace ? saved.historyEnd ?? index - 1 : messages.length,
     fromHistory: !replace || saved.fromHistory,
   };
+  // Older Plain turns persisted an empty query. Recover only the original
+  // question or quoted speech, never a generated action label or prompt.
+  if (!retry.knowledgeQuery && !retry.labelKey) {
+    const { label = '', transcriptLabel: quote } = retry;
+    const typed = quote ? label.slice(0, quote.offset).trim() : label.trim();
+    retry.knowledgeQuery = typed.slice(0, retry.context?.screenTranscription ? 2400 : 4000) ||
+      quote?.lines?.at(-1)?.text?.trim().slice(-1600) || '';
+  }
   return { retry, retryIndex: replace ? index : -1, inlineImage };
 }
 
@@ -104,7 +113,7 @@ function needsScreen(kind, request, session, enabled, capable) {
 
 function prepareSessionRequest({
   session, request, kind, mode, modeDefaultName, preferences, context, linkedProvider, retry,
-  transcriptEntry, transcriptGroup, quickReplies, transcribedImages, autoReplyEnd,
+  transcriptEntry, transcriptGroup, quickReplies, transcribedImages, autoReplyEnd, leadInTokens,
 }) {
   if (retry) {
     if (linkedProvider && linkedProvider !== 'codex' && retry.instructions !== undefined) return retry;
@@ -127,7 +136,8 @@ function prepareSessionRequest({
 
   const firstKey = transcriptGroup?.firstKey ?? transcriptEntry;
   const transcriptIndex = firstKey === undefined ? undefined : transcriptEntryIndex(session, firstKey);
-  const built = buildRequest({ ...request, kind, session, mode, preferences, context, documents, transcriptIndex, transcriptGroup, autoReplyEnd, hasImage: images.length > 0 });
+  const built = buildRequest({ ...request, kind, session, mode, preferences, context, documents, transcriptIndex,
+    transcriptGroup, autoReplyEnd, leadInTokens, hasImage: images.length > 0 });
   const defaultQuestions = kind === 'quick-reply' && manifest.quickReplies[request.quickReplyIndex] === 'actions/followup' &&
     modeActions(mode, preferences)[request.quickReplyIndex]?.choices;
   if (kind === 'followup' || defaultQuestions) built.prompt += '\n\n' + template('system/choices');
@@ -147,8 +157,21 @@ function prepareSessionRequest({
   };
 }
 
+function retainedHistory(session, provider) {
+  const { through, replay } = routeState(session, provider);
+  const history = [];
+  // The delivery cursor can advance past failed sends on the next successful turn.
+  for (let i = replay?.through ?? 0; i < through && i < session.messages.length; i++) {
+    const message = historyMessage(session.messages, i, { keepPartialLive: true });
+    if (message) history.push(message);
+  }
+  return { history, replayTokens: replay?.tokens };
+}
+
 function routeSessionRequest(session, provider, prepared, { acceptsImages, excerpts, codePrompt }) {
-  const knowledgeSources = excerpts.map(({ name, number, memory }, index) => ({ id: index + 1, name, number, ...(memory && { memory }) }));
+  const knowledgeSources = excerpts.map(({ name, number, memory }, index) => memory
+    ? { id: index + 1, memory: true }
+    : { id: index + 1, name, number });
   const knowledgePrompt = excerpts.length
     ? template('system/knowledge') + '\n'
       + JSON.stringify(excerpts.map(({ name, text }, index) => ({ sourceId: index + 1, name, text })))
@@ -157,12 +180,12 @@ function routeSessionRequest(session, provider, prepared, { acceptsImages, excer
   const routed = routeRequest(session, provider, {
     ...prepared, images: acceptsImages ? prepared.images : [], prompt: codePrompt + knowledgePrompt + prepared.prompt,
   }, { acceptsImages });
-  const history = isDirectProvider(provider) ? routed.history
+  const retained = isDirectProvider(provider) ? { history:routed.history }
     : routed.threadId && !linkedChatProvider(session)
-      ? session.messages.slice(0, routeState(session, provider).through).filter(message => !message.transcriptQuote)
-      : [];
+      ? retainedHistory(session, provider)
+      : { history:[] };
   const context = excerpts.length ? { ...prepared.context, knowledgeSources } : prepared.context;
-  return { routed, history, context };
+  return { routed, ...retained, context };
 }
 
 module.exports = { ATTACHED_TEXT_LIMIT, retryForSession, needsScreen, prepareSessionRequest, routeSessionRequest, savedSessionRequest, selectSessionEntry, sessionFiles };

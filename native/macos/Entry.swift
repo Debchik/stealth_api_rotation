@@ -17,10 +17,39 @@ struct Entry {
         switch options.operation {
         case .document:
             emit(["text": try DocumentOCR.read(options.value, knowledge: options.knowledge)])
+        case .windowText:
+            emit(WindowText.read(options))
         case .shortcuts:
             try MovementShortcuts.run(options.value)
         case .fixture:
             try segmentFile(options.value, output: options["--output"])
+        case .screenOCR:
+            // A single, serial reader keeps OCR work off the capture queues.
+            while let line = await nextLine() {
+                autoreleasepool {
+                    if let data = Data(base64Encoded: line), let text = try? DocumentOCR.screen(data) {
+                        emit(["text": String(text.prefix(6000))])
+                    } else {
+                        emit(["unavailable": true])
+                    }
+                }
+            }
+        case .screenContext:
+            // This helper has no NSApplication. Initialize the WindowServer
+            // connection before SCContentFilter looks up a window's display.
+            _ = NSScreen.screens
+            let outputs = try await ScreenContext.start(ids: options.value, owner: getppid())
+            if !outputs.isEmpty { _ = await nextLine() }
+            for output in outputs { await output.stop() }
+        case .displays:
+            var displays: [String: String] = [:]
+            for screen in NSScreen.screens {
+                guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                      let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
+                      CGDisplayGetDisplayIDFromUUID(uuid) == number.uint32Value else { continue }
+                displays[number.stringValue] = CFUUIDCreateString(nil, uuid) as String
+            }
+            emit(["displays": displays])
         case .devices:
             let inputs = microphones().map { ["name": $0.localizedName, "id": $0.uniqueID] }
             let outputs = Devices.voiceOutputs.map { ["name": $0.name, "id": $0.uid] }
@@ -98,6 +127,8 @@ struct Entry {
         let voice = AnswerVoice()
         while let line = await nextLine(), let command = CaptureCommand(line, browserAudio: browserAudio) {
             switch command {
+            case .microphonePreview:
+                await input?.previewMicrophone()
             case let .flush(identifier):
                 await input?.flush()
                 emit(["type": "flushed", "id": identifier])

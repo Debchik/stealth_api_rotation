@@ -1,6 +1,6 @@
 Unicode true
 RequestExecutionLevel user
-SetCompressor /SOLID zlib
+SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
 !include "WinVer.nsh"
@@ -30,15 +30,43 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) Artem Vasilyev"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Russian"
+!insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "German"
+!insertmacro MUI_LANGUAGE "Italian"
+!insertmacro MUI_LANGUAGE "PortugueseBR"
 
 LangString UnsupportedWindows ${LANG_ENGLISH} "This setup requires 64-bit Windows 10 or later."
 LangString UnsupportedWindows ${LANG_RUSSIAN} "Для установки нужна 64-разрядная Windows 10 или новее."
+LangString UnsupportedWindows ${LANG_SPANISH} "La instalación requiere Windows de 64 bits, versión 10 o posterior."
+LangString UnsupportedWindows ${LANG_FRENCH} "L’installation nécessite Windows 64 bits, version 10 ou ultérieure."
+LangString UnsupportedWindows ${LANG_GERMAN} "Für die Installation ist eine 64-Bit-Version von Windows 10 oder neuer erforderlich."
+LangString UnsupportedWindows ${LANG_ITALIAN} "L’installazione richiede Windows a 64 bit, versione 10 o successiva."
+LangString UnsupportedWindows ${LANG_PORTUGUESEBR} "A instalação requer o Windows de 64 bits, versão 10 ou posterior."
+
 LangString CloseArtemio ${LANG_ENGLISH} "Close ${APP_NAME} from the notification area and try again."
 LangString CloseArtemio ${LANG_RUSSIAN} "Закройте ${APP_NAME} через значок в области уведомлений и повторите попытку."
+LangString CloseArtemio ${LANG_SPANISH} "Cierra ${APP_NAME} desde el área de notificación e inténtalo de nuevo."
+LangString CloseArtemio ${LANG_FRENCH} "Fermez ${APP_NAME} depuis la zone de notification et réessayez."
+LangString CloseArtemio ${LANG_GERMAN} "Beenden Sie ${APP_NAME} über das Symbol im Infobereich und versuchen Sie es erneut."
+LangString CloseArtemio ${LANG_ITALIAN} "Chiudi ${APP_NAME} dall’area di notifica e riprova."
+LangString CloseArtemio ${LANG_PORTUGUESEBR} "Feche o ${APP_NAME} pela área de notificação e tente novamente."
+
 LangString SetupFailed ${LANG_ENGLISH} "Setup could not write the program files. Check the available disk space and try again."
 LangString SetupFailed ${LANG_RUSSIAN} "Не удалось записать файлы программы. Проверьте свободное место на диске и повторите попытку."
+LangString SetupFailed ${LANG_SPANISH} "No se pudieron guardar los archivos del programa. Comprueba el espacio libre en el disco e inténtalo de nuevo."
+LangString SetupFailed ${LANG_FRENCH} "Impossible d’écrire les fichiers du programme. Vérifiez l’espace disque disponible et réessayez."
+LangString SetupFailed ${LANG_GERMAN} "Die Programmdateien konnten nicht geschrieben werden. Prüfen Sie den freien Speicherplatz und versuchen Sie es erneut."
+LangString SetupFailed ${LANG_ITALIAN} "Impossibile scrivere i file del programma. Controlla lo spazio disponibile su disco e riprova."
+LangString SetupFailed ${LANG_PORTUGUESEBR} "Não foi possível gravar os arquivos do programa. Confira o espaço livre em disco e tente novamente."
+
 LangString BusyInstaller ${LANG_ENGLISH} "Another ${APP_NAME} installation or uninstallation is running."
 LangString BusyInstaller ${LANG_RUSSIAN} "Установка или удаление ${APP_NAME} уже выполняется."
+LangString BusyInstaller ${LANG_SPANISH} "Ya hay una instalación o desinstalación de ${APP_NAME} en curso."
+LangString BusyInstaller ${LANG_FRENCH} "Une installation ou une désinstallation d’${APP_NAME} est déjà en cours."
+LangString BusyInstaller ${LANG_GERMAN} "Eine Installation oder Deinstallation von ${APP_NAME} läuft bereits."
+LangString BusyInstaller ${LANG_ITALIAN} "È già in corso un’installazione o una disinstallazione di ${APP_NAME}."
+LangString BusyInstaller ${LANG_PORTUGUESEBR} "Já há uma instalação ou desinstalação do ${APP_NAME} em andamento."
 
 !macro AcquireSetupLock
   System::Call 'kernel32::CreateMutexW(p0,i0,w "Local\Artemio.Setup") p.r0 ?e'

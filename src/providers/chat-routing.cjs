@@ -1,6 +1,7 @@
-const { selectedAnswer } = require('../conversation/answer-versions.cjs');
+const { historyMessage } = require('../conversation/answer-versions.cjs');
 const { prompt: template } = require('../prompts/registry.cjs');
 const { isDirectProvider } = require('./catalog.cjs');
+const { imageInput } = require('./image-attachment.cjs');
 
 // Earlier records can have several targets. Keep the historical precedence.
 const links = [
@@ -8,9 +9,8 @@ const links = [
   { provider: 'claude', key: 'claudeTarget', flag: 'existingClaudeChat' },
   { provider: 'antigravity', key: 'antigravityTarget', flag: 'existingAntigravityChat' },
 ];
-const linkFor = session => links.find(link => session?.[link.key]);
+const linkFor = session => session?.incognito ? undefined : links.find(link => session?.[link.key]);
 const linkedChatProvider = session => linkFor(session)?.provider;
-const imagePath = image => image.path;
 
 function chatProvider(session) {
   const target = linkFor(session);
@@ -21,6 +21,9 @@ function chatProvider(session) {
 }
 
 function routeState(session, provider) {
+  // A temporary provider thread ends after each turn. Rebuild context from
+  // the in-memory messages even if a stale thread or cursor was supplied.
+  if (session.incognito) return { threadId: null, through: 0 };
   const states = session.providerState || (session.providerState = {});
   const legacy = session.threadId;
   if (legacy && !states.codex) {
@@ -33,59 +36,56 @@ function routeState(session, provider) {
 function routeRequest(session, provider, prepared, { acceptsImages = true } = {}) {
   const link = linkFor(session);
   if (!link) {
-    return isDirectProvider(provider)
+    const request = isDirectProvider(provider)
       ? directRequest(session, prepared, acceptsImages)
       : managedRequest(session, provider, prepared, acceptsImages);
+    if (session.incognito) Object.assign(request, { incognito: true, ephemeral: true });
+    return request;
   }
   const { id, cwd } = session[link.key];
   const request = { threadId: id, [link.flag]: true };
   if (link.provider !== 'codex') request.threadCwd = cwd;
   else if (session.codexModeSelected) request.codexModeSelected = true;
   request.text = prepared.prompt;
-  request.images = prepared.images.map(imagePath);
+  request.images = prepared.images.map(imageInput);
   return request;
 }
 
+function conversationHistory(session, prepared, acceptsImages, from = 0, keepPartialLive = false) {
+  const history = [];
+  const messages = session.messages.slice(from, prepared.historyEnd ?? session.messages.length);
+  for (let i = 0; i < messages.length; i++) {
+    const message = historyMessage(messages, i, { keepPartialLive });
+    if (!message) continue;
+    const text = message.prompt || message.text || '';
+    const images = acceptsImages && message.role === 'user' ? (message.images || []).map(imageInput) : [];
+    if (text || images.length) history.push({ role: message.role, text, images });
+  }
+  return history;
+}
+
 function directRequest(session, prepared, acceptsImages) {
-  const history = session.messages.slice(0, prepared.historyEnd ?? session.messages.length).map(selectedAnswer);
-  const failed = message => message?.role === 'assistant' && ['failed', 'interrupted', 'working'].includes(message.state);
-  return {
-    text: prepared.prompt,
-    images: prepared.images.map(image => image.path),
-    history: history.filter((message, index) => {
-      if (message.transcriptQuote) return false;
-      if (message.role === 'user') return !failed(history[index + 1]);
-      return message.role === 'assistant' && message.text && !failed(message);
-    }).map(message => ({
-      role: message.role,
-      text: message.prompt || message.text || '',
-      images: acceptsImages && message.role === 'user' ? (message.images || []).map(image => image.path) : [],
-    })).filter(message => message.text || message.images.length),
-  };
+  return { text: prepared.prompt, images: prepared.images.map(imageInput), history: conversationHistory(session, prepared, acceptsImages) };
+}
+
+function withHistory(request, history) {
+  if (request.history) return { ...request, history };
+  if (!history.length) return request;
+  const images = [];
+  // Number only the images that survive the final selection, before the new uploads.
+  const quoted = history.map(entry => {
+    const turn = { role: entry.role, text: entry.text };
+    if (entry.images?.length) turn.images = entry.images.map(image => images.push(image));
+    return turn;
+  });
+  const text = [template('system/chat-history'), JSON.stringify(quoted), '', 'Current user message:', request.text].join('\n');
+  return { ...request, text, images: images.concat(request.images) };
 }
 
 function managedRequest(session, provider, prepared, acceptsImages) {
   const { threadId, through } = routeState(session, provider);
-  const history = [];
-  const images = [];
-  for (const entry of session.messages.slice(through, prepared.historyEnd ?? session.messages.length)) {
-    const { role, prompt, text, transcriptQuote } = selectedAnswer(entry);
-    if (transcriptQuote || !(role === 'user' || (role === 'assistant' && text))) continue;
-    const turn = { role, text: prompt || text || '' };
-    // References in the quoted history use one-based positions in the combined upload.
-    if (acceptsImages && entry.images?.length) {
-      turn.images = entry.images.map(image => images.push(image.path));
-    }
-    history.push(turn);
-  }
-  let text = prepared.prompt;
-  if (history.length) {
-    text = [
-      template('system/chat-history'),
-      JSON.stringify(history), '', 'Current user message:', String(text),
-    ].join('\n');
-  }
-  return { threadId, text, images: images.concat(prepared.images.map(imagePath)) };
+  const history = conversationHistory(session, prepared, acceptsImages, through, true);
+  return withHistory({ threadId, text: prepared.prompt, images: prepared.images.map(imageInput) }, history);
 }
 
-module.exports = { linkedChatProvider, chatProvider, routeState, routeRequest };
+module.exports = { linkedChatProvider, chatProvider, routeState, routeRequest, conversationHistory, withHistory };

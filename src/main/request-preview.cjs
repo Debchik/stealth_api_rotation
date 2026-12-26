@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { isDirectProvider } = require('../providers/catalog.cjs');
+const { imageInput } = require('../providers/image-attachment.cjs');
 
 function createRequestPreview(parts) {
   let pending;
@@ -16,18 +17,24 @@ function createRequestPreview(parts) {
     pending?.finish(false);
   }
 
-  async function confirm(request, images = []) {
+  function cancelScreen() {
+    if (pending?.screenContext) cancel();
+  }
+
+  async function confirm(request, images = [], screenContext = false, windowNotice, context = {}) {
     const session = parts.sessions.active();
     const { selectedProvider, codex } = parts.providers.state;
     const id = randomUUID();
     const history = request.history || [];
     const paths = [...history.flatMap(item => item.images || []), ...request.images || []];
-    const byPath = new Map([...session.messages.flatMap(m => m.images || []), ...images].map(item => [item.path, item]));
+    const byPath = new Map([...session.messages.flatMap(m => m.images || []), ...images].map(item => [imageInput(item), item]));
     const address = isDirectProvider(selectedProvider) ? parts.providers.apiConnections.settings(selectedProvider).baseURL : '';
+    const { threadRestarted, compactedMessages, omittedTranscriptSegments, omittedSources } = context;
     const preview = {
+      adjustments: { threadRestarted, compactedMessages, omittedTranscriptSegments, omittedSources },
       id, provider: parts.presentation.showMessage(parts.providers.providerLabel(selectedProvider)),
       origin: address ? new URL(address).origin : '', model: request.model || session.codexTarget?.model,
-      text: request.text, instructions: [request.baseInstructions, request.instructions].filter(Boolean).join('\n\n'),
+      windowNotice, text: request.text, instructions: [request.baseInstructions, request.instructions].filter(Boolean).join('\n\n'),
       history: history.map(({role, text}) => ({role, text})), thread: !!request.threadId,
       folders: [...request.projectFolders || [], ...request.threadCwd ? [request.threadCwd] : []],
       writeAccess: !!request.withoutConfirmation,
@@ -41,7 +48,7 @@ function createRequestPreview(parts) {
     const approved = await new Promise(done => {
       const timer = setTimeout(cancel, 300000);
       timer.unref();
-      pending = { id, finish(value) {
+      pending = { id, screenContext, finish(value) {
         clearTimeout(timer);
         state.requestPreview = pending = undefined;
         parts.presentation.update();
@@ -53,7 +60,7 @@ function createRequestPreview(parts) {
     return approved && !parts.lifecycle.state.quitting && session === parts.sessions.active() &&
       parts.providers.state.connected && selectedProvider === parts.providers.state.selectedProvider && codex === parts.providers.state.codex;
   }
-  return { confirm, cancel, resolve };
+  return { confirm, cancel, cancelScreen, resolve };
 }
 
 module.exports = { createRequestPreview };

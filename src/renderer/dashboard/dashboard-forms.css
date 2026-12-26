@@ -25,12 +25,20 @@
 .stack input, .stack select, .stack textarea { margin-top: 6px; }
 
 #provider-chats { scroll-margin-block: 14px; }
+#provider-chat-form { container-type: inline-size; }
 .chat-search, .chat-filters { display: flex; gap: 8px; margin-bottom: 8px; }
 .chat-search input, .chat-filters select { min-width: 0; flex: 1; }
 .chat-filters select { text-overflow: ellipsis; }
 #provider-chat-sort { flex: 1.15; }
+@container (width < 620px) {
+  .chat-filters:has(#provider-chat-project:not([hidden])):has(#provider-chat-source:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 #provider-chat-current { overflow-wrap: anywhere; }
 #provider-chat-recent {
+  position: relative;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -41,7 +49,14 @@
   font-size: 12px;
 }
 
-#provider-chat-recent legend { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+#provider-chat-recent legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
 #provider-chat-recent label {
   display: flex;
   align-items: center;
@@ -205,41 +220,6 @@ main:has(#page-modes:not([hidden]) :is(#mode-dirty, #mode-status):not([hidden]))
 .link{color:var(--link);padding:0;min-height:26px;font-size:12px;font-weight:500}
 .link:enabled:hover{text-decoration:underline;text-underline-offset:3px}
 
-/* Keep new meetings and the provider picker separate from the active chat. */
-.start-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  column-gap: 8px;
-  margin-bottom: 14px;
-  reading-flow: grid-rows;
-}
-#project-chat { grid-area: 1 / 2; }
-#start.primary, #start-new { grid-area: 1 / 3; }
-.start-head .lead { grid-area: 2 / 1 / 3 / -1; margin: 0; }
-.start-head button:not(.link) { border-radius: 9px; min-height: 36px; }
-/* The title can use all the space to the left of Continue, independent
-   of the two buttons in the heading above it. */
-.resume-chat {
-  grid-area: 3 / 1 / 4 / -1;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-top: 14px;
-  padding: 12px 14px 10px 18px;
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 17%, transparent);
-  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
-}
-.resume-chat:has(#start.primary) { display: contents; }
-.current-chat {
-  flex: 1;
-  grid-column: 1 / -1;
-  display: grid;
-  justify-items: start;
-  min-width: 0;
-}
-.current-chat:has(#current-chat-title[hidden] + #close-chat[hidden]) { display: none; }
 #current-chat-title {
   display: -webkit-box;
   max-width: 100%;
@@ -251,24 +231,26 @@ main:has(#page-modes:not([hidden]) :is(#mode-dirty, #mode-status):not([hidden]))
   font-size: 15px;
   font-weight: 600;
 }
-#close-chat { color: var(--muted); padding: 4px 6px; margin-inline-start: -6px; }
-#start.secondary {
-  flex: none;
-  color: var(--accent);
-  border-color: color-mix(in srgb, currentColor 20%, transparent);
-  background: var(--panel);
+/* Keep the meeting actions together, even in the smallest dashboard. */
+.start-head { display:flex; align-items:center; gap:12px; }
+#start-title { margin-inline-end: auto; }
+#start-incognito, #start-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
 }
-#start.secondary:hover:enabled { background: var(--raised); border-color: var(--accent); }
+#close-chat { color:var(--muted); padding:6px 9px; }
+#page-start > .lead { margin-bottom: 14px; }
+.start-actions { margin: 0 0 18px; reading-flow: flex-visual; }
+#start-new { order: -1; }
+.start-actions button { min-height: 38px; padding-inline: 15px; border-radius: 10px; }
+.start-actions .primary { padding-inline: 20px; }
 @media (width < 840px) {
-  .start-head button:not(.link) { font-size: 12px; padding-inline: 10px; }
-}
-.start-configuration {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  column-gap: 14px;
-  padding-bottom: 10px;
-  reading-flow: flex-visual;
+  .start-actions button, .start-actions .primary { font-size: 12px; padding-inline: 10px; }
 }
 .start-configuration:not(:has(> :not([hidden]))) { display:none; }
 /* Keep the visible selectors together, even for linked chats where
@@ -348,4 +330,68 @@ main:has(#page-modes:not([hidden]) :is(#mode-dirty, #mode-status):not([hidden]))
 :is(#text-body, #knowledge-note-body)[aria-invalid=true] { border-color: var(--danger); }
 #text-limit, #text-editor:has([aria-invalid=true]) #text-count,
 #knowledge-note-limit, #knowledge-note-editor:has([aria-invalid=true]) #knowledge-note-count { color: var(--danger); }
+#knowledge-list .item-main strong, #profile-memory-list .item-main strong{overflow-wrap:anywhere}
+.knowledge-branch { position: relative; min-width: 290px; }
+.knowledge-branch > button { position: absolute; inset: 8px 0 auto auto; }
+.knowledge-branch > input { position: absolute; inset: 16px auto auto 18px; }
+.knowledge-branch > input:indeterminate {
+  border-color: var(--accent);
+  background: linear-gradient(var(--accent-text), var(--accent-text)) center / 9px 2px no-repeat var(--accent);
+}
+.preview-file, .knowledge-branch .item button[data-remove-knowledge], .knowledge-branch > button.secondary {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 0;
+  color: var(--muted);
+}
+.preview-file::before, .knowledge-branch button.secondary::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: url("remove-file.svg") center / contain no-repeat;
+}
+.preview-file::before { mask-image: url("preview-file.svg"); }
+.preview-file:enabled:hover { background: var(--selection); color: var(--accent); }
+.knowledge-branch button.secondary:enabled:hover { background: var(--selection); color: var(--danger); }
+.knowledge-branch summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 40px 8px 0;
+  min-height: 48px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+.knowledge-branch summary::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  margin-right: 24px;
+  flex: none;
+  background: var(--muted);
+  mask: url("disclosure.svg") center / contain no-repeat;
+}
+.knowledge-branch details[open] > summary::before { transform: rotate(90deg); }
+.knowledge-branch summary strong {
+  padding-inline-start: 25px;
+  background: url("../../../node_modules/material-icon-theme/icons/folder.svg") left center / 19px no-repeat;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.knowledge-branch details[open] > summary strong { background-image: url("../../../node_modules/material-icon-theme/icons/folder-open.svg"); }
+.knowledge-branch summary:hover { color: var(--accent); }
+.knowledge-branch summary span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.knowledge-branch details > :is(.knowledge-branch, .item) { margin-inline-start: 19px; }
+.knowledge-branch .item { padding-block: 7px; }
+#knowledge-list { overflow-x: auto; }
+#knowledge-list :is(.item, summary) { min-width: 290px; }
+#profile-memory-body { height: 110px; }
 .item em{color:var(--danger);font-style:normal}

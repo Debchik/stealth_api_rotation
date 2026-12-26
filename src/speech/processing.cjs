@@ -2,14 +2,17 @@ const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
 class AudioProcessing {
-  constructor(cache, setStatus, engine = 'community-1', fluidHelper) {
+  constructor(cache, setStatus, engine = 'community-1', fluidHelper, hardwareAcceleration) {
     this.engine = engine;
-    this.worker = new Worker(path.join(__dirname, 'workers', 'process-audio.cjs'), { workerData: { cache, engine, fluidHelper } });
+    this.worker = new Worker(path.join(__dirname, 'workers', 'process-audio.cjs'), {
+      workerData: { cache, engine, fluidHelper, hardwareAcceleration },
+    });
     this.setStatus = setStatus;
     this.requests = new Map();
     this.sequence = 0;
     this.worker.on('message', message => {
       if (this.closed) return;
+      if (message.provider) this.provider = message.provider;
       if (message.type === 'diarization-ready') {
         this.diarizationReady = true;
         if (this.diarization) this.setStatus('Speaker labels are ready.');
@@ -54,7 +57,7 @@ class AudioProcessing {
       };
       const timer = setTimeout(() => {
         this.failed();
-        this.worker.terminate();
+        this.close();
       }, 12000);
       this.requests.set(id, finish);
       this.worker.postMessage({ type, id, file, at, wordAligned });
@@ -71,7 +74,7 @@ class AudioProcessing {
   close() {
     this.closed = true;
     for (const resolve of this.requests.values()) resolve(null);
-    this.worker.terminate();
+    return this.termination ??= this.worker.terminate();
   }
 }
 

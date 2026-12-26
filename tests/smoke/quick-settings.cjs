@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { app, BrowserWindow, screen } = require('electron');
+const { readHistory } = require('../../src/main/history-database.cjs');
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'artemio-quick-settings-'));
 process.env.ARTEMIO_DATA_DIR = dataDir;
@@ -95,8 +96,7 @@ async function smoke() {
   moveSlider('mouseUp', 0.65);
   await waitFor(async () => (await savedOpacity()) === finalOpacity);
   assert.equal(opacity(), finalOpacity);
-  const historyFile = path.join(dataDir, 'history.json');
-  await waitFor(() => fs.existsSync(historyFile) && JSON.parse(fs.readFileSync(historyFile, 'utf8')).preferences.panelOpacity === finalOpacity,
+  await waitFor(() => readHistory(dataDir)?.preferences?.panelOpacity === finalOpacity,
     'The final opacity was not written to history');
 
   await ui("document.getElementById('quick-toggle').click()");
@@ -109,6 +109,7 @@ async function smoke() {
   const visible = "!document.getElementById('quick-settings').hidden";
   await ui(toggle);
   await waitFor(() => ui(visible));
+  assert.equal(opacity(), finalOpacity);
   const opened = panel.getBounds();
   assert.ok(opened.y >= area.y && opened.y + opened.height <= area.y + area.height, JSON.stringify(opened));
   assert.ok(await ui(`(() => {

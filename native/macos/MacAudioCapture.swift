@@ -26,6 +26,8 @@ private final class CaptureInput {
 
     func flush() throws { try segments.flush() }
 
+    func preview() { segments.preview() }
+
     func flushIfIdle() throws { try segments.flushIfIdle() }
 }
 
@@ -76,7 +78,7 @@ final class MacAudioCapture: @unchecked Sendable {
             throw error
         }
         if plan.tracksSilence { startIdleTimer() }
-        emit(["type": "started", "backend": "core-audio-process-tap"])
+        emit(["type": "started", "backend": "core-audio-process-tap", "micPreview": true])
     }
 
     private func checkMicrophoneAccess() throws {
@@ -133,6 +135,10 @@ final class MacAudioCapture: @unchecked Sendable {
             do { try self.microphoneInput.append(pcm, at: timestamp) }
             catch { self.fail(error.localizedDescription) }
         }
+    }
+
+    func previewMicrophone() async {
+        await onCaptureQueue { self.microphoneInput.preview() }
     }
 
     func stop() async {

@@ -1,5 +1,5 @@
 window.createArtemioChatMessages = function createChatMessages({
-  $, act, getLocale, getState, t, escape, markdown, renderStream, providerName, imageThumbnail, imagePreview, codeBlocks, copyWithFeedback, copyIcon, onRender,
+  $, act, getLocale, getState, t, escape, markdown, renderStream, providerName, imageThumbnail, imagePreview, codeBlocks, copyWithFeedback, copyIcon, onRender, onBranchChange,
 }) {
   const { modeName, count, renderMessage, chatMessageText } = ArtemioI18n;
   const container = $('messages');
@@ -7,14 +7,41 @@ window.createArtemioChatMessages = function createChatMessages({
   const body = $('memory-body');
   let destination;
 
-  function updateMemoryCounter() {
-    window.ArtemioControls.updateNoteLength(body, $('memory-count'), $('memory-limit'), $('memory-save'));
-  }
-
   function copyableText(message) {
     if (message.role !== 'assistant') return message.text;
     const { text, choices } = ArtemioAnswerVoice.answerParts(message.text);
     return choices.length ? [text, ...choices.map((choice, index) => (index + 1) + '. ' + choice)].filter(Boolean).join('\n') : message.text;
+  }
+
+  const autosave = window.createArtemioAutosave({
+    status(label) {
+      $('memory-status').textContent = label ? t(label) : '';
+      $('memory-discard').hidden = label !== 'Changes not saved';
+    },
+  });
+
+  function editMemory() {
+    const target = destination;
+    if (!target) return;
+    const text = body.value;
+    const name = $('memory-name').value;
+    window.ArtemioControls.updateNoteLength(body, $('memory-count'), $('memory-limit'), $('memory-done'));
+    $('memory-error').textContent = '';
+    if ($('memory-done').disabled) {
+      autosave.cancel('memory');
+      $('memory-status').textContent = '';
+      $('memory-discard').hidden = false;
+      return;
+    }
+    autosave.schedule('memory', async () => {
+      // The first successful edit creates the record. Later edits reuse its ID.
+      const result = await act('save-memory', { ...target, name, text });
+      if (result.value?.createdMemoryId) target.id = result.value.createdMemoryId;
+      if (target === destination && body.value === text && $('memory-name').value === name) {
+        $('memory-error').textContent = result.ok ? '' : result.error;
+      }
+      return result.ok;
+    });
   }
 
   function openMemory(state, index) {
@@ -28,33 +55,24 @@ window.createArtemioChatMessages = function createChatMessages({
     $('memory-name').value = '';
     $('memory-error').textContent = '';
     body.value = selected || copyableText(state.session.messages[index]);
-    updateMemoryCounter();
     memory.showModal();
+    editMemory();
     body.focus();
   }
-  body.oninput = () => {
-    $('memory-error').textContent = '';
-    updateMemoryCounter();
+  body.oninput = $('memory-name').oninput = editMemory;
+  $('memory-discard').onclick = () => {
+    autosave.cancel('memory');
+    memory.close();
   };
-  $('memory-cancel').onclick = () => memory.close();
   memory.onclose = () => {
     destination = undefined;
     body.readOnly = $('memory-name').readOnly = false;
     body.value = $('memory-name').value = '';
   };
-  $('memory-form').onsubmit = async event => {
+  $('memory-form').onsubmit = memory.oncancel = async event => {
     event.preventDefault();
-    if (!destination || $('memory-save').disabled) return;
-    const target = destination;
-    body.readOnly = $('memory-name').readOnly = $('memory-save').disabled = true;
-    const result = await act('save-memory', { ...target, name: $('memory-name').value, text: body.value });
-    if (target !== destination) return;
-    if (result.ok) memory.close();
-    else {
-      body.readOnly = $('memory-name').readOnly = false;
-      $('memory-error').textContent = result.error;
-      updateMemoryCounter();
-    }
+    if (!destination || $('memory-done').disabled) return;
+    if (await autosave.flush('memory')) memory.close();
   };
   let displayedSession, messagesKey = '', popup;
 
@@ -66,6 +84,84 @@ window.createArtemioChatMessages = function createChatMessages({
 
   function messageImages(message) {
     return message?.images?.length ? message.images : message?.image ? [{ preview: message.image, source: 'screen' }] : [];
+  }
+
+  const picker = $('branch-picker');
+  const branchList = $('chat-branch');
+  const branchIcon = picker.querySelector('svg').outerHTML;
+  let branchKey;
+
+  function branchButton(message, index) {
+    if (getState()?.session?.incognito || message.transcriptQuote || (message.state && message.state !== 'completed')) return '';
+    const label = escape(t('Branch from here'));
+    return `<button type="button" class="message-branch" data-branch="${index}" title="${label}" aria-label="${label}">${branchIcon}</button>`;
+  }
+
+  function branchRow({ id, title, depth }, sessionId) {
+    const row = document.createElement('div');
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'open-branch';
+    open.title = title;
+    const indent = depth ? '\u00a0\u00a0'.repeat(Math.min(depth - 1, 8)) + '↳ ' : '';
+    open.innerHTML = `<span aria-hidden="true">${indent}</span><bdi>${escape(title)}</bdi>`;
+    if (id === sessionId) {
+      open.setAttribute('aria-current', 'true');
+      open.setAttribute('autofocus', '');
+    }
+    open.onclick = () => {
+      branchList.hidePopover();
+      if (id !== sessionId) return changeBranch('session', id);
+    };
+    row.append(open);
+    if (depth > 0) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'delete-branch';
+      remove.title = t('Delete branch');
+      remove.setAttribute('aria-label', remove.title + ' · ' + title);
+      remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></svg>';
+      remove.onclick = () => {
+        branchList.hidePopover();
+        return changeBranch('delete-branch', { sessionId, branchId: id });
+      };
+      row.append(remove);
+    }
+    return row;
+  }
+
+  function renderBranches({ session, branches = [], sessionSwitchLocked, compact }) {
+    container.classList.toggle('branch-locked', !!sessionSwitchLocked);
+    picker.hidden = branches.length < 2;
+    picker.disabled = !!sessionSwitchLocked;
+    const key = picker.hidden ? '' : JSON.stringify([session.id, branches, getLocale()]);
+    if (compact || picker.disabled || key !== branchKey) branchList.hidePopover?.();
+    if (key !== branchKey) {
+      branchKey = key;
+      branchList.replaceChildren(...branches.map(item => branchRow(item, session.id)));
+      const position = branches.findIndex(item => item.id === session.id) + 1;
+      $('branch-count').textContent = picker.hidden ? '' : position + ' / ' + branches.length;
+      window.ArtemioControls.labelButton(picker, picker.hidden ? t('Switch branch') : t('Switch branch') + ' · ' + ArtemioI18n.sessionTitle(t, session));
+    }
+    return branches.find(item => item.id === session.branch?.sessionId);
+  }
+
+  branchList.onbeforetoggle = event => picker.setAttribute('aria-expanded', String(event.newState === 'open'));
+  window.addEventListener('blur', () => branchList.hidePopover?.());
+  branchList.onkeydown = event => {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const rows = Array.from(branchList.children);
+    const index = rows.indexOf(event.target.parentElement);
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : (index + step + rows.length) % rows.length;
+    rows[next].firstElementChild.focus();
+  };
+
+  async function changeBranch(name, payload) {
+    if (getState().sessionSwitchLocked) return;
+    const result = await act(name, payload);
+    if (result.ok && result.value?.session) onBranchChange(result.value);
   }
 
   function answerVersionNav({ versionIndex, versionCount }, messageIndex) {
@@ -83,21 +179,64 @@ window.createArtemioChatMessages = function createChatMessages({
 
   function responseProvider(message, index) {
     const name = message.live ? 'GPT Live' : message.provider ? providerName(message.provider) : '';
-    const model = escape(message.model);
-    if (!Number.isFinite(message.responseTiming?.totalMs)) {
-      return name ? `<span class="response-provider" title="${model}">${escape(name)}</span>` : '';
+    const timed = Number.isFinite(message.responseTiming?.totalMs);
+    const { usage } = message;
+    if (!timed && !usage) {
+      return name ? `<span class="response-provider" title="${escape(message.model)}">${escape(name)}</span>` : '';
     }
     const id = `response-timing-${index}`;
-    const title = t('Response time');
-    const label = escape([name || message.model, title].filter(Boolean).join(' · '));
+    const title = [usage && t('Tokens and cost'), timed && t('Response time')].filter(Boolean).join(' · ');
+    const summary = usage && ArtemioI18n.usageSummary(getLocale(), usage);
+    const label = escape([name || message.model, summary, title].filter(Boolean).join(' · '));
+    const text = [name || message.model || title, summary].filter(Boolean).join(' · ');
     return `<button type="button" class="response-provider" popovertarget="${id}" data-timing="${index}"
         aria-label="${label}" title="${escape([message.model, title].filter(Boolean).join(' · '))}">
-        ${escape(name || message.model || title)}<svg aria-hidden="true" viewBox="0 0 12 12"><path d="m3 4.5 3 3 3-3"/></svg>
+        <span>${escape(text)}</span><svg aria-hidden="true" viewBox="0 0 12 12"><path d="m3 4.5 3 3 3-3"/></svg>
       </button>
       <div id="${id}" class="response-timing" popover="auto" role="group" aria-label="${label}"></div>`;
   }
 
-  function timingContent({ responseTiming: timing, model }, id) {
+  function usageContent(usage) {
+    const locale = getLocale();
+    const tokens = value => (usage.estimated ? '≈' : '') + value.toLocaleString(locale);
+    const { inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens } = usage;
+    const cost = Number.isFinite(usage.costUsd) ? ArtemioI18n.usageCost(locale, usage) : t('No price available');
+    const metric = (key, value, cache = false) => `<dt${cache ? ' class="usage-cache"' : ''}>${t(key)}</dt><dd>${escape(value)}</dd>`;
+    const breakdown = inputTokens === undefined ? '' : [
+      metric('Input tokens', tokens(inputTokens)),
+      cachedInputTokens && metric('From cache', tokens(cachedInputTokens), true),
+      cacheWriteTokens && metric('Written to cache', tokens(cacheWriteTokens), true),
+      metric('Output tokens', tokens(outputTokens)),
+    ].filter(Boolean).join('');
+    const explanation = [
+      usage.estimated && t('Artёmio estimated the token count.'),
+      inputTokens === undefined && t('The provider reported only the total token count.'),
+      (cachedInputTokens || cacheWriteTokens) && t('Cached tokens are included in the input.'),
+      Number.isFinite(usage.costUsd) && t(usage.costEstimated
+        ? 'Estimates use standard API rates. Your actual charges may differ, especially on a subscription.'
+        : 'Cost reported by the provider.'),
+    ].filter(Boolean).join(' ');
+    return `<div class="response-usage">
+        <dl>${metric('Total tokens', tokens(usage.totalTokens))}
+          ${metric(usage.costEstimated ? 'Estimated API cost' : 'API cost', cost)}</dl>
+        ${breakdown ? `<dl>${breakdown}</dl>` : ''}
+        ${explanation ? `<p>${explanation}</p>` : ''}
+        <details><summary>${t('How to read these numbers')}</summary>
+          <p>${t('Tokens measure how much data the model processes. Input includes the prompt and context. Output includes the reply.')}</p>
+        </details>
+      </div>`;
+  }
+
+  function responseDetails({ responseTiming, model, usage }, id) {
+    const title = t(usage ? 'Tokens and cost' : 'Response time');
+    return `<div class="timing-header"><strong>${title}</strong><span>${escape(model)}</span>
+        <button type="button" popovertarget="${id}" popovertargetaction="hide" aria-label="${t('Close')}">×</button></div>
+      ${usage ? usageContent(usage) : ''}
+      ${usage && responseTiming ? `<strong>${t('Response time')}</strong>` : ''}
+      ${responseTiming ? timingContent(responseTiming) : ''}`;
+  }
+
+  function timingContent(timing) {
     const duration = ms => t('{seconds} s', { seconds: ms / 1000 });
     const speech = Number.isFinite(timing.speechTotalMs);
     // Display measurements start with the request, even when the last utterance ended earlier.
@@ -121,9 +260,7 @@ window.createArtemioChatMessages = function createChatMessages({
       </table>`;
     const heading = t('When Artёmio received the answer');
     const review = timing.reviewMs ? t('Time spent on confirmation ({duration}) is excluded.', { duration: duration(timing.reviewMs) }) : '';
-    return `<div class="timing-header"><strong>${t('Response time')}</strong><span>${escape(model)}</span>
-        <button type="button" popovertarget="${id}" popovertargetaction="hide" aria-label="${t('Close')}">×</button></div>
-      ${display}
+    return `${display}
       ${review ? `<p>${review}</p>` : ''}
       ${measured ? `<details><summary>${heading}</summary>${received}</details>` : `<strong>${heading}</strong>${received}`}`;
   }
@@ -133,7 +270,7 @@ window.createArtemioChatMessages = function createChatMessages({
     if (message.text?.trim()) {
       const title = t('Copy response');
       buttons.push(`<button class="response-copy" data-copy="${index}" title="${title}" aria-label="${title}">${copyIcon}</button>`);
-      if (message.state === 'completed') {
+      if (message.state === 'completed' && !getState()?.session?.incognito) {
         const label = escape(t('Save to knowledge base…'));
         const icon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"/></svg>';
         buttons.push(`<button type="button" class="response-memory" data-remember="${index}" title="${label}" aria-label="${label}" aria-haspopup="dialog">${icon}</button>`);
@@ -144,6 +281,7 @@ window.createArtemioChatMessages = function createChatMessages({
       const icon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5ZM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg>';
       buttons.push(`<button type="button" class="response-speak" data-speak="${index}" title="${title}" aria-label="${title}">${icon}</button>`);
     }
+    buttons.push(branchButton(message, index));
     if (retry) {
       const title = t('Response actions');
       const id = 'response-actions-' + index;
@@ -190,12 +328,14 @@ window.createArtemioChatMessages = function createChatMessages({
     const heading = `<summary>${summary.join(' · ')}</summary>`;
     const folders = context.projectFolders?.length
       ? [t('Project folders'), ...context.projectFolders, ''].join('\n') + '\n' : '';
-    return `<details class="request-context">${heading}<pre>${escape(folders + (prompt || ''))}</pre></details>`;
+    const changes = ArtemioI18n.contextChanges(t, context);
+    const body = [changes, folders + (prompt || '')].filter(Boolean).join('\n\n');
+    return `<details class="request-context">${heading}<pre>${escape(body)}</pre></details>`;
   }
 
   function userMarkup(message, index, details, locale) {
     const { context } = message;
-    const output = [`<div class="text">${escape(chatMessageText(t, message))}</div>`];
+    const output = [`<div class="text">${escape(chatMessageText(t, message))}${branchButton(message, index)}</div>`];
     if (details && context) output.push(requestInfo(message, locale));
 
     const attachments = [];
@@ -215,7 +355,7 @@ window.createArtemioChatMessages = function createChatMessages({
 
     if (context?.knowledgeSources?.length) {
       const sources = context.knowledgeSources.map(({ id, name, number, memory }) => {
-        const label = t(memory ? '[{id}] {name} · note' : '[{id}] {name} · excerpt {number}', { id, name, number });
+        const label = memory && !name ? `[${id}] ${t('Profile memory')}` : t(memory ? '[{id}] {name} · note' : '[{id}] {name} · excerpt {number}', { id, name, number });
         return `<li>${escape(label)}</li>`;
       });
       const heading = `<summary>${t('Knowledge base sources')}</summary>`;
@@ -356,12 +496,17 @@ window.createArtemioChatMessages = function createChatMessages({
 
   function render(snapshot) {
     const { session, preferences, windows, linux } = snapshot;
-    if (memory.open && (destination?.sessionId !== session.id || destination.profileId !== snapshot.materialProfileId)) memory.close();
+    if (memory.open && (destination?.sessionId !== session.id || destination.profileId !== snapshot.materialProfileId)) {
+      // A bookmark belongs to the chat in which it was made.
+      autosave.cancel('memory');
+      memory.close();
+    }
     const { messages, id } = session;
     const locale = getLocale();
     const details = preferences?.showRequestDetails;
     const voice = !snapshot.live && Boolean(preferences?.speakAnswers) && !windows && !linux;
-    const key = JSON.stringify([id, messages, details, voice, !!snapshot.live, locale]);
+    const parent = renderBranches(snapshot);
+    const key = JSON.stringify([id, messages, details, voice, !!snapshot.live, locale, parent]);
     if (key === messagesKey) return;
     if (displayedSession !== id) {
       codeBlocks.close();
@@ -375,10 +520,21 @@ window.createArtemioChatMessages = function createChatMessages({
       const node = messageElement(index, item.role, index + 1 === messages.length);
       const assistant = item.role === 'assistant';
       const retry = assistant && !item.live && !snapshot.live && retryAllowed(session, index, lastTurn);
-      const fingerprint = JSON.stringify([item, details, retry, assistant && voice, locale]);
+      const origin = index === session.branch?.messageIndex && parent;
+      const fingerprint = JSON.stringify([item, details, retry, assistant && voice, locale, origin]);
       if (node.dataset.signature === fingerprint) continue;
+      node.querySelector(':scope > .branch-origin')?.remove();
       if (item.role === 'user') node.innerHTML = userMarkup(item, index, details, locale);
       else renderResponse(node, item, index, { retry, voice, locale, sessionId: id });
+      if (origin) {
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'branch-origin';
+        link.title = t('Open parent chat');
+        link.textContent = t('Branched from “{title}”', { title: origin.title });
+        link.onclick = () => changeBranch('session', origin.id);
+        node.append(link);
+      }
       node.dataset.signature = fingerprint;
     }
     while (messages.length < container.children.length) container.lastElementChild.remove();
@@ -392,6 +548,8 @@ window.createArtemioChatMessages = function createChatMessages({
   });
   container.onclick = async event => {
     const state = getState();
+    const branch = event.target.closest('#messages > .message.user > .text > [data-branch], #messages > .message.assistant > .response-actions > [data-branch]');
+    if (branch) return changeBranch('branch-chat', { sessionId: displayedSession, messageIndex: Number(branch.dataset.branch) });
     const remember = event.target.closest('#messages > .message.assistant > .response-actions > [data-remember]');
     if (remember) return openMemory(state, Number(remember.dataset.remember));
     const trigger = event.target.closest('#messages > .message.assistant > .response-actions > [data-timing], ' +
@@ -399,7 +557,7 @@ window.createArtemioChatMessages = function createChatMessages({
     if (trigger) {
       const target = trigger.nextElementSibling;
       if (trigger.hasAttribute('data-timing') && !target.hasChildNodes()) {
-        target.innerHTML = timingContent(state.session.messages[Number(trigger.dataset.timing)], target.id);
+        target.innerHTML = responseDetails(state.session.messages[Number(trigger.dataset.timing)], target.id);
       }
       target.onbeforetoggle = event => { popup = event.newState === 'open' ? target : undefined; };
       return;

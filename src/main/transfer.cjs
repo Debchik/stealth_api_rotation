@@ -1,10 +1,12 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { dialog, nativeImage, nativeTheme } = require('electron');
+const { dialog, nativeImage } = require('electron');
 const { UiError } = require('../shared/errors.cjs');
+const { memoryKey, memoryKeys } = require('../knowledge/profile-memory.cjs');
+const { createThemeTransfer } = require('./theme-transfer.cjs');
 const { copyRecord } = require('../prompts/overrides.cjs');
-const { check, exportData, readData, previewData, importPrompts, importMaterials, importChat, builtinIds } = require('./transfer-format.cjs');
+const { check, exportData, readData, previewData, importCustomThemes, importPrompts, importMaterials, importChats, builtinIds } = require('./transfer-format.cjs');
 
 const LIMIT = 128 * 1024 * 1024;
 const filters = [{ name: 'Artёmio JSON', extensions: ['json'] }];
@@ -56,7 +58,23 @@ function createTransfer({ dataDir }, parts) {
     }
   }
 
+  async function writeExport(filePath, text) {
+    const parent = await fs.realpath(path.dirname(filePath));
+    const relative = path.relative(await fs.realpath(dataDir), parent);
+    if (!(relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))) {
+      throw new UiError('Save the JSON file outside the Artёmio data folder.');
+    }
+    const temporary = path.join(parent, '.artemio-' + randomUUID() + '.tmp');
+    try {
+      await fs.writeFile(temporary, text, { flag: 'wx', mode: 0o600 });
+      await fs.rename(temporary, filePath);
+    } finally {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+    }
+  }
+
   async function exportFile({ scope, ids }) {
+    requireIdle();
     const profile = scope === 'profile';
     check(profile || (scope === 'history' && Array.isArray(ids)));
     const selected = new Set(profile ? [] : ids);
@@ -68,20 +86,19 @@ function createTransfer({ dataDir }, parts) {
     });
     if (canceled || !filePath) return false;
     requireIdle();
-    const parent = await fs.realpath(path.dirname(filePath));
-    const relative = path.relative(await fs.realpath(dataDir), parent);
-    if (!(relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))) {
-      throw new UiError('Save the JSON file outside the Artёmio data folder.');
-    }
     const documents = [];
     let used = 0;
     if (profile) {
-      for (const { id, profileId, name, memory, enabled } of knowledgeBase.list()) {
+      for (const { id, profileId, name, memory, automatic, enabled, folderPath } of knowledgeBase.list()) {
         if (materials.pendingKnowledgeRemovals.has(id)) continue;
         check(/^[0-9a-f-]{36}$/.test(id));
-        const bytes = await readFile(path.join(knowledgeBase.directory, id + '.json'), used);
-        used += bytes.length;
-        documents.push({ profileId, name, text: parseFile(bytes).text, memory, enabled });
+        const record = await knowledgeBase.read(id);
+        check(typeof record?.text === 'string');
+        // The extracted text is portable. Local paths, sync rules and vectors stay here.
+        const document = { profileId, name, text: record.text, memory, automatic, enabled, folderPath };
+        used += Buffer.byteLength(JSON.stringify(document));
+        checkSize(used);
+        documents.push(document);
       }
     }
     const sources = new Map();
@@ -112,17 +129,12 @@ function createTransfer({ dataDir }, parts) {
     }
     const text = JSON.stringify(data);
     checkSize(Buffer.byteLength(text));
-    const temporary = path.join(parent, '.artemio-' + randomUUID() + '.tmp');
-    try {
-      await fs.writeFile(temporary, text, { flag: 'wx', mode: 0o600 });
-      await fs.rename(temporary, filePath);
-    } finally {
-      await fs.rm(temporary, { force: true }).catch(() => {});
-    }
+    await writeExport(filePath, text);
     return true;
   }
 
   async function openFile(scope) {
+    requireIdle();
     check(scope === 'profile' || scope === 'history');
     pending = undefined;
     const { canceled, filePaths } = await dialog.showOpenDialog(parts.windows.dialogParent(), {
@@ -137,6 +149,7 @@ function createTransfer({ dataDir }, parts) {
   }
 
   async function importFile({ token, sections, chats, includeFiles }) {
+    requireIdle();
     if (!pending || pending.preview.token !== token) throw new UiError('Choose the JSON file again.');
     const { data, preview } = pending;
     check(Array.isArray(sections) && sections.every(key => preview.sections.includes(key)));
@@ -166,6 +179,7 @@ function createTransfer({ dataDir }, parts) {
     const modeIds = new Map(Array.from(builtinIds, id => [id, id]));
     const profileIds = new Map([['global', 'global']]);
     const next = copyRecord(settings.preferences, selected.has('settings') ? profile.settings : {});
+    if (selected.has('settings') && profile.settings.customThemes) importCustomThemes(next, settings.preferences.customThemes);
     const modes = selected.has('prompts') && importPrompts(profile.prompts, next, settings.modes, modeIds);
     const added = selected.has('materials') ? importMaterials(profile.materials, next, profileIds) : null;
     const oldReplies = attachments.quickReplyAttachments;
@@ -174,8 +188,7 @@ function createTransfer({ dataDir }, parts) {
       next.quickReplies = profile.replies.map(slot => slot.text);
       if (includeFiles && preview.repliesFiles) replies = profile.replies.map(slot => restoreFiles(slot.attachments));
     }
-    const imported = data.chats.filter((_, i) => indices.has(i))
-      .map(row => importChat(row, parts.sessions.sessionRecord, modeIds, profileIds, restoreFiles));
+    const imported = importChats(data.chats, indices, parts.sessions.sessionRecord, modeIds, profileIds, restoreFiles);
 
     const written = [], documents = [];
     const previousKeys = settings.preferences.shortcuts;
@@ -193,7 +206,13 @@ function createTransfer({ dataDir }, parts) {
         try { await handle.writeFile(image.bytes); }
         finally { await handle.close(); }
       }
+      const memories = added && memoryKeys(knowledgeBase);
       for (const doc of added?.documents || []) {
+        if (doc.memory) {
+          const key = memoryKey(doc.profileId, doc.text);
+          if (memories.has(key)) continue;
+          memories.add(key);
+        }
         documents.push(await knowledgeBase.add(doc.name, doc.text, doc.profileId, doc));
       }
       requireIdle();
@@ -217,7 +236,8 @@ function createTransfer({ dataDir }, parts) {
       }
       await Promise.allSettled([
         ...written.map(file => fs.rm(file, { force: true })),
-        ...documents.map(id => knowledgeBase.remove(id)),
+        // A running semantic index may have picked up these files before commit.
+        ...documents.map(id => parts.materials.removeKnowledgeDocument(id)),
       ]);
       parts.presentation.update();
       throw error;
@@ -228,7 +248,7 @@ function createTransfer({ dataDir }, parts) {
     }
     if (documents.length) materials.semanticIndex?.refresh();
     if (selected.has('settings')) {
-      nativeTheme.themeSource = next.theme;
+      parts.windows.applyTheme();
       if (!next.autoReply) parts.answers.clearAutoReply();
       parts.recording.state.audio?.setEngine?.(parts.recording.speechEngine(next), next.whisperLanguage);
       parts.recording.state.audioStatus = parts.recording.idleAudioStatus();
@@ -242,15 +262,20 @@ function createTransfer({ dataDir }, parts) {
     return parts.presentation.snapshot();
   }
 
+  const themes = createThemeTransfer(parts, { dialog, filters, writeExport });
   const exclusive = handler => async payload => {
-    if (busy) throw new UiError('A transfer is already in progress.');
-    requireIdle();
+    if (busy || parts.lifecycle.state.quitting) throw new UiError('A transfer is already in progress.');
     busy = true;
     try { return await handler(payload); }
     finally { busy = false; }
   };
   return {
+    isBusy: () => busy,
     actions: {
+      'export-themes': exclusive(themes.exportFile),
+      'preview-theme-import': exclusive(themes.preview),
+      'import-themes': exclusive(themes.importFile),
+      'cancel-theme-import': token => { if (!busy) themes.cancel(token); },
       'export-json': exclusive(exportFile),
       'preview-import': exclusive(openFile),
       'import-json': exclusive(importFile),

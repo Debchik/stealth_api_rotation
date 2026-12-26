@@ -42,14 +42,21 @@ def pdf_pages(file):
         raise ValueError('Could not open the PDF. Check that it is readable and unlocked.')
     for number, page in enumerate(document.pages, start=1):
         embedded = (page.extract_text() or '').strip()
-        if embedded:
+        # A scanned page can have a selectable page number but no body text.
+        if embedded and not (len(embedded) <= 5 and embedded.isdecimal()):
             yield embedded
             continue
-        raster = run_ocr_tool(
-            ['pdftoppm', '-f', str(number), '-l', str(number), '-scale-to', '2800', '-gray', str(file)],
-            'Install Poppler (pdftoppm) to recognize scanned PDFs.',
-        )
-        yield recognize('stdin', raster.stdout)
+        try:
+            raster = run_ocr_tool(
+                ['pdftoppm', '-f', str(number), '-l', str(number), '-scale-to', '2800', '-gray', str(file)],
+                'Install Poppler (pdftoppm) to recognize scanned PDFs.',
+            )
+            text = recognize('stdin', raster.stdout)
+        except ValueError:
+            if not embedded:
+                raise
+            text = embedded
+        yield text or embedded
 
 
 def read_document(file, knowledge):

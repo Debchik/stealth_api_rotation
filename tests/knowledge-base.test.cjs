@@ -23,8 +23,8 @@ test('semantic matches are retrieved without any shared keywords and reused afte
   await library.add('schedule.txt', 'Отделение принимает посетителей ежедневно.');
   assert.deepEqual(library.rank('Когда мне вернут деньги?'), []);
 
-  const createIndex = () => new SemanticIndex({ documents: library.documents, directory, onChange() {} });
-  const writer = createIndex();
+  const createIndex = ({ documents, store }) => new SemanticIndex({ documents, store, directory, onChange() {} });
+  const writer = createIndex(library);
   writer.embed = async ([text]) => {
     const vector = new Float32Array(DIMENSIONS);
     vector[text.includes('компенсация') ? 0 : 1] = 1;
@@ -32,10 +32,14 @@ test('semantic matches are retrieved without any shared keywords and reused afte
   };
   writer.refresh();
   await writer.indexing;
+  assert.equal((await library.store.vectorKeys()).size, 2);
   writer.close();
+  await library.close();
 
-  const reader = createIndex();
-  t.after(() => reader.close());
+  const reopened = new KnowledgeBase(path.join(directory, 'files'));
+  const reader = createIndex(reopened);
+  t.after(async () => { reader.close(); await reopened.close(); });
+  assert.equal(await reopened.load(), 0);
   reader.embed = async (_texts, query) => {
     assert.ok(query, 'cached passages should not be embedded again');
     const vector = new Float32Array(DIMENSIONS);
@@ -44,12 +48,26 @@ test('semantic matches are retrieved without any shared keywords and reused afte
   };
   reader.refresh();
   await reader.indexing;
-  const [match] = await retrieveKnowledge(library, reader, 'Когда мне вернут деньги?');
+  const [match] = await retrieveKnowledge(reopened, reader, 'Когда мне вернут деньги?');
   assert.equal(match.name, 'policy.txt');
-  const [{ id }] = library.list();
-  await library.remove(id);
+  const [{ id }] = reopened.list();
+  await reopened.remove(id);
   await reader.remove(id);
-  assert.deepEqual(await retrieveKnowledge(library, reader, 'Когда мне вернут деньги?'), []);
+  assert.deepEqual(await retrieveKnowledge(reopened, reader, 'Когда мне вернут деньги?'), []);
+});
+
+test('standalone C and R language names can start retrieval without admitting other single-letter queries', async () => {
+  const library = new KnowledgeBase('unused');
+  library.indexDocument('c', 'systems.md', 'C is a systems programming language.', 'work');
+  library.indexDocument('r', 'stats.md', 'R supports statistical analysis.', 'work');
+  library.indexDocument('noise', 'other.md', 'I use C++ and C# with RTree and CBuffer. c, r и с.', 'work');
+  const queries = [];
+  const semantic = { search: async query => { queries.push(query); return []; } };
+  const find = async query => (await retrieveKnowledge(library, semantic, query, null, 'work')).map(hit => hit.name);
+  assert.deepEqual(await find('Что такое C?'), ['systems.md']);
+  assert.deepEqual(await find('What is R?'), ['stats.md']);
+  for (const query of ['с', 'С', 'I', 'c', 'r', 'A', '2']) assert.deepEqual(await find(query), [], query);
+  assert.deepEqual(queries, ['Что такое C?', 'What is R?']);
 });
 
 test('a file and a note with the same title and content use the same text in both indexes', async t => {
@@ -197,24 +215,25 @@ test('a file can leave and rejoin search without reimporting, reindexing or chan
   const toggle = enabled => h.run(`action('set-knowledge-enabled', ${JSON.stringify({ id, profileId: 'global', enabled })})`);
   const before = library.search(query);
   assert.match(before[0].text, /42 credits/);
-  const saved = path.join(dataDir, 'knowledge', id + '.json');
-  const original = JSON.parse(await fs.readFile(saved, 'utf8'));
+  const original = await library.read(id);
+  assert.equal(original.text, text.trim());
   await fs.rm(source);
   const snapshot = await toggle(false);
   assert.equal(snapshot.knowledgeDocuments[0].enabled, false);
   assert.equal(snapshot.knowledgeDocuments[0].memory, undefined);
   assert.equal(snapshot.knowledgeDocuments[0].text, undefined);
-  assert.deepEqual(JSON.parse(await fs.readFile(saved, 'utf8')), { ...original, enabled: false });
+  assert.deepEqual(await library.read(id), { ...original, enabled: false });
   assert.equal(library.documents.get(id).chunks, chunks);
   assert.deepEqual(library.search(query), []);
-  const reopened = new KnowledgeBase(path.dirname(saved));
+  const reopened = new KnowledgeBase(path.join(dataDir, 'knowledge'));
+  t.after(() => reopened.close());
   assert.equal(await reopened.load(), 0);
   assert.equal(reopened.list()[0].enabled, false);
   assert.deepEqual(reopened.search(query), []);
   await toggle(true);
   assert.equal(library.documents.get(id).chunks, chunks);
   assert.deepEqual(library.search(query), before);
-  assert.deepEqual(JSON.parse(await fs.readFile(saved, 'utf8')), original);
+  assert.deepEqual(await library.read(id), original);
 });
 
 test('legacy files are enabled and invalid or failed writes leave the current selection intact', async t => {
@@ -227,8 +246,9 @@ test('legacy files are enabled and invalid or failed writes leave the current se
   assert.equal(library.list()[0].enabled, true);
   await assert.rejects(library.setEnabled(id, false, 'team'), /not found/);
   await assert.rejects(library.setEnabled(id, 'false', 'global'), /Invalid/);
-  await fs.rm(file);
-  await assert.rejects(library.setEnabled(id, false, 'global'), { code: 'ENOENT' });
+  // SQLite owns migrated records. A failed patch must leave the live selection alone.
+  await library.close();
+  await assert.rejects(library.setEnabled(id, false, 'global'), /closed/);
   assert.equal(library.list()[0].enabled, true);
   assert.equal(library.search('Velvet').length, 1);
 });
@@ -285,10 +305,7 @@ test('a chat profile scopes notes and knowledge, and old files and new chats use
   await fs.mkdir(libraryDir);
   await fs.writeFile(path.join(libraryDir, 'a5469d52-c107-4f16-8693-79608191d7ce.json'),
     JSON.stringify({ name: 'legacy.md', text: 'Velvet subscriptions cost 19 credits.' }));
-  const h = harness({
-    dataDir,
-    fileSystem: { writeFile: fs.writeFile, rename: fs.rename, readFile: fs.readFile },
-  });
+  const h = harness({ dataDir, fileSystem: { readFile: fs.readFile } });
   assert.equal(await h.run('knowledgeBase.load()'), 0);
   h.run("contextItems=[{name:'Global note',text:'Global background',enabled:true}];");
   const { createdMaterialProfileId: id } = await h.run("action('save-material-profile',{name:'Interview'})");
@@ -329,7 +346,7 @@ test('a chat profile scopes notes and knowledge, and old files and new chats use
 
 test('deleting a profile saves the Global fallback and removes only its local materials', async t => {
   const dataDir = await temporaryDirectory(t);
-  const h = harness({ dataDir, fileSystem: { writeFile: fs.writeFile, rename: fs.rename, readFile: fs.readFile } });
+  const h = harness({ dataDir });
   const { createdMaterialProfileId: id } = await h.run("action('save-material-profile', {name:'Interview'})");
   h.run(`
     const profileId = ${JSON.stringify(id)};
@@ -346,14 +363,15 @@ test('deleting a profile saves the Global fallback and removes only its local ma
   await fs.writeFile(original, 'Original file');
   await h.run("knowledgeBase.add('global.md', 'Global reference')");
   await h.run("knowledgeBase.add('interview.md', 'Interview reference', profileId)");
-  const documentId = h.run("knowledgeBase.list().find(doc => doc.profileId === profileId).id");
-  const cacheDir = path.join(dataDir, 'knowledge', 'semantic', 'vectors');
-  await fs.mkdir(cacheDir, { recursive: true });
-  const vectors = path.join(cacheDir, `${documentId}.bin`);
-  await fs.writeFile(vectors, 'cached vectors');
-  h.run(`
-    semanticIndex = new SemanticIndex({ documents: knowledgeBase.documents, directory: path.join(dataDir, 'knowledge', 'semantic'), onChange() {} });
-  `);
+  const library = h.run('knowledgeBase');
+  const index = h.run(`semanticIndex = new SemanticIndex({
+    documents: knowledgeBase.documents, store: knowledgeBase.store, directory: path.join(dataDir, 'knowledge', 'semantic'), onChange() {}
+  })`);
+  t.after(async () => { index.close(); await library.close(); });
+  index.embed = async texts => new Float32Array(texts.length * DIMENSIONS).fill(1 / Math.sqrt(DIMENSIONS));
+  await index.indexAll();
+  const globalId = library.list().find(doc => doc.profileId === 'global').id;
+  assert.equal((await library.store.vectorKeys()).size, 2);
   h.electron.dialog.showMessageBox = async () => ({ response: 1 });
   await assert.rejects(h.run("action('delete-material-profile', 'global')"), /cannot be deleted/);
   const result = await h.run("action('delete-material-profile', profileId)");
@@ -362,7 +380,7 @@ test('deleting a profile saves the Global fallback and removes only its local ma
   assert.deepEqual(Array.from(result.contextItems, item => item.id), ['legacy']);
   assert.deepEqual(Array.from(result.knowledgeDocuments, doc => doc.name), ['global.md']);
   assert.equal(await fs.readFile(original, 'utf8'), 'Original file');
-  await assert.rejects(fs.stat(vectors), { code: 'ENOENT' });
+  assert.deepEqual([...(await library.store.vectorKeys()).keys()], [globalId]);
 
   await h.run('clearTimeout(saveTimer); writeState();');
   const restored = await h.run('historyStore.load({ applicationAudio: false })');
@@ -371,41 +389,33 @@ test('deleting a profile saves the Global fallback and removes only its local ma
   assert.deepEqual(restored.sessions.map(chat => chat.materialProfileId), ['global', 'global']);
   assert.equal(restored.sessions[1].messages[0].text, 'Keep my chat');
   const reopened = new KnowledgeBase(path.join(dataDir, 'knowledge'));
+  t.after(() => reopened.close());
   assert.equal(await reopened.load(), 0);
   assert.deepEqual(reopened.list().map(doc => doc.name), ['global.md']);
+  assert.deepEqual([...(await reopened.store.vectorKeys()).keys()], [globalId]);
 });
 
 test('failed profile saves preserve materials and interrupted file cleanup can resume', async t => {
   const dataDir = await temporaryDirectory(t);
-  let canWrite = true;
-  const h = harness({
-    dataDir,
-    fileSystem: {
-      writeFile: (...args) => {
-        if (!canWrite) throw new Error('disk full');
-        return fs.writeFile(...args);
-      },
-      rename: fs.rename, readFile: fs.readFile,
-    },
-  });
+  const h = harness({ dataDir });
   const { createdMaterialProfileId: id } = await h.run("action('save-material-profile', {name:'Project'})");
   h.run(`const profileId = ${JSON.stringify(id)}; active().materialProfileId = profileId;`);
   await h.run("action('add-context-text', {profileId, text:'Keep on failure'})");
   await h.run("knowledgeBase.add('project.md', 'Project reference', profileId)");
   h.electron.dialog.showMessageBox = async () => ({ response: 1 });
-  canWrite = false;
+  const write = t.mock.method(h.historyStore, 'write', async () => { throw new Error('disk full'); });
   await assert.rejects(h.run("action('delete-material-profile', profileId)"), /Could not delete the materials profile/);
   assert.equal(h.run('snapshot().materialProfileId'), id);
   assert.equal(h.run('snapshot().contextItems.length'), 1);
   assert.equal(h.run('snapshot().knowledgeDocuments.length'), 1);
 
-  canWrite = true;
+  write.mock.restore();
   h.run("knowledgeBase.remove = async () => { throw new Error('locked file'); };");
   const result = await h.run("action('delete-material-profile', profileId)");
   assert.equal(result.knowledgeDocuments.length, 0);
   assert.equal(h.run('knowledgeBase.list().length'), 1);
   assert.match(result.problem, /retry when you reopen/);
-  const restarted = harness({ dataDir, fileSystem: { writeFile: fs.writeFile, rename: fs.rename, readFile: fs.readFile } });
+  const restarted = harness({ dataDir });
   await restarted.run(`(async () => {
     ({ pendingKnowledgeRemovals } = await historyStore.load({ applicationAudio: false }));
     await knowledgeBase.load();

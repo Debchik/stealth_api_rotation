@@ -28,7 +28,9 @@ static class Capture
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         try
         {
-            if (args is ["--devices"])
+            if (args is ["--window-text", var window, ..])
+                Emit(WindowText.Read(window, args.Contains("--selection"), args.Contains("--document")));
+            else if (args is ["--devices"])
             {
                 using var enumerator = new MMDeviceEnumerator();
                 var microphones = new List<object>();
@@ -119,7 +121,7 @@ static class Capture
             playback.StartRecording();
             playbackStarted = true;
             if (ended.Task.IsCompleted) await ended.Task;
-            Emit(new { type = "started", backend = "wasapi" });
+            Emit(new { type = "started", backend = "wasapi", micPreview = true });
             silence.Change(150, 150);
             // A pipe read can block synchronously on Windows. Device failure must still terminate the helper.
             var inputCommand = Task.Run(Console.ReadLine);
@@ -127,6 +129,7 @@ static class Capture
             {
                 string? command = await inputCommand;
                 if (command == null || command == "stop") break;
+                if (command == "mic-preview") me.Preview();
                 if (command.StartsWith("flush:", StringComparison.Ordinal))
                 {
                     me.Flush();
@@ -329,6 +332,16 @@ sealed class Segmenter(string source, string? directory, WaveFormat input, bool 
         if (silent >= silenceThreshold || audio.Length >= Rate * 2 * 16 ||
             (audio.Length >= Rate * 2 * 8 && silent >= Rate / 5)) Flush();
         if (silent >= silenceThreshold) SetSpeaking(false);
+    }
+
+    public void Preview()
+    {
+        lock (gate)
+        {
+            if (!microphone || voiced < minimumSpeech) return;
+            Capture.Emit(new { type = "mic-preview", at = started, speechEndedAt,
+                pcm = Convert.ToBase64String(audio.GetBuffer(), 0, (int)audio.Length) });
+        }
     }
 
     public void FlushIfIdle()

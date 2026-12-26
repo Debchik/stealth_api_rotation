@@ -34,3 +34,69 @@ button {
 [hidden] {
   display: none !important;
 }
+
+.model-download-error { overflow-wrap: anywhere; }
+
+#context-displays { padding-block: 8px; }
+#context-displays summary { cursor: pointer; font-weight: 500; line-height: 1.5; }
+#context-displays[open] summary { margin-bottom: 8px; }
+#context-displays .context-options span { overflow-wrap: anywhere; }
+#context-displays [role="status"] { margin-top: 6px; color: var(--muted); }
+#context-displays .context-history { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; margin: 10px 0 6px; }
+#context-displays .context-history output { font-variant-numeric: tabular-nums; }
+#context-displays input[type="range"] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); }
+#context-displays button { padding: 6px 0; color: var(--accent); }
+
+#capture-windows {
+  width: min(580px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 14px;
+  background: var(--popover, var(--bg));
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 12px 35px #0004;
+  -webkit-app-region: no-drag;
+}
+#capture-windows[open] {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px 6px;
+}
+#capture-windows::backdrop { background: rgb(0 0 0 / 45%); }
+#capture-windows h2 { margin: 0; font-size: 15px; }
+#capture-windows > button { padding: 6px 9px; color: var(--accent); }
+#capture-windows p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; }
+#capture-windows :is(p, .window-list):empty { display: none; }
+#capture-windows .window-list {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  max-height: calc(100vh - 156px);
+  gap: 8px;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#capture-windows .window-list button {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: center;
+  padding: 7px;
+  background: rgb(var(--ink) / 5%);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+#capture-windows button:is(:hover, :focus-visible) { background: rgb(var(--ink) / 11%); }
+#capture-windows button[aria-current] { border-color: var(--accent); }
+#capture-windows img { width: 100%; height: 96px; object-fit: contain; }
+#capture-windows span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 12px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}

@@ -21,6 +21,7 @@ function panelContext(window, overrides = {}) {
   return vm.createContext({
     window, document: window.document, console, setTimeout, clearTimeout,
     ArtemioI18n: require('../src/shared/i18n.js'),
+    ArtemioThemes: require('../src/shared/themes.js'),
     ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
     ...overrides,
   });
@@ -35,7 +36,7 @@ function mockExplanationDialog(document) {
 
 function loadPanelScripts(context) {
   context.NodeFilter = NodeFilter;
-  for (const script of ['../shared/controls.js', '../shared/file-icon-theme.js', '../shared/file-icons.js', 'chat-search.js', 'image-preview.js', 'quick-settings.js', 'audio-check-view.js', 'chat-viewport.js', 'code-block-controls.js', 'chat-messages.js', 'recording-view.js', 'assistant-wave.js', 'live.js', 'project-folders.js', 'note-sources.js', 'meeting-tracker.js', 'panel.js']) {
+  for (const script of ['../shared/appearance.js', '../shared/controls.js', '../shared/autosave.js', '../shared/capture-sources.js', '../shared/keyboard.js', '../shared/command-palette.js', '../shared/connection-info.js', '../shared/file-icon-theme.js', '../shared/file-icons.js', 'chat-search.js', 'image-preview.js', 'quick-settings.js', 'audio-check-view.js', 'chat-viewport.js', 'code-block-controls.js', 'chat-messages.js', 'recording-view.js', 'assistant-wave.js', 'live.js', 'project-folders.js', 'prompter-paste.js', 'prompter-speech.js', 'prompter-pages.js', 'teleprompter.js', 'note-sources.js', 'meeting-tracker.js', 'panel.js']) {
     const filename = require.resolve('../src/renderer/panel/' + script);
     vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
   }
@@ -191,6 +192,231 @@ function panelFixture({ compact = true, layout } = {}) {
   }
   return { actions, drafts, window, document, byId, find, run, field, context, submit, paint };
 }
+
+test('panel recovery restores both reading positions and focus mode without reopening a compact panel', async () => {
+  const { window, document } = panelDOM();
+  const saved = [];
+  let navigate;
+  Object.assign(window.artemio, {
+    onNavigate(handler) { navigate = handler; },
+    saveWorkspace(view) { saved.push(view); },
+    action: () => assert.fail('Restoring a view must not trigger a panel action'),
+  });
+  const context = panelContext(window);
+  loadPanelScripts(context);
+  context.view = scenario().snapshot();
+  vm.runInContext('render(view)', context);
+  const byId = id => document.getElementById(id);
+  byId('show-split').onclick();
+  byId('content').scrollTop = 543;
+  byId('transcript').scrollTop = 321;
+  byId('zen-toggle').onclick();
+  const workspace = saved.at(-1);
+  assert.equal(workspace.page, 'split');
+  byId('show-chat').onclick();
+  byId('zen-toggle').onclick();
+  byId('content').scrollTop = byId('transcript').scrollTop = 0;
+  await navigate({ workspace });
+  assert.ok(byId('panel-conversation').classList.contains('split'));
+  assert.ok(document.body.classList.contains('zen'));
+  assert.equal(byId('content').scrollTop, 543);
+  assert.equal(byId('transcript').scrollTop, 321);
+  vm.runInContext('render({ ...view, compact: true })', context);
+  await navigate({ workspace });
+  assert.ok(document.body.classList.contains('compact'));
+  assert.ok(!document.body.classList.contains('zen'));
+});
+
+test('message actions create separate branches and the picker returns to each saved draft', async () => {
+  const { window, byId, find, run, field, context } = panelFixture({ compact: false });
+  const main = scenario();
+  main.run("preferences.uiLocale = 'ru'; compact = false");
+  const original = main.chat();
+  original.title = 'Чат <пример>';
+  original.draft = 'Original draft';
+  original.messages.push({ role: 'user', text: 'Question' },
+    { role: 'assistant', state: 'completed', text: 'First answer' },
+    { role: 'user', text: 'Later question' }, { role: 'assistant', state: 'failed', text: 'Incomplete' });
+  window.artemio.action = async (name, payload) => ({ ok: true, value: await main.action(name, payload) });
+  window.artemio.saveDraft = draft => main.ipc.get('save-draft')({}, draft);
+  const picker = byId('branch-picker');
+  const list = byId('chat-branch');
+  list.hidePopover = () => {};
+  const render = () => {
+    context.view = main.snapshot();
+    run('render(view)');
+  };
+  const clickBranch = index => byId('messages').onclick({ target: find(`[data-branch="${index}"] svg`) });
+  render();
+  assert.ok(picker.hidden);
+  assert.equal(find('[data-branch="3"]'), null);
+  assert.equal(find('[data-branch="1"]').getAttribute('aria-label'), 'Создать ветку отсюда');
+  await clickBranch(1);
+  const child = main.chat();
+  assert.equal(byId('messages').children.length, 2);
+  assert.equal(field.value, '');
+  assert.equal(picker.hidden, false);
+  assert.equal(find('.open-branch[aria-current]').title, child.title);
+  assert.equal(list.children.length, 2);
+  assert.equal(list.firstElementChild.textContent, original.title);
+  assert.equal(find('.branch-origin').textContent, 'Ветка чата «Чат <пример>»');
+  field.value = 'Alternative draft';
+  field.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(child.draft, 'Alternative draft');
+  await find('.branch-origin').onclick();
+  await window.artemio.saveDraft({ sessionId: child.id, text: 'Late edit' });
+  assert.equal(original.draft, 'Original draft');
+  assert.equal(field.value, original.draft);
+  assert.equal(find('.branch-origin'), null);
+  assert.equal(byId('messages').children.length, 4);
+  await clickBranch(0);
+  assert.equal(byId('messages').children.length, 1);
+  assert.equal(list.children.length, 3);
+  assert.notEqual(main.chat().title, child.title);
+  await list.children[1].querySelector('.open-branch').onclick();
+  assert.equal(field.value, child.draft);
+  main.run('busy = true');
+  render();
+  assert.equal(picker.disabled, true);
+  await clickBranch(0);
+  assert.equal(main.chat(), child);
+  main.run('busy = false');
+  await main.action('new-incognito');
+  main.chat().messages.push({ role: 'user', text: 'Private question' });
+  render();
+  assert.equal(find('[data-branch]'), null);
+  assert.equal(list.children.length, 0);
+  assert.equal(await main.action('branch-chat', { sessionId: main.chat().id, messageIndex: 0 }), false);
+});
+
+test('the branch picker confirms the named chat and can delete an inactive or active branch without deleting the original', async () => {
+  const { window, byId, run, field, context } = panelFixture({ compact: false });
+  const main = scenario();
+  main.run("preferences.uiLocale = 'ru'; compact = false");
+  const original = main.chat();
+  original.draft = 'Original draft';
+  original.messages.push({ role: 'user', text: '2+2' });
+  for (let i = 0; i < 2; i++) {
+    await main.action('session', original.id);
+    await main.action('branch-chat', { sessionId: original.id, messageIndex: 0 });
+  }
+  const current = main.chat();
+  const list = byId('chat-branch');
+  list.hidePopover = () => {};
+  window.artemio.action = async (name, payload) => ({ ok: true, value: await main.action(name, payload) });
+  context.view = main.snapshot();
+  run('render(view)');
+  assert.equal(list.firstElementChild.querySelector('.delete-branch'), null);
+  const remove = list.querySelector('.delete-branch');
+  assert.equal(remove.title, 'Удалить ветку');
+  assert.equal(remove.getAttribute('aria-label'), 'Удалить ветку · Ветка 1 · 2+2');
+  let prompt;
+  main.electron.dialog.showMessageBox = async (_window, options) => {
+    prompt = options;
+    return { response: 0 };
+  };
+  await remove.onclick();
+  assert.equal(prompt.message, 'Удалить ветку «Ветка 1 · 2+2»?');
+  assert.equal(prompt.defaultId, prompt.cancelId);
+  assert.equal(main.chat(), current);
+  assert.equal(list.children.length, 3);
+  main.electron.dialog.showMessageBox = async () => ({ response: 1 });
+  await remove.onclick();
+  assert.equal(main.chat(), current);
+  assert.equal(byId('branch-count').textContent, '2 / 2');
+  await list.querySelector('.delete-branch').onclick();
+  assert.equal(main.chat(), original);
+  assert.equal(field.value, 'Original draft');
+  assert.equal(byId('branch-picker').hidden, true);
+  assert.equal(list.children.length, 0);
+});
+
+test('panel recovery waits for the initial chat before resuming Live and ignores a different session', async () => {
+  const { window, document } = panelDOM();
+  const initial = Promise.withResolvers();
+  const requests = [];
+  let command, navigate;
+  Object.assign(window.artemio, {
+    snapshot: () => initial.promise,
+    onCommand(handler) { command = handler; },
+    onNavigate(handler) { navigate = handler; },
+    async action(name, value) { requests.push([name, value]); return { ok: false }; },
+  });
+  loadPanelScripts(panelContext(window, { clearInterval }));
+  const view = scenario().snapshot();
+  const reading = navigate({ workspace: { page: 'transcript', top: 0, transcriptTop: 140 } });
+  const pending = command({ resumeLive: { sessionId: view.session.id, muted: true } });
+  assert.equal(requests.length, 0);
+  initial.resolve(view);
+  await Promise.all([reading, pending]);
+  assert.equal(document.getElementById('transcript').hidden, false);
+  await command({ resumeLive: { sessionId: 'stale' } });
+  assert.deepEqual(requests, [['live-begin', view.session.id]]);
+});
+
+test('a recovered muted Live call disables the microphone before adding it to WebRTC', async () => {
+  const { window } = panelDOM();
+  const view = scenario().snapshot();
+  const track = { enabled: true, stop() {} };
+  const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
+  let command, connected;
+  const enabled = [];
+  Object.assign(window.artemio, {
+    snapshot: async () => view,
+    onCommand(handler) { command = handler; },
+    async action(name, value) {
+      if (name === 'live-connected') connected = value;
+      return { ok: true, value: name === 'live-begin' ? 'call-id' : 'ok' };
+    },
+  });
+  loadPanelScripts(panelContext(window, {
+    navigator: { mediaDevices: { getUserMedia: async () => stream } },
+    Audio: class { pause() {} },
+    RTCPeerConnection: class {
+      addTrack(mic) { enabled.push(mic.enabled); }
+      createDataChannel() {}
+      createOffer() { return { sdp: 'test-offer' }; }
+      setLocalDescription() {}
+      setRemoteDescription() { this.connectionState = 'connected'; this.onconnectionstatechange(); }
+      close() {}
+    },
+    setInterval: () => 1, clearInterval,
+  }));
+  const request = { resumeLive: { sessionId: view.session.id, muted: true } };
+  await command(request);
+  await command(request);
+  assert.deepEqual(enabled, [false]);
+  assert.equal(connected.id, 'call-id');
+  assert.equal(connected.muted, true);
+});
+
+test('split view keeps the draft and transcript through focus, compact and Mini transitions', () => {
+  const { byId, context, run, field, document } = panelFixture({ compact: false });
+  context.view = { ...scenario().snapshot(), compact: false };
+  run('render(view)');
+  field.value = 'Draft';
+  byId('show-split').onclick();
+  byId('zen-toggle').onclick();
+  assert.equal(document.body.classList.contains('zen'), true);
+  run('showChat()');
+  assert.equal(byId('content').hidden, false);
+  assert.equal(byId('transcript').hidden, false);
+  assert.equal(byId('show-split').getAttribute('aria-pressed'), 'true');
+  run('render({ ...view, compact: true })');
+  assert.equal(document.body.classList.contains('zen'), false);
+  run('render(view)');
+  assert.equal(byId('panel-conversation').classList.contains('split'), true);
+  byId('zen-toggle').onclick();
+  run('render({ ...view, mini: true })');
+  assert.equal(document.body.classList.contains('zen'), false);
+  assert.equal(byId('transcript').hidden, true);
+  run('render(view)');
+  assert.equal(byId('transcript').hidden, false);
+  assert.equal(field.value, 'Draft');
+  byId('show-session').onclick();
+  assert.equal(byId('content').hidden, true);
+  assert.equal(byId('transcript').scrollTop, 0);
+});
 
 test('The panel forwards provider selection even when the current backend is offline', async () => {
   const { byId, actions, context, run } = panelFixture();
@@ -892,6 +1118,95 @@ test('The question anchors a new turn and later answer updates respect manual sc
   assert.equal(jump.hidden, true);
   run("showView('transcript')");
   assert.equal(jump.hidden, true);
+});
+
+test('returning to the latest reply from the transcript resets answer navigation', async () => {
+  const { ask, content, byId, find, paint, reply, render } = chatViewport('First question');
+  Object.assign(reply, { text: 'First answer', state: 'completed' });
+  find('.message.user').getBoundingClientRect = () => ({ top: 106 - content.scrollTop });
+  const latest = ask('Second question');
+  paint();
+  const previous = byId('previous-answer');
+  await previous.onclick();
+  latest.text = 'Second answer';
+  render();
+  paint();
+  assert.equal(content.scrollTop, 100);
+  assert.equal(byId('answer-count').textContent, '1 / 2');
+
+  find('[data-view="transcript"]').onclick();
+  find('[data-view="chat"]').onclick();
+  paint();
+  assert.equal(content.scrollTop, 100);
+  assert.equal(byId('answer-count').textContent, '1 / 2');
+  find('[data-view="chat"]').onclick();
+  paint();
+  assert.equal(content.scrollTop, 800);
+  assert.equal(byId('answer-count').textContent, '2 / 2');
+  assert.equal(previous.disabled, false);
+  assert.equal(byId('next-answer').disabled, true);
+  await previous.onclick();
+  assert.equal(content.scrollTop, 100);
+});
+
+test('panel recovery returns to the current script position without copying text into window settings', () => {
+  const { window, byId, run, context } = panelFixture({ compact: false });
+  let saved;
+  window.artemio.saveWorkspace = view => { saved = view; };
+  context.view = { ...scenario().snapshot(), compact: false };
+  context.view.session.teleprompter = { open: true, text: 'My speech' };
+  const script = byId('prompter-text');
+  Object.assign(script, { scrollTop: 0, scrollHeight: 500, clientHeight: 200 });
+  run('render(view)');
+  byId('prompter-larger').onclick();
+  byId('prompter-speed').value = '2';
+  script.scrollTop = 137;
+  run('saveWorkspace()');
+  assert.ok(!JSON.stringify(saved).includes('My speech'));
+  byId('prompter-smaller').onclick();
+  byId('prompter-speed').value = '1';
+  script.scrollTop = 0;
+  context.saved = saved;
+  run('restoreWorkspace(saved)');
+  assert.equal(script.scrollTop, 137);
+  assert.equal(script.style.fontSize, '20px');
+  assert.equal(byId('prompter-speed').value, '2');
+});
+
+test('teleprompter playback tracks elapsed time and stops on manual scroll, hide and end of text', () => {
+  const { byId, run, context } = panelFixture({ compact: false });
+  let paint;
+  context.requestAnimationFrame = callback => { paint = callback; return 1; };
+  context.cancelAnimationFrame = () => { paint = undefined; };
+  const text = byId('prompter-text');
+  const play = byId('prompter-play');
+  Object.assign(text, { scrollTop: 0, scrollHeight: 500, clientHeight: 200 });
+  byId('content').scrollTop = 73;
+  run("state.session = { id: 'one', teleprompter: { open: true, text: 'My speech' } }; teleprompter.render(state, 'chat')");
+  byId('prompter-speed').value = '0.5';
+  play.onclick();
+  for (let now = 0; now <= 500; now += 10) paint(now);
+  assert.equal(Math.round(text.scrollTop), 4);
+  byId('prompter-speed').value = '2';
+  paint(600);
+  assert.equal(Math.round(text.scrollTop), 7);
+  text.onwheel();
+  assert.equal(paint, undefined);
+  assert.equal(byId('content').scrollTop, 73);
+  play.onclick();
+  run("teleprompter.render(state, 'transcript')");
+  assert.equal(paint, undefined);
+  run("teleprompter.render(state, 'chat')");
+  assert.equal(paint, undefined);
+  text.scrollTop = 298;
+  play.onclick();
+  paint(0);
+  paint(100);
+  assert.equal(paint, undefined);
+  play.onclick();
+  assert.equal(text.scrollTop, 0);
+  byId('prompter-rewind').onclick();
+  assert.equal(paint, undefined);
 });
 
 test('An oversized prompt leaves its ending and the start of the response visible', () => {

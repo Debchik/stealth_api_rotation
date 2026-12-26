@@ -1,5 +1,9 @@
 window.createArtemioImagePreview = function createImagePreview({ $, act, imageName, isCompact }) {
   let imagePreview;
+  const content = $('preview-content');
+  content.tabIndex = 0;
+  content.setAttribute('role', 'region');
+  content.setAttribute('aria-labelledby', 'preview-title');
 
   function renderPreviewLens() {
     const picture = $('preview-image');
@@ -45,10 +49,32 @@ window.createArtemioImagePreview = function createImagePreview({ $, act, imageNa
     if (imagePreview) imagePreview.pointer = null;
     $('preview-lens').hidden = true;
   }
+  content.addEventListener('keydown', event => {
+    if (!imagePreview || event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.key === 'Enter' && !$('zoom-image').hidden) {
+      event.preventDefault();
+      if (!event.repeat) $('zoom-image').click();
+      return;
+    }
+    // At actual size the same keys scroll the image natively.
+    if (content.classList.contains('zoomed')) return;
+    const dx = Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft');
+    const dy = Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp');
+    if (!dx && !dy) return;
+    event.preventDefault();
+    const { left, top, width, height } = $('preview-image').getBoundingClientRect();
+    const move = (position, step, start, size) => Math.max(start, Math.min(start + size - 1, (position ?? start + size / 2) + step * 20));
+    imagePreview.pointer = {
+      clientX: move(imagePreview.pointer?.clientX, dx, left, width),
+      clientY: move(imagePreview.pointer?.clientY, dy, top, height),
+    };
+    renderPreviewLens();
+  });
+  content.addEventListener('blur', clearPreviewPointer);
   async function showImagePreview(image, index) {
     if(!image?.preview) return;
     const dialog=$('image-preview'), picture=$('preview-image');
-    const preview = { wasCompact: isCompact() };
+    const preview = { wasCompact: isCompact(), temporary: image.temporary && image.id };
     imagePreview=preview;
     $('preview-title').textContent=imageName(image,index);
     picture.src=image.preview;
@@ -71,7 +97,7 @@ window.createArtemioImagePreview = function createImagePreview({ $, act, imageNa
     clearPreviewPointer();
     $('image-preview').close();
     $('preview-image').removeAttribute('src');
-    $('preview-content').classList.remove('zoomed');
+    content.classList.remove('zoomed');
     $('zoom-image').setAttribute('aria-pressed','false');
     if(restoreCompact && wasCompact) void act('compact',true);
   }
@@ -82,18 +108,21 @@ window.createArtemioImagePreview = function createImagePreview({ $, act, imageNa
   $('preview-image').addEventListener('pointerleave', clearPreviewPointer);
   $('preview-image').addEventListener('pointercancel', clearPreviewPointer);
   $('preview-image').addEventListener('load', renderPreviewLens);
-  $('preview-content').addEventListener('scroll', renderPreviewLens);
+  content.addEventListener('scroll', renderPreviewLens);
   window.addEventListener('resize', renderPreviewLens);
   window.addEventListener('blur', clearPreviewPointer);
   $('close-image').onclick=()=>closeImagePreview();
   $('zoom-image').onclick=()=>{
-    const content=$('preview-content');
+    clearPreviewPointer();
     $('zoom-image').setAttribute('aria-pressed',String(content.classList.toggle('zoomed')));
     content.scrollTop=content.scrollLeft=0;
     renderPreviewLens();
   };
 
   return {
+    retainScreenPreview(images) {
+      if (imagePreview?.temporary && !images.some(image => image.id === imagePreview.temporary)) closeImagePreview();
+    },
     show: showImagePreview,
     close: closeImagePreview,
     get active() { return !!imagePreview; },

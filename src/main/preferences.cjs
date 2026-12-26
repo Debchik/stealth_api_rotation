@@ -1,3 +1,5 @@
+const { DEFAULT_HISTORY_SECONDS, historySeconds } = require('./screen-buffer.cjs');
+const { savedTarget } = require('./capture-target.cjs');
 const { digest } = require('../prompts/registry.cjs');
 const legacy = require('../prompts/legacy-defaults.json');
 const { SHARED_PROMPT_DEFAULTS } = require('../conversation/mode-presets.cjs');
@@ -5,6 +7,7 @@ const { QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { REPLY_PACES } = require('../conversation/reply-pace.cjs');
 const { PROVIDERS } = require('../providers/catalog.cjs');
 const { resolveLocale } = require('../shared/i18n.js');
+const { THEMES, isAccent, isTheme, normalizeCustomThemes } = require('../shared/themes.js');
 const { canonicalHome } = require('../providers/cli-paths.cjs');
 const { SUPPORTED_ENGINES, WHISPER_LANGUAGES } = require('../speech/speech-model.cjs');
 const { BROWSER_MICROPHONE_APPS } = require('../speech/browser-microphone.cjs');
@@ -27,6 +30,7 @@ function shortcutDefaults(apple) {
   commands.restoreInteraction = 'Control+Alt+Shift+T';
   commands.clickThrough = 'CommandOrControl+Shift+T';
   commands.findChat = 'CommandOrControl+F';
+  commands.commandPalette = 'CommandOrControl+K';
   bind(primary, { scrollUp: 'Up', scrollDown: 'Down' });
   bind(shifted, { sessionToggle: 'S', hideWindows: 'H', moveLeft: 'Left', moveRight: 'Right' });
   for (let slot = 1; slot <= QUICK_REPLY_PROMPTS.length; slot++) {
@@ -38,17 +42,19 @@ function shortcutDefaults(apple) {
 }
 
 const DEFAULT_SHORTCUTS = shortcutDefaults(macOS);
-const THEMES = ['system', 'light', 'dark'];
 const DEFAULT_THEME = 'dark';
+const WINDOWS_BACKDROPS = ['none', 'mica', 'tabbed', 'acrylic'];
 function defaultPreferences() {
   return {
     autoUpdates: true, previewRequests: false, conversationVersion: 2, speechToText: 'gigaam', whisperLanguage: 'auto', microphoneBrowser: '', screenUse: false, transcribeMode: false, smart: false,
-    language: 'Auto', uiLocale: 'en', theme: DEFAULT_THEME, autoNotes: false, autoNotesVersion: 1, contentProtection: false, noFocusWhenPrivate: false,
-    permissionsOnboardingComplete: false, replyPace: 'off', liveVoice: '',
-    diarizationEngine: 'community-1', refineSpeakers: false,
+    language: 'Auto', uiLocale: 'en', theme: DEFAULT_THEME, customThemes: [], accentColor: '', autoNotes: false, autoNotesVersion: 1, contentProtection: false, noFocusWhenPrivate: false,
+    windowsBackdrop: 'none',
+    permissionsOnboardingComplete: false, replyPace: 'off', liveVoice: '', speechCompletion: false, speechCompletionRepair: true, speechCompletionQuestion: false,
+    hardwareAcceleration: true, diarizationEngine: 'community-1', refineSpeakers: false,
     ...SHARED_PROMPT_DEFAULTS,
     shortcutDefaultsVersion: SHORTCUT_DEFAULTS_VERSION, shortcuts: {...DEFAULT_SHORTCUTS},
-    autoReply: false, autoSuggestions: true, questionFilter: 'mode', micQuestions: false, questionContext: true, ignoreLogistics: true, questionSensitivity: 50, speakAnswers: false, speakFirstTwo: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', alwaysOnTop: true, interactiveButtons: true, panelOpacity: 100, answerFontSize: 14,
+    autoReply: false, autoSuggestions: true, questionFilter: 'mode', micQuestions: false, questionContext: true, ignoreLogistics: true, questionSensitivity: 50, speakAnswers: false, speakFirstTwo: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', screenshotTarget: null, contextDisplays: [], contextTarget: null,
+    screenHistorySeconds: DEFAULT_HISTORY_SECONDS, alwaysOnTop: true, interactiveButtons: true, panelOpacity: 100, answerFontSize: 14,
     quickReplies: [], codexProfileHome: '', codexProfiles: [], claudeProfileHome: '', claudeProfiles: [],
     antigravityProfileHome: '', antigravityProfiles: [], connectedProviders: [],
   };
@@ -103,8 +109,17 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
     shortcuts: mergeShortcuts(saved?.shortcuts, saved?.shortcutDefaultsVersion !== SHORTCUT_DEFAULTS_VERSION),
   };
   delete preferences.knowledgeBase;
+  preferences.screenHistorySeconds = historySeconds(saved?.screenHistorySeconds);
+  preferences.screenshotTarget = savedTarget(saved?.screenshotTarget);
+  preferences.contextTarget = savedTarget(saved?.contextTarget);
+  preferences.contextDisplays = !saved?.contextTarget && Array.isArray(saved?.contextDisplays)
+    ? [...new Set(saved.contextDisplays.filter(value => typeof value === 'string' && value))] : [];
   if (!DIARIZATION_ENGINES.includes(preferences.diarizationEngine)) preferences.diarizationEngine = defaults.diarizationEngine;
   preferences.diarization = saved?.diarization === true;
+  preferences.hardwareAcceleration = saved?.hardwareAcceleration !== false;
+  preferences.speechCompletion = saved?.speechCompletion === true;
+  preferences.speechCompletionRepair = saved?.speechCompletionRepair !== false;
+  preferences.speechCompletionQuestion = saved?.speechCompletionQuestion === true;
   preferences.refineSpeakers = saved?.refineSpeakers === true;
   if (!SUPPORTED_ENGINES.includes(preferences.speechToText)) preferences.speechToText = defaults.speechToText;
   if (!WHISPER_LANGUAGES.includes(preferences.whisperLanguage)) preferences.whisperLanguage = defaults.whisperLanguage;
@@ -119,7 +134,10 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
   preferences.autoSuggestions = preferences.autoSuggestions !== false;
   preferences.ignoreLogistics = preferences.ignoreLogistics !== false;
   if (!Number.isInteger(preferences.questionSensitivity) || preferences.questionSensitivity < 0 || preferences.questionSensitivity > 100) preferences.questionSensitivity = 50;
-  if (!THEMES.includes(preferences.theme)) preferences.theme = DEFAULT_THEME;
+  preferences.customThemes = normalizeCustomThemes(saved?.customThemes);
+  if (!isTheme(preferences.theme, preferences.customThemes)) preferences.theme = DEFAULT_THEME;
+  if (!isAccent(preferences.accentColor)) preferences.accentColor = defaults.accentColor;
+  if (!WINDOWS_BACKDROPS.includes(preferences.windowsBackdrop)) preferences.windowsBackdrop = defaults.windowsBackdrop;
   if (!REPLY_PACES.includes(preferences.replyPace)) preferences.replyPace = defaults.replyPace;
   if (saved?.conversationVersion !== 2) {
     preferences.screenUse = false;
@@ -142,4 +160,4 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
   return preferences;
 }
 
-module.exports = { defaultPreferences, restorePreferences, DEFAULT_SHORTCUTS, THEMES, DIARIZATION_ENGINES, shortcutKey, mergeShortcuts };
+module.exports = { defaultPreferences, restorePreferences, DEFAULT_SHORTCUTS, THEMES, WINDOWS_BACKDROPS, DIARIZATION_ENGINES, shortcutKey, mergeShortcuts };

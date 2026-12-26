@@ -4,6 +4,7 @@ const { sessionTitle, chatMessageText } = require('../shared/i18n.js');
 const { answerParts, validSuggestions } = require('../shared/answer-voice.js');
 
 const fold = text => text.toLowerCase().replace(/ё/g, 'е');
+const visibleNotes = text => text.replace(/[ \t]*\[\[T\d+\]\]/g, '');
 
 function excerpt(text, offset) {
   // Prefer a complete paragraph or word without pushing the match out of view.
@@ -18,20 +19,20 @@ function excerpt(text, offset) {
   return (start ? '…' : '') + snippet.trim().replace(/\s+/gu, ' ') + (text.length > end ? '…' : '');
 }
 
+function visibleAnswer(selected, value) {
+  // Parse before truncating so a snippet never cuts through a choice tag.
+  const { text, choices } = answerParts(value || '', selected.state === 'working');
+  const suggestions = validSuggestions(selected.suggestions) ? selected.suggestions : choices;
+  return [text, ...suggestions].filter(Boolean).join(' · ');
+}
+
 function* fields(session, ui) {
   for (const entry of session.transcript || []) yield ['speech', entry.text, entry];
-  if (session.notes) yield ['notes', session.notes.replace(/[ \t]*\[\[T\d+\]\]/g, '')];
+  if (session.notes) yield ['notes', visibleNotes(session.notes)];
   for (const message of session.messages) {
     const selected = selectedAnswer(message);
     const value = chatMessageText(ui, selected);
-    if (message.role !== 'assistant') {
-      yield ['chat', value];
-      continue;
-    }
-    // Parse before truncating so a snippet never cuts through a choice tag.
-    const { text, choices } = answerParts(value || '', selected.state === 'working');
-    const suggestions = validSuggestions(selected.suggestions) ? selected.suggestions : choices;
-    yield ['chat', [text, ...suggestions].filter(Boolean).join(' · ')];
+    yield ['chat', message.role === 'assistant' ? visibleAnswer(selected, value) : value];
   }
   yield ['title', sessionTitle(ui, session)];
 }
@@ -66,4 +67,4 @@ function searchMeetings(sessions, query, ui) {
   return result;
 }
 
-module.exports = { searchMeetings };
+module.exports = { searchMeetings, fold, visibleNotes, visibleAnswer };

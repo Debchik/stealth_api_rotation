@@ -57,6 +57,11 @@ function errorNotice(error, fallback = 'Something went wrong. Try again.') {
   }
 
   const code = error?.code ?? /^([A-Z][A-Z_\d]+):/.exec(message)?.[1];
+  if (code === 'ERR_SQLITE_ERROR') {
+    // SQLite extended result codes carry the primary result in the low byte.
+    const system = { 5: 'EBUSY', 6: 'EBUSY', 8: 'EROFS', 10: 'EIO', 13: 'ENOSPC' }[error.errcode & 255];
+    if (system) return textMessage(systemErrors[system]);
+  }
   if (Object.hasOwn(systemErrors, code)) return textMessage(systemErrors[code]);
   // Older history and some helpers only provide text, rather than an OS error code.
   if (/^(?:Could not save history: )?(?:ENOSPC:|Disk full\b|\[Errno 28\]|No space left on device\b|There is not enough space on the disk\b)/i.test(message)) {

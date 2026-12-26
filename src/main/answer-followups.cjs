@@ -113,7 +113,10 @@ function createAnswerFollowups(parts, ask) {
   }
 
   function automaticSpeechReady() {
-    return pauseElapsed && !speakingSources.size && !lifecycleState.quitting && settingsState.preferences.autoReply && recordingState.listening &&
+    // Only the active microphone completion can reserve this pause. A new
+    // speaker clears it, and explicit Send does not use this gate.
+    return pauseElapsed && !speakingSources.size && !parts.recording.speechCompletion?.holdingReply &&
+      !lifecycleState.quitting && settingsState.preferences.autoReply && recordingState.listening &&
       providersState.connected && !recordingState.audioBusy && !parts.recording.pendingAudio();
   }
 

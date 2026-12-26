@@ -26,7 +26,7 @@
 
 | Platform | Download |
 | --- | --- |
-| macOS 15+ · Apple silicon | [App ZIP]({{download}}/artemio-{{version}}-darwin-arm64.zip) |
+| macOS 15+ · Apple silicon | [DMG with CLI]({{download}}/artemio-{{version}}-darwin-arm64.dmg) · [App ZIP]({{download}}/artemio-{{version}}-darwin-arm64.zip) |
 | Windows 10/11 · x64 | [Installer]({{download}}/artemio-{{version}}-windows-x64-setup.exe) · [Portable ZIP]({{download}}/artemio-{{version}}-windows-x64.zip) |
 | Windows 10/11 · ARM64 | [Portable ZIP]({{download}}/artemio-{{version}}-windows-arm64.zip) |
 | Debian, Ubuntu and Mint | [x64 DEB]({{download}}/artemio_{{version}}_amd64.deb) · [ARM64 DEB]({{download}}/artemio_{{version}}_arm64.deb) |
@@ -35,6 +35,8 @@
 [Source ZIP]({{download}}/artemio-{{version}}-source.zip) · [SHA-256 checksums]({{download}}/SHA256SUMS)
 
 ### Before installing
+
+On macOS, run `Artёmio.pkg` from the DMG to install the app and make `artemio-cli` available in Terminal. The installer requires administrator access. The ZIP is available for manual installation.
 
 The macOS app is self-signed and has not been notarized by Apple. The Windows builds are unsigned. Your system may warn you or block the app on first launch. Artёmio checks GitHub Releases automatically and asks before downloading an update.
 

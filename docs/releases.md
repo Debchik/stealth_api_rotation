@@ -22,17 +22,19 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-A tag push always builds every platform. Both methods run the JavaScript and Swift tests. The draft includes eight packages, a source ZIP from the selected commit and a fresh `SHA256SUMS` for all nine files. Each reused package retains its original embedded source ZIP.
+A tag push always builds every platform. Both methods run the JavaScript and Swift tests. The draft includes nine packages, a source ZIP from the selected commit and a fresh `SHA256SUMS` for all ten files. Each reused package retains its original embedded source ZIP.
 
 | Platform | Assets |
 | --- | --- |
-| macOS | ZIP for Apple Silicon |
+| macOS | DMG installer and app ZIP for Apple Silicon |
 | Windows | x64 installer and portable ZIPs for x64 and ARM64 |
 | Linux | DEB and tar.gz for x64 and ARM64 |
 
 Both triggers fill in the [release notes template](release-notes.md). The workflow replaces `{{version}}` with the version number without the leading `v`, `{{repository}}` with the repository URL and `{{download}}` with the download URL prefix for that version. It inserts GitHub’s generated notes at `{{changelog}}` so the banner appears last, after **Full Changelog**. You can edit the draft before publishing. The download links become public when you publish the release.
 
-Review the ten attachments and the release notes in **Releases**. Click **Publish release** when ready. If an upload fails partway through, review and discard only the incomplete draft before rerunning the workflow. The workflow leaves existing releases untouched.
+Review the eleven attachments and the release notes in **Releases**. Click **Publish release** when ready. If an upload fails partway through, review and discard only the incomplete draft before rerunning the workflow. The workflow leaves existing releases untouched.
+
+Run `make dmg` to build the installer in `.build/package`. The package installs the app in `/Applications` and links `/usr/local/bin/artemio-cli` to its bundled launcher. A conflicting command stops installation. Set `ARTEMIO_MAC_INSTALLER_IDENTITY` to a Developer ID Installer identity to sign the PKG. The updater continues to use the ZIP.
 
 Each macOS build uses a fresh self-signed certificate without notarization. macOS may ask for permissions again after you replace the app. Windows builds are unsigned.
 

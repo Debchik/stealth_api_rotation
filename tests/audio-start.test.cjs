@@ -8,7 +8,7 @@ const { spawn } = require('node:child_process');
 const { AudioPipeline } = require('../src/speech/pipeline.cjs');
 const { BrowserMicrophone } = require('../src/speech/browser-microphone.cjs');
 
-const { audioFixture } = require('./helpers/audio-fixture.cjs');
+const { audioFixture, settled } = require('./helpers/audio-fixture.cjs');
 
 async function pipeline(t, options) {
   const { audio } = await audioFixture(t, options);
@@ -26,6 +26,48 @@ test('The start promise stays pending until the helper announces its stream', as
   assert.equal(events.at(-1), true);
   assert.equal(audio.listening, true);
 });
+test('stopping while a model loads prevents late capture and allows a fresh start', async t => {
+  const loading = Promise.withResolvers();
+  const model = Promise.withResolvers();
+  const { audio, events } = await audioFixture(t, {
+    prepareModel() {
+      loading.resolve();
+      return model.promise;
+    },
+  });
+  const starting = audio.start();
+  await loading.promise;
+  await audio.stop();
+  model.resolve('/cached/parakeet');
+  await assert.rejects(starting, /cancelled/i);
+  assert.equal(audio.listening, false);
+  assert.equal(audio.capture, undefined);
+  assert.ok(!events.listening.includes(true));
+  await audio.start();
+  assert.equal(audio.listening, true);
+});
+for (const [reason, expected] of [['cancellation', /cancelled/i], ['timeout', /timed out/i]]) {
+  test(`a late readiness message cannot enable listening after ${reason}`, async t => {
+    const { audio, events } = await audioFixture(t, {
+      helper: process.execPath,
+      captureLaunch: { args: ['-e', `
+        console.log('{"type":"status","message":"preparing"}\\n{"type":"started"}');
+        process.stdin.resume();
+      `, '--'] },
+    });
+    audio.prepare = async () => {};
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    audio.on('status', status => {
+      if (status !== 'preparing') return;
+      if (reason === 'cancellation') void audio.stop();
+      else t.mock.timers.tick(audio.startupTimeout);
+    });
+    await assert.rejects(audio.start(), expected);
+    await settled(() => !audio.capture);
+    assert.ok(!events.listening.includes(true));
+    assert.deepEqual(events.problem, []);
+  });
+}
 test('browser samples reach capture without opening the native microphone and disconnecting pauses recording', { timeout: 5000 }, async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'artemio-browser-test-'));
   const connected = Promise.withResolvers();
@@ -83,6 +125,30 @@ test('stopping a pending browser microphone connection cancels the launch', { ti
   microphone.stop();
   await starting;
 });
+for (const [reason, expected] of [['stop', /cancelled/i], ['crash', /capture stopped unexpectedly/i]]) {
+  test(`capture ${reason} while connecting the browser microphone rejects recording startup`, { timeout: 3000 }, async t => {
+    const connecting = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    const audio = await pipeline(t, { browserMicrophone: {
+      start() { connecting.resolve(); return pending.promise; },
+      stop() { pending.resolve(); },
+    } });
+    const ready = t.mock.fn();
+    audio.on('microphone-status', ready);
+    const starting = audio.start({ microphoneBrowser: 'com.google.Chrome' });
+    await connecting.promise;
+    assert.equal(audio.browserMicrophoneWaiting, true);
+    const rejected = assert.rejects(starting, expected);
+    if (reason === 'stop') await Promise.all([audio.stop(), rejected]);
+    else {
+      audio.capture.kill('SIGKILL');
+      await rejected;
+    }
+    assert.equal(audio.listening, false);
+    assert.equal(audio.browserMicrophoneWaiting, false);
+    assert.equal(ready.mock.callCount(), 0);
+  });
+}
 test('capture preserves independent microphone and computer speech activity', { timeout: 3000 }, async t => {
   const p = await pipeline(t);
   const activity = [];

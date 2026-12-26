@@ -1,41 +1,37 @@
 const $ = id => document.getElementById(id);
 const { bindActions, escapeHtml: escape, setOptions } = window.ArtemioControls;
 const { interfaceLocales, resolveLocale, renderMessage, translator, localizeDocument, modeName, sessionTitle, count, renderModelDownload, formatShortcut, reasoningEffortLabel } = ArtemioI18n;
-// Display order comes from the platform's shortcut preferences.
-const SHORTCUT_LABELS = {
-  // Window and session
-  sessionToggle: 'Start or end a session',
-  visibility: 'Show / hide Artёmio',
-  hideWindows: 'Hide / show all windows',
-  restoreInteraction: 'Restore panel interaction',
-  clickThrough: 'Click through answer text',
-  moveLeft: 'Move left',
-  moveRight: 'Move right',
-  moveUp: 'Move up',
-  moveDown: 'Move down',
-  // Input
-  focus: 'Type a question',
-  listen: 'Listen / pause',
-  screenshot: 'Queue screenshot',
-  assist: 'Send',
-  transcribeMode: 'Transcribe mode',
-  screenTranscript: 'Quick Assist',
-  // Conversation
-  new: 'New chat',
-  findChat: 'Find in chat',
-  previousAnswer: 'Previous reply',
-  nextAnswer: 'Next reply',
-  replayAnswer: 'Replay latest answer',
-  scrollUp: 'Scroll up',
-  scrollDown: 'Scroll down',
-};
+const { SHORTCUT_LABELS } = window.ArtemioKeyboard;
 let state, page = 'start';
 let quickReplyFilePending = false;
 let locale = 'en', t = translator(locale);
 const languageOptions = interfaceLocales.map(({ id, name }) => [id, name]);
+let languageLocale;
+let replyOptions, speechOptions;
+
+function renderLanguages(preferences) {
+  if (languageLocale !== locale) {
+    const names = new Intl.DisplayNames(locale, { type: 'language' });
+    replyOptions = [['Auto', t('Auto')], ['Interface', t('Same as interface')]];
+    speechOptions = [['auto', t('Auto')]];
+    for (const { id, responseLanguage, whisper } of interfaceLocales) {
+      const label = ArtemioI18n.hasMessage(responseLanguage) ? t(responseLanguage) : names.of(id);
+      replyOptions.push([responseLanguage, label]);
+      if (whisper) speechOptions.push([id, label]);
+    }
+    languageLocale = locale;
+  }
+  setOptions($('ui-locale'), languageOptions, locale);
+  setOptions($('language'), replyOptions, preferences.language || 'Auto');
+  setOptions($('whisper-language'), speechOptions, preferences.whisperLanguage || 'auto');
+}
 
 async function act(name, value) {
   if (name === 'dismiss-error') renderProblem('');
+  if (['start', 'export-json', 'import-json', 'ui-locale'].includes(name) && autosave.pending()) {
+    const saved = await autosave.flush();
+    if (!saved && (name === 'export-json' || name === 'import-json')) return { ok: false, error: t('Changes not saved') };
+  }
   try { return await window.artemio.action(name, value); }
   catch {
     const error = 'Could not reach Artёmio. Try again.';
@@ -58,20 +54,37 @@ const providerId = s => s.selectedProvider || 'codex';
 const providersFor = s => s?.providers || defaultProviders;
 const providerDetails = (s, id = providerId(s)) => providersFor(s).find(provider => provider.id === id);
 const providerName = id => t(providerDetails(state, id)?.name || id);
+const connectionInfo = window.createArtemioConnectionInfo({
+  $, act, t: (key, values) => t(key, values), providerName,
+  openSettings: () => showPage('account'),
+});
 const profileLocked = (s, busy) => !!(busy || s.connecting || s.capturing || s.audioBusy || s.listening || s.pendingAudio);
 let apiFormSignature;
 
 const number = n => Number(n || 0).toLocaleString(locale);
 const chars = n => count(locale, n, 'characters');
+const idleOnlyEditors = new Set(['mode', 'shared-prompts', 'shortcuts', 'quick-replies']);
+const autosave = window.createArtemioAutosave({
+  paused: key => idleOnlyEditors.has(key) && (state?.busy || state?.requesting),
+  status(label) {
+    const status = $('autosave-status');
+    status.hidden = !label;
+    status.classList.toggle('failed', label === 'Changes not saved');
+    const text = label ? t(label) : '';
+    if (status.textContent !== text) status.textContent = text;
+    if ($('theme-editor').open) $('theme-status').textContent = $('theme-form').dataset.edited ? text : '';
+  },
+});
+const appearanceView = window.createArtemioAppearanceView({ $, act, autosave, t: (key, values) => t(key, values) });
 const historyView = window.createArtemioHistoryView({
   $, act, escape, getLocale: () => locale, t: (key, values) => t(key, values), providerName, number, onChange: render,
 });
 const modeEditor = window.createArtemioModeEditor({
-  $, act, setOptions, modeName, t: (key, values) => t(key, values),
+  $, act, autosave, setOptions, modeName, t: (key, values) => t(key, values),
   getState: () => state, getLocale: () => locale, isVisible: () => page === 'modes', onChange: render,
 });
 const materialsView = window.createArtemioMaterialsView({
-  $, act, setOptions, escape, chars, t: (key, values) => t(key, values),
+  $, act, autosave, setOptions, escape, chars, t: (key, values) => t(key, values),
   getState: () => state, getLocale: () => locale, isVisible: () => page === 'materials', onChange: render,
 });
 const chatPicker = window.createArtemioChatPicker({
@@ -79,13 +92,30 @@ const chatPicker = window.createArtemioChatPicker({
   getLocale: () => locale, isVisible: () => page === 'start', onChange: render,
 });
 const settingsSearch = window.createSettingsSearch({ $, showSettings });
-function showPage(name) {
+const settingsSections = ['general', 'appearance', 'account', 'shortcuts', 'guide'];
+const dashboardMain = document.querySelector('main');
+let workspaceTimer;
+function saveWorkspace() {
+  if (!state || state.session?.incognito || state.permissionsOnboarding || page === 'permissions') return;
+  const section = page === 'settings' ? document.querySelector('[data-settings][aria-current]')?.dataset.settings : page;
+  window.artemio.saveWorkspace?.({ page: section, top: dashboardMain.scrollTop });
+}
+dashboardMain.addEventListener('scroll', () => {
+  if (!window.artemio.saveWorkspace || workspaceTimer) return;
+  workspaceTimer = setTimeout(() => { workspaceTimer = undefined; saveWorkspace(); }, 100);
+});
+const pageEntry = {
+  start: '#start', history: '#history-search', materials: '#materials-select', modes: '#mode-select',
+  settings: '[data-settings][aria-current]',
+};
+function showPage(name, focusPage = true, top = 0) {
   if (state?.permissionsOnboarding) return;
+  void autosave.flush();
   cancelShortcutRecording();
   if (name === 'provider-chats' && state?.apiConnection) name = 'account';
   const chooseProviderChat = name === 'provider-chats';
   if (chooseProviderChat) name = 'start';
-  const settingsPage = ['general','account','shortcuts','guide'].includes(name);
+  const settingsPage = settingsSections.includes(name);
   const section = settingsPage ? name : 'general';
   if (settingsPage) name = 'settings';
   if (name === 'materials') void act('reload-context');
@@ -94,11 +124,17 @@ function showPage(name) {
   if (chooseProviderChat) chatPicker.open();
   if (state) render(state);
   if (name === 'history' && state) historyView.refresh();
-  if (name === 'permissions') setupStep('access');
+  if (name === 'permissions') return setupStep('access');
+  dashboardMain.scrollTop = top;
+  saveWorkspace();
   if (chooseProviderChat) {
     $('provider-chats').scrollIntoView?.({ block: 'nearest' });
     const search = $('provider-chat-search');
     (search.disabled ? $('provider-chat-heading') : search).focus();
+  } else if (focusPage) {
+    const section = $('page-' + name);
+    const entry = section.querySelector(pageEntry[name]);
+    (entry && !entry.disabled ? entry : section.querySelector('h1'))?.focus({ preventScroll: true });
   }
 }
 function selectPage(name) {
@@ -118,6 +154,7 @@ function selectPage(name) {
   document.querySelector('main').scrollTop = 0;
 }
 function showSettings(section) {
+  void autosave.flush();
   if (section !== 'shortcuts') cancelShortcutRecording();
   for (const pane of document.querySelectorAll('[data-settings-page]')) pane.hidden=pane.dataset.settingsPage!==section;
   for (const tab of document.querySelectorAll('[data-settings]')) {
@@ -167,15 +204,28 @@ $('setup-model').onchange = () => {
 };
 $('setup-access').onclick = () => setupStep('access');
 $('setup-connection').onclick = $('permissions-next').onclick = () => setupStep('connection');
-window.ArtemioControls.bindNavigation($('setup-steps'));
 
 function render(s) {
   const wasOnboarding = state?.permissionsOnboarding;
+  const wasBusy = state?.busy || state?.requesting;
+  const previousLocale = locale;
   state = s;
   locale = resolveLocale(s.preferences?.uiLocale);
   t = translator(locale);
+  if (previousLocale !== locale) autosave.refresh();
+  if (wasBusy && !s.busy && !s.requesting) void autosave.flush();
   localizeDocument(document, locale);
+  window.ArtemioControls.renderHideWindowsButton(s);
+  appearanceView.render(s.preferences, locale);
+  $('system-backdrop').hidden = !s.supportsBackdrop;
+  $('windows-backdrop-row').hidden = !s.supportsBackdrop;
+  $('windows-backdrop').value = s.preferences.windowsBackdrop;
+  document.documentElement.toggleAttribute('data-windows-backdrop', !!s.backdropActive);
   const onboarding = !!s.permissionsOnboarding;
+  const commandKey = formatShortcut(s.preferences.shortcuts?.commandPalette, s);
+  $('dashboard-commands').hidden = onboarding;
+  $('dashboard-commands').title = [t('Command palette'), commandKey].filter(Boolean).join(' · ');
+  $('dashboard-commands').querySelector('kbd').textContent = commandKey;
   $('dashboard-layout').hidden = false;
   $('dashboard-layout').classList.toggle('onboarding', onboarding);
   $('dashboard-sidebar').hidden = onboarding;
@@ -210,9 +260,7 @@ function render(s) {
     if (key.textContent !== findKey) key.textContent = findKey;
   }
   const busy = s.busy || s.requesting;
-  const { status, connected } = s;
-  $('connection').textContent = status;
-  $('connection-dot').classList.toggle('ready', connected);
+  connectionInfo.render(s);
   renderModelDownload($('model-download'), s.speechModelDownload, locale);
   renderStart(s, busy);
   materialsView.render(s);
@@ -294,18 +342,23 @@ function renderStart(s, busy) {
   $('start-provider').disabled = busy || s.connecting || !configured.length;
   $('start-api-address').textContent = s.apiConnection?.baseURL || '';
   materialsView.renderStart(s);
-  const continuing = !!(target || s.session?.messages?.length || s.session?.transcript?.length || s.session?.notes ||
-    s.session?.agenda?.length || s.session?.codexProject || s.sessionRunning);
+  const incognito = !!s.session?.incognito;
+  const continuing = !!(incognito || target || s.session?.messages?.length || s.session?.transcript?.length || s.session?.notes || s.session?.agenda?.length || s.session?.codexProject || s.sessionRunning);
   $('start').className = continuing ? 'secondary' : 'primary';
-  $('start').querySelector('span').textContent = t(continuing ? 'Continue current chat' : 'New meeting');
-  const title = continuing ? sessionTitle(t, s.session) : '';
+  $('start').querySelector('span').textContent = t(incognito ? 'Continue incognito chat' : continuing ? 'Continue current chat' : 'New meeting');
+  $('start').title = incognito ? $('start-incognito').title : continuing ? t('Return to “{title}”', {title:sessionTitle(t, s.session)}) : '';
+  const title = continuing && !incognito ? sessionTitle(t, s.session) : '';
   const current = $('current-chat-title');
   current.hidden = !title;
   if (current.textContent !== title) current.textContent = current.title = title;
-  $('start').title = continuing ? t('Return to “{title}”', {title}) : '';
   const canClose = s.session && (continuing || s.sessions.some(chat => chat.id === s.session.id) || s.sessionRunning || s.listening || s.pendingAudio);
   const locked = busy || s.audioBusy;
+  $('start-incognito').hidden = incognito;
+  $('start-description').hidden = incognito;
+  $('start-incognito-info').hidden = !incognito;
+  $('start-incognito').disabled = !!(locked || s.sessionSwitchLocked);
   const closeButton = $('close-chat');
+  closeButton.textContent = t(incognito ? 'Close incognito chat' : 'Close current chat');
   closeButton.hidden = !canClose;
   closeButton.disabled = Boolean(locked || s.capturing || s.connecting);
   const newButton = $('start-new');
@@ -329,8 +382,7 @@ function renderProfiles(s, busy, id, provider) {
   const pinned = s[`${id}ProfilePinned`];
   const connected = s[`connected${provider}Profile`];
   const chosen = s[`${id}ProfileChoice`] ?? (pinned || s.preferences[`${id}ProfileHome`] || '');
-  const names = new Map(profiles.map(profile => [profile.home, profile.home === s[`default${provider}Home`]
-    ? t('Default profile') : profiles.some(p => p.home !== profile.home && p.name === profile.name) ? profile.home : profile.name]));
+  const names = connectionInfo.profileNames(s, id, provider);
   const options = [['', t('Automatic profile')], ...profiles.map(profile => [
     profile.home, profile.running || !profile.available
       ? t(profile.running ? '{name} · running' : '{name} · unavailable', {name:names.get(profile.home)})
@@ -439,8 +491,7 @@ function renderSettings(s, busy) {
   const id = providerId(s), claude = id === 'claude', provider = providerName(id);
   const antigravity = id === 'antigravity';
   const target = s.session?.[`${id}Target`];
-  setOptions($('ui-locale'), languageOptions, locale);
-  $('theme').value = p.theme || 'dark';
+  renderLanguages(p);
   const locked = profileLocked(s, busy);
   const api = s.apiConnection;
   const definition = providerDetails(s);
@@ -465,7 +516,7 @@ function renderSettings(s, busy) {
   const account = s.account || {};
   const details = [
     ['Connection', s.connecting ? t('Connecting…') : t(s.connected ? '{provider} connected' : '{provider} disconnected',{provider})],
-    ...(s.connected ? [['Sign-in method', t(({chatgpt:'ChatGPT',apiKey:'API key',api:'API key',oauth:'Subscription sign-in','claude.ai':'Subscription sign-in',bedrock:'Amazon Bedrock',local:'Without an API key',google:'Google account'})[account.type || s.connectionAuth] || 'Configured provider')]] : []),
+    ...(s.connected ? [['Sign-in method', connectionInfo.signInMethod(s)]] : []),
     ...(account.email ? [['Email',account.email]] : []),
     ...(account.planType ? [['Plan',account.planType]] : []),
   ];
@@ -541,7 +592,9 @@ function renderSettings(s, busy) {
   const engine = engines.includes(p.diarizationEngine) ? p.diarizationEngine : 'community-1';
   setOptions($('diarization-engine'), engines.map(key => [key, speakerModels[key][0]]), engine);
   $('diarization-engine').disabled = audioLocked || !!s.pendingAudio;
-  $('diarization-engine-help').textContent = t(speakerModels[engine][1]);
+  const speakerProvider = { coreml: 'Core ML', dml: 'DirectML', webgpu: 'WebGPU', cuda: 'CUDA', cpu: 'CPU' }[s.speakerProvider];
+  $('diarization-engine-help').textContent = t(speakerModels[engine][1]) +
+    (engine === 'community-1' && speakerProvider ? ' ' + t('Voice matching uses {provider}.', { provider: speakerProvider }) : '');
   $('auto-reply').checked = !!p.autoReply;
   $('question-filter').value = p.questionFilter || 'mode';
   $('mic-questions').checked = !!p.micQuestions;
@@ -551,6 +604,20 @@ function renderSettings(s, busy) {
   $('ignore-logistics').checked = p.ignoreLogistics !== false;
   $('question-sensitivity').value = p.questionSensitivity ?? 50;
   $('question-value').textContent = String(p.questionSensitivity ?? 50);
+  window.ArtemioCaptureSources.render($('screenshot-source'), s, 'screenshot', t, act);
+  window.ArtemioControls.renderScreenControls(s, t, act, 'row');
+  if (s.screenContext) $('screen-use').disabled = true;
+  $('screen-use-help').textContent = t(s.screenContext ? 'Selected monitors already provide context for typed questions.'
+    : 'Artёmio adds a screenshot to typed questions without attachments if the model accepts images.');
+  $('speech-completion').checked = !!p.speechCompletion;
+  $('speech-completion-audio').hidden = p.speechToText !== 'codex' || !!browser;
+  $('speech-completion-paused').hidden = !p.previewRequests;
+  $('speech-completion-repair').checked = p.speechCompletionRepair !== false;
+  $('speech-completion-repair').parentElement.hidden = $('speech-completion-repair-help').hidden = !p.speechCompletion;
+  $('speech-completion-repair').disabled = !!p.previewRequests;
+  $('speech-completion-question').checked = !!p.speechCompletionQuestion;
+  $('speech-completion-question').parentElement.hidden = $('speech-completion-question-help').hidden = !p.speechCompletion;
+  $('speech-completion-question').disabled = !!p.previewRequests;
   $('voice-output-settings').hidden = !!(s.windows || s.linux);
   if (!$('voice-output-settings').hidden) {
     $('voice-enabled').checked = !!p.speakAnswers;
@@ -568,19 +635,16 @@ function renderSettings(s, busy) {
   $('protection-warning').hidden = !!p.contentProtection || !!s.linux;
   $('content-protection').setAttribute('aria-describedby', $('protection-warning').hidden
     ? 'privacy-help' : 'protection-warning privacy-help');
-  const languageControl = $('language');
-  languageControl.disabled = busy;
-  languageControl.value = p.language || 'Auto';
+  $('language').disabled = busy;
   const speechEngine = browser ? 'gigaam' : p.speechToText || 'gigaam';
   const speechLocked = audioLocked || !!s.pendingAudio;
   $('speech-to-text').value = speechEngine;
   $('speech-to-text').disabled = speechLocked || !!browser;
   $('whisper-language-row').hidden = speechEngine !== 'whisper';
-  $('whisper-language').value = p.whisperLanguage || 'auto';
   $('whisper-language').disabled = speechLocked;
   $('speech-to-text-help').textContent = t(browser ? 'The browser microphone uses GigaAM. To choose another model, select “Use Artёmio microphone” below.' : {
     codex: 'Sends each speech segment to OpenAI through your Codex account. This undocumented service may stop working. If a request fails, Artёmio uses local Parakeet until you end this Listen session.',
-    whisper: 'Choose Russian for recordings mostly in Russian, or Auto for mixed languages. Whisper runs on this device after its first download.',
+    whisper: 'Choose the main language of the recording or Auto for mixed languages. Whisper runs on this device after its first download.',
     parakeet: 'Artёmio downloads Parakeet when it opens if the model is missing. Speech recognition runs on this device.',
     gigaam: 'GigaAM recognizes Russian and English on this device after a 242 MB download.',
   }[speechEngine]);
@@ -594,32 +658,52 @@ function renderSettings(s, busy) {
   localizeDocument(document, locale);
 }
 
+const apiEdits = new Map();
+let applyingApi;
+
+function renderApiEditError(pending) {
+  const failure = pending?.failure;
+  const error = $('api-edit-error');
+  error.hidden = $('api-discard').hidden = !failure;
+  error.textContent = !failure ? '' : failure.notice
+    ? renderMessage(t, failure.notice) : failure.error || t('Changes not saved');
+}
+
 function renderApiConnection(api, definition, locked) {
-  $('api-connection-form').hidden = !api;
-  const signature = api ? JSON.stringify([definition.id, api.baseURL, api.manualModel]) : '';
-  if (signature !== apiFormSignature) {
+  const form = $('api-connection-form');
+  form.hidden = !api;
+  const provider = api ? definition.id : '';
+  const changed = form.dataset.provider !== provider;
+  form.dataset.provider = provider;
+  const saved = api?.draft || api;
+  const pending = apiEdits.get(provider);
+  const edit = pending?.fields;
+  const signature = api ? JSON.stringify([provider, saved.baseURL, saved.manualModel]) : '';
+  if (changed || (!edit && signature !== apiFormSignature)) {
     apiFormSignature = signature;
-    $('api-base-url').value = api?.baseURL || '';
-    $('api-model-id').value = api?.manualModel || '';
-    $('api-key').value = '';
+    // Keep the cursor and the exact text while a user is still editing.
+    if (changed || document.activeElement !== $('api-base-url')) $('api-base-url').value = (edit || saved)?.baseURL || '';
+    if (changed || document.activeElement !== $('api-model-id')) $('api-model-id').value = (edit || saved)?.manualModel || '';
+    if (changed) $('api-key').value = edit?.apiKey || '';
   }
   if (!api) return;
+  renderApiEditError(pending);
   $('custom-api-help').hidden = definition.id !== 'custom';
   $('api-base-url').readOnly = !definition.editableURL;
   $('api-transport-help').hidden = !definition.editableURL;
   $('api-key-label').textContent = t(definition.requiresKey ? 'API key' : 'API key (optional)');
-  $('api-key-status').textContent = t(api.sessionOnly ? 'The key is available until you quit Artёmio.'
-    : api.hasKey ? 'An API key is saved. Enter a new key to replace it.' : '');
-  $('remove-api-key').hidden = !api.hasKey;
-  for (const id of ['api-base-url','api-key','api-model-id','save-api-connection','remove-api-key']) $(id).disabled = locked;
+  $('api-key-status').textContent = t(saved.sessionOnly ? 'The key is available until you quit Artёmio.'
+    : saved.hasKey ? 'An API key is saved. Enter a new key to replace it.' : '');
+  $('remove-api-key').hidden = !saved.hasKey && !api.hasKey;
+  for (const id of ['api-base-url','api-key','api-model-id','connect-api','remove-api-key','api-discard']) $(id).disabled = locked || applyingApi === provider;
+  if (provider === 'custom' && !$('api-base-url').value.trim()) $('api-key').disabled = true;
 }
 function renderQuickReplies(s, busy) {
   const defaults = s.quickReplyDefaults || [];
   const prompts = s.preferences.quickReplies || [];
   const fields = $('quick-reply-fields');
-  // Translating the placeholder text should not overwrite a draft.
-  const replyKey = JSON.stringify([defaults.length, prompts]);
-  if (fields.dataset.key !== replyKey) {
+  // Keep the focused input (including its caret and undo stack) across saves.
+  if (fields.children.length !== defaults.length) {
     fields.innerHTML = defaults.map((_, index) => `<div class="quick-reply" data-quick-reply-row="${index}">
       <label for="quick-reply-${index}"></label>
       <div class="quick-reply-input">
@@ -629,15 +713,16 @@ function renderQuickReplies(s, busy) {
       <ul class="quick-reply-files" hidden></ul>
       <p class="quick-reply-error hint" role="alert" hidden></p>
     </div>`).join('');
-    fields.dataset.key = replyKey;
-    $('replies-dirty').hidden = true;
   }
   const locked = busy || quickReplyFilePending;
   for (const row of fields.children) {
     const index = Number(row.dataset.quickReplyRow);
     const label = t('Quick reply {index}', {index:index+1});
     row.querySelector('label').textContent = label;
-    row.querySelector('input').placeholder = defaults[index];
+    const input = row.querySelector('input');
+    input.placeholder = defaults[index];
+    const value = prompts[index] ?? '';
+    if (!autosave.pending('quick-replies') && input.value.trim() !== value) input.value = value;
     const add = row.querySelector('[data-quick-reply-add]');
     add.textContent = t('Attach files…');
     add.setAttribute('aria-label', t('Attach files to quick reply {index}', {index:index+1}));
@@ -658,19 +743,20 @@ function renderQuickReplies(s, busy) {
     }
     for (const button of list.querySelectorAll('button')) button.disabled = locked;
   }
+  updateReplyStatus();
 }
 function showUnsaved(status, changed, field) {
   const appearing = status.hidden && changed;
   status.hidden = !changed;
   // The new sticky save row can cover the field at the bottom of the window.
-  if (appearing) field.scrollIntoView?.({ block: 'nearest' });
+  if (appearing) field?.scrollIntoView?.({ block: 'nearest' });
 }
-$('quick-reply-fields').oninput = event => {
+function updateReplyStatus(field) {
   const saved = state.preferences.quickReplies || [];
   const changed = Array.from($('quick-reply-fields').querySelectorAll('[data-quick-reply]'))
     .some(input => input.value.trim() !== (saved[input.dataset.quickReply] || ''));
-  showUnsaved($('replies-dirty'), changed, event.target);
-};
+  showUnsaved($('replies-dirty'), changed, field);
+}
 // Read and write the same property for every switch. Only audio processing
 // switches use the stricter lock while a recording is running.
 function bindSetting(id, field, property, action = 'preferences') {
@@ -692,6 +778,7 @@ const preferenceSwitches = [
   bindSwitch('no-focus', 'noFocusWhenPrivate'),
   bindSwitch('preview-requests', 'previewRequests'),
   bindSwitch('request-details', 'showRequestDetails'),
+  bindSwitch('hardware-acceleration', 'hardwareAcceleration'),
   bindSwitch('echo-suppression', 'echoSuppression', true),
   bindSwitch('diarization', 'diarization', true),
   bindSwitch('refine-speakers', 'refineSpeakers', true),
@@ -700,7 +787,9 @@ const preferenceSwitches = [
 function renderShortcuts(shortcuts) {
   const fields = $('shortcut-fields');
   const saved = JSON.stringify(shortcuts);
-  if (fields.dataset.key !== saved) {
+  let focusedShortcut;
+  if (!autosave.pending('shortcuts') && fields.dataset.key !== saved) {
+    focusedShortcut = document.activeElement?.dataset?.shortcut;
     cancelShortcutRecording();
     fields.innerHTML = Object.entries(shortcuts).map(([key, value]) => {
       const id = `shortcut-${escape(key)}`;
@@ -715,6 +804,7 @@ function renderShortcuts(shortcuts) {
       ? t('Quick reply {index}', {index:key.slice(10)})
       : t(SHORTCUT_LABELS[key] || key);
     renderShortcutButton(button);
+    if (key === focusedShortcut) button.focus();
   }
 }
 
@@ -756,11 +846,21 @@ $('shortcut-fields').addEventListener('click', async event => {
   renderShortcutButton(button);
   try {
     const value = await window.artemio.recordShortcut();
-    if (shortcutRecording === recording && typeof value === 'string') {
+    if (shortcutRecording === recording && typeof value === 'string' && value !== button.dataset.accelerator) {
       button.dataset.accelerator = value;
-      const changed = Array.from($('shortcut-fields').querySelectorAll('[data-shortcut]'))
-        .some(({ dataset }) => dataset.accelerator !== state.preferences.shortcuts[dataset.shortcut]);
-      showUnsaved($('shortcuts-dirty'), changed, button);
+      const shortcuts = Object.fromEntries([...document.querySelectorAll('[data-shortcut]')]
+        .map(({ dataset }) => [dataset.shortcut, dataset.accelerator]));
+      showUnsaved($('shortcuts-dirty'), true, button);
+      autosave.schedule('shortcuts', async () => {
+        const result = await act('preferences', { shortcuts });
+        if (result.ok) {
+          $('shortcuts-dirty').hidden = true;
+          $('shortcut-fields').dataset.key = JSON.stringify(shortcuts);
+          if (result.value) render(result.value);
+        }
+        return result.ok;
+      });
+      void autosave.flush('shortcuts');
     }
   } catch {
     renderProblem(t('Could not record the shortcut. Try again.'));
@@ -772,52 +872,75 @@ $('shortcut-fields').addEventListener('click', async event => {
   }
 });
 
-function navigateDashboard({ target }) {
+function navigateDashboard({ target, detail }) {
   const pageLink = target.closest('[data-page],[data-goto]');
   if (pageLink) {
     const { page, goto } = pageLink.dataset;
-    if (goto === 'materials' && pageLink.closest('#start-context-card')) materialsView.followChatProfile();
-    showPage(page || goto);
-    // Links inside a page can disappear on navigation. Give keyboard users
-    // a point of entry in the new page instead of returning to the title bar.
+    if (goto === 'materials' && pageLink.closest('#start-context-card')) materialsView.resetEditor();
+    // Links inside a page disappear on navigation. Keyboard activation also
+    // moves directly into the page, while a mouse can stay on the sidebar.
+    showPage(page || goto, !!goto || detail === 0);
     if (pageLink.dataset.section) {
       const section = $(pageLink.dataset.section);
       section.querySelector('h2').focus({ preventScroll: true });
       section.scrollIntoView?.({ block: 'start' });
-    } else if (goto && goto !== 'permissions' && goto !== 'provider-chats') {
-      document.querySelector('.page:not([hidden]) h1')?.focus({ preventScroll: true });
     }
   }
   const tab = target.closest('[data-settings]');
   if (!tab) return;
   showSettings(tab.dataset.settings);
   document.querySelector('main').scrollTop = 0;
+  saveWorkspace();
 }
 
 document.addEventListener('click', navigateDashboard);
-window.ArtemioControls.bindNavigation($('dashboard-sidebar'), true);
-window.ArtemioControls.bindNavigation(document.querySelector('.settings-tabs'));
-document.addEventListener('keydown', event => {
-  if (shortcutRecording || $('transfer-dialog').open || event.isComposing ||
-      !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
-      (event.code !== 'KeyF' && event.key?.toLowerCase() !== 'f')) return;
-  const search = document.querySelector('.page:not([hidden]) .search-field input, #page-start:not([hidden]) #provider-chats[open]:not([hidden]) #provider-chat-search');
-  if (!search || search.disabled) return;
-  event.preventDefault();
-  if (search === $('history-search')) document.querySelector('main').scrollTop = 0;
-  if (search === $('provider-chat-search')) search.scrollIntoView?.({ block: 'nearest' });
-  search.focus({ preventScroll: true });
-  search.select();
-  if (search === $('settings-search')) settingsSearch.browse();
+window.installArtemioDashboardNavigation({
+  $, t: (key, values) => t(key, values), getState: () => state, showPage, settingsSearch,
+  blocked: () => !!shortcutRecording || connectionInfo.open,
 });
 bindActions(act, {
+  'hide-windows': 'hide-windows',
   'check-updates': 'check-updates',
   'open-releases': 'open-releases',
-  'dashboard-menu': 'dashboard-menu',
   'dismiss-error': 'dismiss-error',
   'download-speech-model': 'download-speech-model',
   start: 'start',
 });
+
+$('windows-backdrop').onchange = () => act('windows-backdrop', $('windows-backdrop').value);
+const commandPalette = window.createArtemioCommandPalette({
+  t: key => t(key), getState: () => state, navigate: showPage,
+  commands() {
+    const commands = [
+      [state.session?.incognito ? 'Continue incognito chat' : $('start-new').hidden ? 'New meeting' : 'Continue current chat', () => $('start').click()],
+      ['Open widget', () => $('start-mini').click()],
+    ];
+    if (!$('start-new').hidden && !$('start-new').disabled) commands.push(['New meeting', () => $('start-new').click()]);
+    if (!$('start-incognito').hidden && !$('start-incognito').disabled) commands.push(['New incognito chat', () => $('start-incognito').click()]);
+    if (!$('project-chat').disabled) commands.push(['Continue project chat', () => $('project-chat').click()]);
+    if (!$('provider-chats').hidden) commands.push(['Continue in an existing chat', () => showPage('provider-chats')]);
+    commands.push(['Permissions', () => showPage('permissions')]);
+    commands.push(['Create theme', () => { showPage('appearance'); $('create-theme').click(); }]);
+    for (const [label, id] of [
+      ['New profile', 'new-material-profile'], ['Paste text…', 'add-text'],
+      ['Add note…', 'add-knowledge-note'], ['Add memory…', 'add-memory'],
+    ]) {
+      const button = $(id);
+      if ($(button.getAttribute('aria-controls')).hidden) commands.push([label, () => { showPage('materials'); button.click(); }]);
+    }
+    return commands;
+  },
+});
+$('dashboard-commands').onclick = commandPalette.open;
+window.artemio.onCommand?.(name => {
+  if (name === 'command-palette' && !shortcutRecording) commandPalette.open();
+});
+const dashboardMenu = $('dashboard-menu');
+dashboardMenu.onclick = () => {
+  // Keep the anchor under the dots even when the native menu opens to the left.
+  const { left, right, bottom } = dashboardMenu.getBoundingClientRect();
+  return act('dashboard-menu', { x: (left + right) / 2, y: bottom });
+};
 
 const startMode = $('start-mode');
 const startProvider = $('start-provider');
@@ -834,6 +957,8 @@ $('close-chat').onclick = async () => {
   }
 };
 $('start-new').onclick = () => act('start', { newChat: true });
+$('start-incognito').onclick = () => act('start', { incognito: true });
+$('start-mini').onclick = () => act('start', { mini: true });
 for (const provider of ['codex', 'claude', 'antigravity']) {
   for (const prefix of ['start', 'account']) {
     const select = $(`${prefix}-${provider}-profile`);
@@ -848,24 +973,86 @@ for (const provider of ['codex', 'claude', 'antigravity']) {
   }
 }
 const providerSelect = $('provider');
-providerSelect.onchange = () => act('provider', providerSelect.value);
-async function saveApiConnection(removeKey = false) {
-  if (!state?.apiConnection || $('save-api-connection').disabled) return;
-  const payload = removeKey ? { provider: providerId(state), removeKey } : {
-    provider: providerId(state), baseURL: $('api-base-url').value,
-    apiKey: $('api-key').value, manualModel: $('api-model-id').value,
+providerSelect.onchange = async () => {
+  const provider = providerSelect.value;
+  if (state?.apiConnection && !await autosave.flush('api:' + providerId(state))) {
+    providerSelect.value = providerId(state);
+    return;
+  }
+  return act('provider', provider);
+};
+function refreshApiForm() {
+  if (state) renderApiConnection(state.apiConnection, providerDetails(state), profileLocked(state, state.busy || state.requesting));
+}
+function queueApiSettings() {
+  if (!state?.apiConnection) return;
+  const provider = providerId(state);
+  const fields = {
+    provider, baseURL: $('api-base-url').value, manualModel: $('api-model-id').value, apiKey: $('api-key').value,
   };
+  const pending = { fields };
+  apiEdits.set(provider, pending);
+  renderApiEditError();
+  autosave.schedule('api:' + provider, async () => {
+    // A dismissed HTTP warning must not reopen on every blur or navigation.
+    if (pending.failure?.ok && applyingApi !== provider) return false;
+    const result = await act('save-api-settings', fields);
+    if (apiEdits.get(provider) !== pending) return true;
+    if (!result.ok || result.value === null) {
+      pending.failure = result;
+      if (providerId(state) === provider) renderApiEditError(pending);
+      return false;
+    }
+    apiEdits.delete(provider);
+    if (providerId(state) === provider) {
+      if (result.value) state = { ...state, apiConnection: result.value };
+      if (document.activeElement !== $('api-key')) $('api-key').value = '';
+      refreshApiForm();
+    }
+    return true;
+  });
+}
+$('api-discard').onclick = () => {
+  const provider = providerId(state);
+  if (!apiEdits.get(provider)?.failure) return;
+  autosave.cancel('api:' + provider);
+  apiEdits.delete(provider);
   $('api-key').value = '';
-  $('save-api-connection').disabled = $('remove-api-key').disabled = true;
+  apiFormSignature = undefined;
+  refreshApiForm();
+};
+$('api-model-id').oninput = $('api-key').oninput = queueApiSettings;
+$('api-key').onblur = () => {
+  if (!apiEdits.has(providerId(state))) $('api-key').value = '';
+};
+$('api-base-url').oninput = () => {
+  // Never carry a typed secret over to a different destination.
+  $('api-key').value = '';
+  if (providerId(state) === 'custom') $('api-key').disabled = !$('api-base-url').value.trim();
+  queueApiSettings();
+};
+async function applyApiConnection(removeKey = false) {
+  if (!state?.apiConnection || $('connect-api').disabled) return;
+  const provider = providerId(state);
+  applyingApi = provider;
+  refreshApiForm();
   try {
-    const result = await act('configure-api', payload);
+    if (removeKey && apiEdits.has(provider)) {
+      $('api-key').value = '';
+      queueApiSettings();
+    }
+    const saved = await autosave.flush('api:' + provider);
+    if ((!saved && !removeKey) || providerId(state) !== provider) return;
+    $('api-key').value = '';
+    const result = await act('configure-api', removeKey ? { provider, removeKey } : { provider });
     if (result.ok && result.value) render(result.value);
   } finally {
-    if (state) renderApiConnection(state.apiConnection, providerDetails(state), profileLocked(state, state.busy || state.requesting));
+    applyingApi = undefined;
+    refreshApiForm();
   }
 }
-$('api-connection-form').onsubmit = event => { event.preventDefault(); return saveApiConnection(); };
-$('remove-api-key').onclick = () => saveApiConnection(true);
+$('api-connection-form').onsubmit = event => { event.preventDefault(); return applyApiConnection(); };
+$('remove-api-key').onclick = () => applyApiConnection(true);
 window.ArtemioControls.bindSelections(act, 'answer-model', {
   'answer-model': 'model', 'answer-effort': 'effort', 'answer-speed': 'serviceTier',
 });
@@ -874,7 +1061,6 @@ $('ui-locale').onchange = async () => {
   const result = await act('ui-locale', $('ui-locale').value);
   if (result.ok && result.value) render(result.value);
 };
-$('theme').onchange = () => act('theme', $('theme').value);
 bindActions(act, {
   reconnect: 'connect',
   'open-provider-app': 'open-provider-app',
@@ -949,6 +1135,9 @@ $('question-sensitivity').oninput = () => { $('question-value').textContent = $(
 $('question-sensitivity').onchange = () => act('widget-preferences', { questionSensitivity: Number($('question-sensitivity').value) });
 bindSetting('auto-reply', 'autoReply', 'checked', 'widget-preferences');
 bindSetting('voice-first-two', 'speakFirstTwo', 'checked', 'widget-preferences');
+bindSetting('speech-completion', 'speechCompletion', 'checked', 'widget-preferences');
+bindSetting('speech-completion-repair', 'speechCompletionRepair', 'checked', 'widget-preferences');
+bindSetting('speech-completion-question', 'speechCompletionQuestion', 'checked', 'widget-preferences');
 bindSetting('voice-enabled', 'speakAnswers', 'checked', 'widget-preferences');
 bindSetting('voice-output', 'voiceOutput', 'value', 'widget-preferences');
 $('refresh-voice-outputs').onclick = loadSources;
@@ -957,23 +1146,27 @@ bindSetting('speech-to-text', 'speechToText', 'value');
 bindSetting('diarization-engine', 'diarizationEngine', 'value');
 bindSetting('whisper-language', 'whisperLanguage', 'value');
 
-$('save-shortcuts').onclick = () => {
-  cancelShortcutRecording();
-  const values = [];
-  for (const { dataset } of document.querySelectorAll('[data-shortcut]')) {
-    values.push([dataset.shortcut, dataset.accelerator]);
-  }
-  return act('preferences', { shortcuts: Object.fromEntries(values) });
-};
 $('reset-shortcuts').onclick = async () => {
   cancelShortcutRecording();
+  autosave.cancel('shortcuts');
+  await autosave.flush('shortcuts');
   const result=await act('reset-shortcuts');
   if(result.ok && result.value) {
     delete $('shortcut-fields').dataset.key;
     render(result.value);
   }
 };
-$('save-quick-replies').onclick = () => act('preferences',{quickReplies:[...document.querySelectorAll('[data-quick-reply]')].map(el=>el.value)});
+$('save-quick-replies').onclick = () => autosave.flush('quick-replies');
+$('save-shortcuts').onclick = () => autosave.flush('shortcuts');
+$('quick-reply-fields').oninput = event => {
+  updateReplyStatus(event?.target);
+  const quickReplies = [...document.querySelectorAll('[data-quick-reply]')].map(input => input.value);
+  autosave.schedule('quick-replies', async () => {
+    const result = await act('preferences', { quickReplies });
+    if (result.ok && result.value) render(result.value);
+    return result.ok;
+  });
+};
 $('quick-reply-fields').onclick = async event => {
   const button = event.target.closest('[data-quick-reply-add],[data-quick-reply-remove]');
   if (!button || button.disabled || quickReplyFilePending) return;
@@ -1001,8 +1194,15 @@ $('quick-reply-fields').onclick = async event => {
 };
 
 window.artemio.onNavigate?.(name => {
+  if (name?.workspace) {
+    const { page, top } = name.workspace;
+    if (settingsSections.includes(page) || ['start', 'history', 'materials', 'modes'].includes(page)) {
+      showPage(page, false, top);
+    }
+    return;
+  }
   if (name === 'materials') materialsView.resetEditor();
-  if (['provider-chats','general','account','shortcuts','guide'].includes(name) || document.getElementById(`page-${name}`)) showPage(name);
+  if (name === 'provider-chats' || settingsSections.includes(name) || document.getElementById(`page-${name}`)) showPage(name);
 });
 window.artemio.onState(render);
-window.artemio.snapshot().then(s => { if (s.modes) render(s); });
+window.artemio.snapshot().then(s => { if (!state && s.modes) render(s); });

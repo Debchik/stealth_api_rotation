@@ -13,11 +13,13 @@ const sources = [
   'MicrophoneCapture.swift',
   'MovementShortcuts.swift',
   'ProviderInstances.swift',
+  'ScreenContext.swift',
   'SpeechSegments.swift',
   'SystemAudioCapture.swift',
+  'WindowText.swift',
 ].map(file => `native/macos/${file}`);
 
-const frameworks = ['AppKit', 'AVFoundation', 'CoreAudio', 'PDFKit', 'Vision'];
+const frameworks = ['AppKit', 'ApplicationServices', 'AVFoundation', 'CoreAudio', 'PDFKit', 'ScreenCaptureKit', 'Vision'];
 
 function swiftCapture(args) {
   const compiler = ['swiftc', '-parse-as-library', '-swift-version', '5'];

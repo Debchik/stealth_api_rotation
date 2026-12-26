@@ -115,6 +115,16 @@ test('the review is scoped to the current session, fails closed and never holds 
   audio.close();
 });
 
+test('closing the audio pipeline waits for both native inference workers to exit', async () => {
+  const audio = new AudioPipeline({ directory: os.tmpdir(), helper: 'test' });
+  const live = audio.processingFor('community-1');
+  const review = audio.refinement = new MeetingRefinement(os.tmpdir(), 'meeting');
+  const exited = new Set();
+  for (const task of [live, review]) task.worker.once('exit', () => exited.add(task));
+  await audio.close();
+  assert.equal(exited.size, 2);
+});
+
 test('engine selection round-trips, respects platform and is locked while listening', async () => {
   const app = scenario({ platform: 'linux' });
   assert.equal(app.snapshot().preferences.diarizationEngine, 'community-1');

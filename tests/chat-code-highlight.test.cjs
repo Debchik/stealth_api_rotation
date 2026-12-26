@@ -106,11 +106,7 @@ test('original and regenerated blocks highlight by language even in chats with o
 });
 
 test('regenerating one fence saves its code versions and restores the original on selection', async () => {
-  let savedContent;
-  const { run, ipc, codex, calls } = require('./helpers/workflow-harness.cjs')({ fileSystem: {
-    writeFile: async (_file, content) => { savedContent = content; },
-    readFile: async () => savedContent,
-  } });
+  const { run, ipc, codex, calls } = require('./helpers/workflow-harness.cjs')();
   const source = [
     'Explanation.', '', '```artemio-diagram', '{}', '```', '',
     '> ```py', '> print(42)', '> ```', '', '```sql', 'SELECT 42;', '```',
@@ -153,11 +149,7 @@ test('regenerating one fence saves its code versions and restores the original o
 });
 
 test('a chat remembers its default code language for later answers and can reset it', async () => {
-  let savedContent;
-  const { run, ipc, codex, calls } = require('./helpers/workflow-harness.cjs')({ fileSystem: {
-    writeFile: async (_file, content) => { savedContent = content; },
-    readFile: async () => savedContent,
-  } });
+  const { run, ipc, codex, calls } = require('./helpers/workflow-harness.cjs')();
   const chatId = run('active().id');
   const remember = (language, sessionId = chatId) => ipc.get('action')(null, 'chat-code-language', { sessionId, language });
   assert.equal((await remember('plain')).value, false);

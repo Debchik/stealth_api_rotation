@@ -1,15 +1,16 @@
 const HIGHLIGHT_MS = 1800;
 
 class DisplayHighlight {
-  constructor(BrowserWindow, page) {
+  constructor(BrowserWindow, page, platform = process.platform) {
+    this.platform = platform;
     this.BrowserWindow = BrowserWindow;
     this.page = page;
   }
 
-  show(display) {
+  show(display, hovering = false) {
     if (this.displayId !== display.id) {
       this.hide();
-      const macOS = process.platform === 'darwin';
+      const macOS = this.platform === 'darwin';
       const window = new this.BrowserWindow({
         ...display.bounds,
         ...(macOS ? { enableLargerThanScreen: true, hiddenInMissionControl: true } : {}),
@@ -20,7 +21,9 @@ class DisplayHighlight {
       this.displayId = display.id;
       window.setIgnoreMouseEvents(true);
       window.setAlwaysOnTop(true, 'screen-saver');
-      if (process.platform !== 'linux') window.setContentProtection(true);
+      // USB display drivers on macOS relay the desktop through screen capture.
+      // Only this empty border must be shareable. It is destroyed before screenshots.
+      if (this.platform === 'win32') window.setContentProtection(true);
       if (macOS) window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       window.once('ready-to-show', () => {
         if (this.window === window) window.showInactive();
@@ -30,7 +33,7 @@ class DisplayHighlight {
       });
     }
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.hide(), HIGHLIGHT_MS);
+    this.timer = hovering ? undefined : setTimeout(() => this.hide(), HIGHLIGHT_MS);
   }
 
   hide() {

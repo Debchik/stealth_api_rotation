@@ -7,6 +7,16 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
+:root[data-windows-backdrop] {
+  background: transparent;
+
+  body:has(.sidebar:not([hidden])) {
+    background: linear-gradient(to right, rgb(from var(--sidebar-bg) r g b / .66) var(--sidebar-width), var(--bg) 0);
+
+    .titlebar, .sidebar { background: transparent; }
+  }
+}
+
 body {
   --sidebar-width: clamp(168px, 21vw, 202px);
   --sidebar-bg: color-mix(in srgb, var(--accent) 6%, var(--bg));
@@ -39,13 +49,13 @@ button:disabled, input:disabled, select:disabled {
 }
 
 /* Window chrome and the fixed navigation rail. */
-.titlebar, .layout, .sidebar, .sidebar-status, .card-head, .links {
+.titlebar, .layout, .sidebar, .card-head, .links {
   display: flex;
 }
 
-.titlebar, .sidebar-status, .card-head { align-items: center; }
-.titlebar, .sidebar, #connection-dot { flex: none; }
-.titlebar, .sidebar button, .sidebar-status { color: var(--muted); }
+.titlebar, .card-head { align-items: center; }
+.titlebar, .sidebar { flex: none; }
+.titlebar, .sidebar button { color: var(--muted); }
 
 .titlebar {
   position: relative;
@@ -63,7 +73,7 @@ body:has(.sidebar:not([hidden])) .titlebar {
     var(--line) 0 var(--sidebar-width), transparent 0);
 }
 
-#dashboard-menu {
+#dashboard-menu, #hide-windows {
   -webkit-app-region: no-drag;
   position: absolute;
   inset-inline-end: 12px;
@@ -73,6 +83,20 @@ body:has(.sidebar:not([hidden])) .titlebar {
   height: 32px;
   color: var(--muted);
 }
+#hide-windows { inset-inline-end: 50px; }
+#dashboard-commands {
+  position: absolute;
+  inset-inline-end: 88px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 22vw;
+  padding: 6px 9px;
+  color: var(--muted);
+  -webkit-app-region: no-drag;
+}
+#dashboard-commands svg { flex: none; }
+#dashboard-commands kbd { font: inherit; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .layout, main { flex: 1; }
 .layout { min-height: 0; }
@@ -108,7 +132,7 @@ body:has(.sidebar:not([hidden])) .titlebar {
 #start svg { width: 16px; height: 16px; }
 .sidebar button svg { width: 18px; height: 18px; color: var(--accent); }
 
-.sidebar button svg, #start svg {
+.sidebar button svg, #start svg, #hide-windows svg {
   flex: none;
   fill: none;
   stroke: currentColor;
@@ -122,13 +146,12 @@ body:has(.sidebar:not([hidden])) .titlebar {
   background: color-mix(in srgb, currentColor 8%, transparent);
   text-decoration: none;
 }
-#dashboard-menu:hover, .sidebar button:hover { color: var(--text); background: rgb(var(--ink) / .06); }
+.titlebar button:hover, .sidebar button:hover { color: var(--text); background: rgb(var(--ink) / .06); }
 
 .sidebar button.selected {
   font-weight: 600;
-  color: var(--accent-text);
-  background: var(--accent);
-  box-shadow: 0 1px 3px #10162b1a;
+  color: var(--active-text, var(--accent));
+  background: var(--selection);
 }
 .sidebar button.selected svg { color: inherit; stroke-width: 2; }
 .sidebar button.selected:focus-visible { outline-offset: 2px; }
@@ -136,25 +159,19 @@ body:has(.sidebar:not([hidden])) .titlebar {
 .sidebar button:active, #dashboard-menu:active { background: var(--selection); }
 
 .sidebar-status {
-  gap: 8px;
   margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+
+.sidebar #connection-button {
+  --dot-size: 8px;
+  width: 100%;
+  padding: 8px 9px;
   font-size: 12px;
+  font-weight: 400;
   line-height: 1.4;
   overflow-wrap: anywhere;
-  border-top: 1px solid var(--line);
-  padding: 14px 10px 2px;
-}
-
-#connection-dot {
-  background: rgb(var(--ink) / .25);
-  border-radius: 50%;
-  height: 8px;
-  width: 8px;
-}
-
-#connection-dot.ready {
-  background: var(--connected);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--connected) 12%, transparent);
 }
 
 /* Scroll only the page inside the shell. */
@@ -255,3 +272,12 @@ details.card[open]>summary { margin-bottom: 0; }
 #mode-action-rows :is(input,textarea) { min-width: 0; width: 100%; }
 #mode-action-rows textarea { resize: vertical; font: inherit; line-height: 1.45; padding: 7px 10px; min-height: 48px; }
 #mode-action-rows span { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+#autosave-status {
+  display: block;
+  padding: 4px 9px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#autosave-status.failed { color: var(--danger); }

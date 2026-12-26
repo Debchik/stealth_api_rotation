@@ -71,6 +71,7 @@ window.createArtemioRecordingView = function createRecordingView({ $, t, getLoca
     const shortcut = formatShortcut(preferences.shortcuts?.sessionToggle, snapshot);
     sessionButton.disabled = audioBusy || (requesting && snapshot.live?.phase !== 'connected');
     sessionButton.title = shortcut ? sessionText + ' · ' + shortcut : sessionText;
+    sessionButton.setAttribute('aria-label', sessionText);
     setPressed(sessionButton, Boolean(sessionRunning && !resume), $('session-play'), $('session-stop'));
     sessionButton.querySelector('span').textContent = sessionText;
     $('session-signal').hidden = !listening && !(sessionRunning && snapshot.session?.listenedMs && !audioBusy);

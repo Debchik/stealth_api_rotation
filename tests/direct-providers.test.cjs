@@ -50,6 +50,7 @@ test('all Chat Completions presets use the selected endpoint and handle split st
       assert.equal(url, address + '/chat/completions');
       const body = JSON.parse(request.body);
       assert.equal(body.stream, true);
+      assert.deepEqual(body.stream_options, ['custom', 'openrouter'].includes(id) ? undefined : { include_usage: true });
       assert.equal(body.model, 'vision');
       assert.deepEqual(body.messages.map(({ role }) => role), ['system', 'user', 'assistant', 'user']);
       const encoded = Buffer.from(event({ choices: [{ delta: { content: 'Привет' } }] }));
@@ -58,12 +59,89 @@ test('all Chat Completions presets use the selected endpoint and handle split st
     });
     assert.equal((await client.connect({ baseURL: address, apiKey: token })).models[0].model, 'vision');
     let answer = '';
+    let completed;
+    client.once('completed', result => { completed = result; });
     client.on('delta', delta => { answer += delta; });
     assert.deepEqual(await client.ask({ model: 'vision', text: 'Continue', instructions: 'Be brief.', history: [
       { role: 'user', text: 'Remember this.' }, { role: 'assistant', text: 'Ready.' },
     ] }), { interrupted: false });
     assert.equal(answer, 'Привет');
+    assert.deepEqual(completed, { status: 'completed' });
   }
+});
+
+test('usage after the finish reason includes cached input and reasoning only once, and only OpenRouter reports USD', async () => {
+  for (const id of ['openai', 'openrouter', 'custom']) {
+    const provider = findProvider(id);
+    const usage = {
+      prompt_tokens: 120, completion_tokens: 15, total_tokens: 135, cost: 0.00042,
+      prompt_tokens_details: { cached_tokens: 90, cache_write_tokens: 10 },
+      completion_tokens_details: { reasoning_tokens: 6 },
+    };
+    const client = new DirectClient(provider, async url => url.endsWith('/models')
+      ? Response.json({ data: [{ id: 'm' }] })
+      : sse(event({ choices: [{ delta: { content: 'Done' }, finish_reason: 'stop' }], usage: null }),
+        event({ choices: [], usage }), 'data: [DONE]\n\n'));
+    await client.connect({ baseURL: provider.baseURL || baseURL, apiKey: mockKey });
+    let completed;
+    client.once('completed', result => { completed = result; });
+    await client.ask({ model: 'm', text: 'Question' });
+    assert.deepEqual(completed, { status: 'completed', usage: {
+      inputTokens: 120, outputTokens: 15, cachedInputTokens: 90, cacheWriteTokens: 10,
+      ...(id === 'openrouter' && { costUsd: 0.00042 }),
+    } });
+  }
+});
+
+test('JSON usage stays with its own turn and malformed counts or costs are never treated as zero', async () => {
+  const provider = findProvider('openrouter');
+  let usage;
+  const client = new DirectClient(provider, async url => url.endsWith('/models')
+    ? Response.json({ data: [{ id: 'm' }] })
+    : Response.json({ choices: [{ message: { content: 'OK' } }], usage }));
+  await client.connect({ baseURL: provider.baseURL, apiKey: mockKey });
+  const results = [];
+  client.on('completed', result => results.push(result));
+  const request = { model: 'm', text: 'Question' };
+  usage = { prompt_tokens: 7, completion_tokens: 2, cost: 0 };
+  await client.ask(request);
+  usage = { prompt_tokens: -1, completion_tokens: 2, cost: 0.01 };
+  await client.ask(request);
+  usage = { prompt_tokens: 8, completion_tokens: 3, cost: -1 };
+  await client.ask(request);
+  usage = { prompt_tokens: 1.5, completion_tokens: '2', cost: null };
+  await client.ask(request);
+  usage = { total_tokens: 81 };
+  await client.ask(request);
+  usage = undefined;
+  await client.ask(request);
+  assert.deepEqual(results, [
+    { status: 'completed', usage: { inputTokens: 7, outputTokens: 2, costUsd: 0 } },
+    { status: 'completed', usage: { costUsd: 0.01 } },
+    { status: 'completed', usage: { inputTokens: 8, outputTokens: 3 } },
+    { status: 'completed' },
+    { status: 'completed', usage: { totalTokens: 81 } },
+    { status: 'completed' },
+  ]);
+});
+
+test('Anthropic input includes cache reads and writes while message deltas replace cumulative counters', async () => {
+  const provider = findProvider('anthropic');
+  const usage = { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 50, cache_creation_input_tokens: 5 };
+  const client = new DirectClient(provider, async url => url.endsWith('/models')
+    ? Response.json({ data: [{ id: 'm' }] })
+    : sse(event({ type: 'message_start', message: { usage } }),
+      event({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Done' } }),
+      event({ type: 'message_delta', usage: { output_tokens: 8, input_tokens: 12 } }),
+      event({ type: 'message_delta', usage: { output_tokens: 13, input_tokens: null, cache_read_input_tokens: null } }),
+      event({ type: 'message_stop' })));
+  await client.connect({ baseURL: provider.baseURL, apiKey: mockKey });
+  let completed;
+  client.on('completed', result => { completed = result; });
+  await client.ask({ model: 'm', text: 'Question' });
+  assert.deepEqual(completed, { status: 'completed', usage: {
+    inputTokens: 67, outputTokens: 13, cachedInputTokens: 50, cacheWriteTokens: 5,
+  } });
 });
 
 test('Anthropic Messages sends a separate system prompt and base64 screen blocks', async t => {
@@ -88,6 +166,29 @@ test('Anthropic Messages sends a separate system prompt and base64 screen blocks
   client.on('delta', delta => parts.push(delta));
   await client.ask({ model: 'vision', text: 'Read the screenshot.', instructions: 'System instructions', images: [image] });
   assert.deepEqual(parts, ['Found it.']);
+});
+
+test('stopping an answer discards buffered events and reports interruption even if the body is complete', async () => {
+  const usage = { prompt_tokens: 100, completion_tokens: 1 };
+  const first = event({ choices: [{ delta: { content: 'First' } }], usage });
+  const second = event({ choices: [{ delta: { content: 'Second' } }] });
+  for (const [response, stop] of [
+    [sse(first + second + 'data: [DONE]\n\n'), interrupt => interrupt()],
+    [sse(first + 'data: [DONE]\n\n'), queueMicrotask],
+    [Response.json({ choices: [{ message: { content: 'First' } }], usage }), queueMicrotask],
+  ]) {
+    const client = new DirectClient(findProvider('custom'), async url =>
+      url.endsWith('/models') ? Response.json({ data: [{ id: 'test-model' }] }) : response);
+    await client.connect({ baseURL });
+    const parts = [], turns = [];
+    client.on('delta', delta => parts.push(delta));
+    client.once('delta', () => stop(() => void client.interrupt()));
+    client.on('completed', turn => turns.push(turn));
+    const result = await client.ask({ model: 'test-model', text: 'Stop' });
+    assert.deepEqual(parts, ['First']);
+    assert.deepEqual(turns, [{ status: 'interrupted' }]);
+    assert.deepEqual(result, { interrupted: true });
+  }
 });
 
 test('manual servers can omit discovery, interruption permits a new request and responses cannot expose keys', async () => {
@@ -150,6 +251,143 @@ test('connection settings keep keys out of renderer state and invalidate them wh
   assert.equal(sessionOnly.isConfigured('openai'), false);
 });
 
+test('autosaved API settings survive restart without changing active credentials or exposing keys', async t => {
+  const directory = await temporaryDirectory(t);
+  const secrets = new Map();
+  const secure = {
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async secret => {
+      const handle = 'fixture-' + secrets.size;
+      secrets.set(handle, secret);
+      return Buffer.from(handle);
+    },
+    decryptStringAsync: async buffer => ({ result: secrets.get(buffer.toString()) }),
+  };
+  const store = new ApiConnections(directory, fs, secure, 'darwin');
+  await store.configure('custom', { baseURL, manualModel: 'old', apiKey: 'old-key' });
+  const next = { baseURL: 'https://other.example/v1', manualModel: 'new', apiKey: mockKey };
+  await store.configure('custom', next, undefined, true);
+  await store.configure('custom', { manualModel: 'latest' }, undefined, true);
+  const restarted = new ApiConnections(directory, fs, secure, 'darwin');
+  await restarted.load();
+  const snapshot = restarted.settings('custom');
+  assert.equal(snapshot.baseURL, baseURL);
+  assert.deepEqual(snapshot.draft, { baseURL: next.baseURL, manualModel: 'latest', hasKey: true, sessionOnly: false });
+  assert.doesNotMatch(JSON.stringify(snapshot), /encryptedKey|old-key|fixture-key/);
+  assert.doesNotMatch(await fs.readFile(store.file, 'utf8'), /old-key|fixture-key/);
+  assert.equal((await restarted.credentials('custom')).apiKey, 'old-key');
+  await restarted.configure('custom', {});
+  assert.equal(restarted.settings('custom').draft, undefined);
+  assert.equal((await restarted.credentials('custom')).apiKey, mockKey);
+  assert.equal((await restarted.credentials('custom')).baseURL, next.baseURL);
+});
+
+test('inactive drafts are isolated by address, serialize writes and clear session keys on removal', async t => {
+  const directory = await temporaryDirectory(t);
+  const store = new ApiConnections(directory, fs, undefined, 'darwin');
+  await store.configure('custom', { baseURL, apiKey: 'old' });
+  const draft = (provider, fields) => store.configure(provider, fields, undefined, true);
+  await Promise.all([
+    draft('custom', { baseURL: 'https://new.example/v1' }),
+    draft('openai', { apiKey: mockKey, manualModel: 'vision' }),
+  ]);
+  assert.equal(store.settings('custom').draft.hasKey, false);
+  assert.equal((await store.credentials('custom')).apiKey, 'old');
+  assert.equal(store.settings('openai').draft.sessionOnly, true);
+  assert.equal(store.isConfigured('openai'), false);
+  assert.equal((await store.credentials('openai')).apiKey, undefined);
+  const restarted = new ApiConnections(directory, fs, undefined, 'darwin');
+  await restarted.load();
+  assert.equal(restarted.settings('openai').draft.hasKey, false);
+  assert.equal(restarted.settings('openai').draft.manualModel, 'vision');
+  assert.equal(restarted.settings('custom').draft.baseURL, 'https://new.example/v1');
+  await store.configure('openai', {});
+  assert.equal((await store.credentials('openai')).apiKey, mockKey);
+  await draft('custom', { baseURL });
+  assert.equal(store.settings('custom').draft.hasKey, true);
+  await Promise.all([draft('custom', { apiKey: mockKey }), store.configure('custom', { removeKey: true })]);
+  assert.equal(store.settings('custom').hasKey, false);
+  assert.equal(store.settings('custom').draft.hasKey, false);
+  await store.configure('custom', {});
+  assert.equal((await store.credentials('custom')).apiKey, undefined);
+});
+
+test('API drafts cannot overwrite unreadable settings or activate an empty address', async t => {
+  const directory = await temporaryDirectory(t);
+  const store = new ApiConnections(directory, fs, undefined, 'darwin');
+  await fs.writeFile(store.file, '{incomplete');
+  await assert.rejects(store.load());
+  await assert.rejects(store.configure('custom', { baseURL }, undefined, true), /Could not load/);
+  assert.equal(await fs.readFile(store.file, 'utf8'), '{incomplete');
+  await fs.writeFile(store.file, '{}');
+  await store.load();
+  await store.configure('custom', { baseURL, apiKey: mockKey });
+  await store.configure('custom', { baseURL: '' }, undefined, true);
+  await assert.rejects(store.configure('custom', {}), /Enter the API address/);
+  assert.equal((await store.credentials('custom')).baseURL, baseURL);
+  assert.equal((await store.credentials('custom')).apiKey, mockKey);
+});
+
+test('only the dashboard can stage an API connection', async () => {
+  const h = harness();
+  h.run('dashboard = { webContents: {} }');
+  const action = h.ipc.get('action');
+  const payload = { provider: 'openai', manualModel: 'vision', apiKey: mockKey };
+  const denied = await action({ sender: h.run('win.webContents') }, 'save-api-settings', payload);
+  assert.equal(denied.ok, false);
+  assert.equal(h.run("apiConnections.settings('openai').draft"), undefined);
+  const approved = await action({ sender: h.run('dashboard.webContents') }, 'save-api-settings', payload);
+  assert.equal(approved.ok, true);
+  assert.equal(approved.value.draft.manualModel, 'vision');
+  assert.doesNotMatch(JSON.stringify(approved), /fixture-key/);
+  const before = h.snapshot().problem;
+  const rejected = await action({ sender: h.run('dashboard.webContents') }, 'save-api-settings', {
+    provider: 'custom', baseURL: 'https://example.test/?credential=' + mockKey,
+  });
+  assert.equal(rejected.ok, false);
+  assert.doesNotMatch(JSON.stringify(rejected), /fixture-key/);
+  assert.equal(h.snapshot().problem, before);
+  assert.equal(h.run("apiConnections.settings('custom').draft"), undefined);
+});
+
+test('API autosave never connects and requires native approval before storing a LAN key', async () => {
+  const h = harness();
+  h.run("selectedProvider = 'custom'");
+  const address = 'http://192.168.10.3:8000/v1';
+  const edit = fields => h.run("action('save-api-settings'," + JSON.stringify({
+    provider: 'custom', baseURL: address, approvedHTTP: address, ...fields,
+  }) + ')');
+  const warnings = [], requests = [];
+  h.codex.connect = async (provider, settings) => {
+    requests.push({ provider, settings });
+    return { models: [{ model: 'vision' }] };
+  };
+  let response = 0;
+  h.electron.dialog.showMessageBox = async (_window, options) => {
+    warnings.push(options);
+    return { response };
+  };
+  await edit({ manualModel: 'vision' });
+  assert.equal(warnings.length, 0);
+  assert.equal(await edit({ apiKey: mockKey }), null);
+  assert.equal(h.run('snapshot().apiConnection.draft.hasKey'), false);
+  assert.equal(warnings.length, 1);
+  response = 1;
+  await edit({ apiKey: mockKey });
+  assert.equal(warnings.length, 2);
+  assert.equal(requests.length, 0);
+  assert.equal(h.run('snapshot().apiConnection.baseURL'), '');
+  assert.equal(h.run('snapshot().apiConnection.draft.baseURL'), address);
+  assert.equal(h.run("apiConnections.isConfigured('custom')"), false);
+  assert.ok(!JSON.stringify(h.snapshot()).includes(mockKey));
+  await h.run("action('configure-api',{provider:'custom'})");
+  assert.equal(warnings.length, 2);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].settings.apiKey, mockKey);
+  assert.equal(requests[0].settings.baseURL, address);
+  assert.equal(h.run('snapshot().apiConnection.draft'), undefined);
+});
+
 test('an Artёmio chat restores the API model, images and earlier speech without a linked session', async t => {
   const first = harness();
   first.run("selectedProvider='ollama';preferences.smart=true;active().transcript=[{id:'one',source:'Me',text:'My color is red.'}]");
@@ -166,6 +404,7 @@ test('an Artёmio chat restores the API model, images and earlier speech without
   assert.equal(first.run('snapshot().sessions[0].externalProviders.length'), 0);
 
   const store = new HistoryStore(await temporaryDirectory(t));
+  t.after(() => store.close());
   await store.write(first.run('({ sessions, activeId, selectedProvider, selectedModel })'));
   const saved = await store.load({ applicationAudio: false });
   assert.equal(saved.selectedProvider, 'ollama');

@@ -52,7 +52,15 @@ function conversation(sessionId) {
 
   return input => {
     if (input.type === 'control_request') {
-      const response = { models: catalog(), commands: [], agents: [] };
+      const response = input.request.subtype === 'get_usage' && input.request.skip_behaviors ? {
+        rate_limits_available: true,
+        rate_limits: {
+          five_hour: { utilization: 0, resets_at: '2026-12-20T18:25:00Z' },
+          seven_day: { utilization: 82, resets_at: null },
+          seven_day_opus: { utilization: null },
+          model_scoped: [{ display_name: 'Fable', utilization: 100 }],
+        },
+      } : { models: catalog(), commands: [], agents: [] };
       return send({ type: 'control_response', response: { subtype: 'success', request_id: input.request_id, response } });
     }
     const parts = input.message.content;

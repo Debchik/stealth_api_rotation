@@ -16,9 +16,10 @@ def load_parakeet(path):
 
 def load_whisper(path, selected):
     import mlx.core as mx
+    from mlx_whisper.tokenizer import LANGUAGES
     from mlx_whisper.transcribe import ModelHolder, transcribe
 
-    language = selected if selected in ("ru", "en") else None
+    language = selected if selected in LANGUAGES else None
     ModelHolder.get_model(path, mx.float16)
 
     def recognize(samples, *, initial_prompt=None):

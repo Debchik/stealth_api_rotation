@@ -25,9 +25,13 @@ func emit(_ fields: [String: Any]) {
 struct CaptureOptions {
     enum Operation: String, CaseIterable {
         case document = "--read-document"
+        case windowText = "--window-text"
         case shortcuts = "--move-shortcuts"
         case fixture = "--test-wav"
         case devices = "--devices"
+        case screenOCR = "--screen-ocr"
+        case screenContext = "--screen-context"
+        case displays = "--displays"
         case browsers = "--microphone-browsers"
         case sources = "--sources"
         case codex = "--codex-instances"
@@ -55,15 +59,19 @@ struct CaptureOptions {
     var computerOnly: Bool { arguments.contains("--computer-only") }
     var echoReference: Bool { arguments.contains("--echo-reference") }
     var knowledge: Bool { arguments.contains("--knowledge") }
+    var selection: Bool { arguments.contains("--selection") }
+    var document: Bool { arguments.contains("--document") }
 }
 
 enum CaptureCommand: Equatable {
     case flush(String)
+    case microphonePreview
     case speak(Substring)
     case stopSpeaking
     case microphone(Data)
 
     init?(_ line: String, browserAudio: Bool) {
+        if line == "mic-preview" { self = .microphonePreview; return }
         if line == "stop-speaking" { self = .stopSpeaking; return }
         guard let separator = line.firstIndex(of: ":") else { return nil }
         let payload = line[line.index(after: separator)...]

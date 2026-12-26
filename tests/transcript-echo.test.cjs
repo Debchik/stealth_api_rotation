@@ -121,6 +121,35 @@ test('a recognizer joining two words does not duplicate the whole passage', () =
   assert.equal(app.chat().transcript.length, 1);
 });
 
+test('echo suppression preserves numeric corrections even when the digits match', () => {
+  const first = { ...computer, text: 'Бюджет 15 млн рублей.' };
+  const second = { ...microphone, text: 'Бюджет 1,5 млн рублей.' };
+  for (const order of [[first, second], [second, first]]) {
+    const app = scenario();
+    record(app, ...order);
+    assert.deepEqual(Array.from(app.chat().transcript, line => line.text), [first.text, second.text]);
+  }
+});
+
+test('echo suppression preserves English negation during approximate matching', () => {
+  const positive = 'We can deploy this change on Friday.';
+  for (const negative of ['cannot', "can't", 'can’t']) {
+    const correction = positive.replace('can', negative);
+    for (const [first, second] of [[positive, correction], [correction, positive]]) {
+      const app = scenario();
+      record(app, { ...computer, text: first }, { ...microphone, text: second });
+      assert.deepEqual(Array.from(app.chat().transcript, line => line.text), [first, second]);
+    }
+  }
+});
+
+test('equivalent decimal separators and apostrophes still match playback', () => {
+  const app = scenario();
+  const text = "We can't spend 1.5 million.";
+  record(app, { ...computer, text }, { ...microphone, text: 'We can’t spend 1,5 million.' });
+  assert.deepEqual(Array.from(app.chat().transcript, line => line.text), [text]);
+});
+
 test('real repeats, short reactions, mixed speech and different answers stay in the transcript', () => {
   for (const [first, second] of [
     [computer, { ...microphone, text: computer.text, at: 18.5 }],

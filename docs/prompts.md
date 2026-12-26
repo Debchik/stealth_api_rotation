@@ -6,7 +6,7 @@ To edit the **Coding interview** mode, open [coding.md](../src/prompts/modes/cod
 
 1. Edit the English text. Run `npm run prompts:check` to see which translations are out of date.
 2. Run `npm run prompts:sync` to translate the changes once. To translate changes whenever you save a file, run `npm run prompts:watch` in a separate terminal. Press Ctrl+C to stop watching.
-3. Review the changes in [ru.json](../src/prompts/locales/ru.json) and edit the `text` field as needed. Run `npm run prompts:check` and `node --test tests/prompt-catalog.test.cjs` again. Restart the app to reload the catalog.
+3. Review each changed [translation file](../src/prompts/locales) and edit the `text` field as needed. Run `npm run prompts:check` and `node --test tests/prompt-catalog.test.cjs` again. Restart the app to reload the catalog.
 
 Automatic translation requires a configured Codex CLI. The `sync` and `watch` commands use the model you selected in Codex, which may run in the cloud. They send only the keys and English text of built-in prompts with missing or outdated translations. Codex uses a separate temporary session for each language. Requests exclude your Artёmio history, custom modes and documents. If all translations are up to date, the commands skip Codex entirely.
 
@@ -38,14 +38,14 @@ The interface language determines which default prompts the app uses. You can se
 
 Each translation is tied to the SHA-256 hash of its source text. The catalog as a whole has a version based on its contents. If a translation is missing or out of date, the app falls back to English. CI and npm builds fail if any translation keys are missing, outdated or unexpected. During sync, the tool checks the template placeholders and writes the entire language file to a temporary file before replacing the original. Developers review the translation for accuracy.
 
-To add a language, register it as an interface language in [locales.js](../src/shared/locales.js), then run `npm run prompts:sync -- de`, replacing `de` with the language code you want. Review the new dictionary. When you change the instructions for an existing mode, keep its ID. The order of quick replies determines which keyboard shortcuts and attachments correspond to each reply.
+To add a language, [create its interface catalog](../README.md#interface-translations) with `npm run locales:add -- nl`, replacing `nl` with your language code. Run `npm run prompts:sync -- nl` or use `prompts:apply` for each entry offline. Review the new file in [locales](../src/prompts/locales). The check covers all interface languages, including those without a prompt file. When you change the instructions for an existing mode, keep its ID. The order of quick replies determines which keyboard shortcuts and attachments correspond to each reply.
 
 ## How Artёmio saves custom prompts
 
-When Artёmio saves your history, it writes a `promptProfile` object to `history.json`. This object contains the format version, the catalog version and any changes to shared settings. For each built-in mode, Artёmio saves its ID and an `overrides` object. You can override `name`, `instructions` and `notesTemplate` independently. An omitted field inherits the current default. If you explicitly save empty instructions for a mode, they stay empty. Clearing a shared prompt restores its default.
+When Artёmio saves your history, it writes a `promptProfile` object to the `settings` table in `history.sqlite`. This object contains the format version, the catalog version and any changes to shared settings. For each built-in mode, Artёmio saves its ID and an `overrides` object. You can override `name`, `instructions` and `notesTemplate` independently. An omitted field inherits the current default. If you explicitly save empty instructions for a mode, they stay empty. Clearing a shared prompt restores its default.
 
 For example, if you edit only the instructions for **Coding interview**, future updates to its notes template apply automatically. Your instructions stay in the language you wrote them in. Resetting a built-in mode restores its default name, instructions and notes template. A duplicate gets its own ID and stores its text independently of the original mode. Artёmio still saves custom quick replies in settings by keyboard shortcut number.
 
 Artёmio reads older profiles without writing to disk. It converts them to the new format on the next regular save, preserving any text that differs from known defaults. In the old format, there is no reliable way to tell whether you manually entered text that exactly matches a previous default. In the new format, an explicit override stays in effect even if a new default matches it exactly.
 
-If you plan to roll back to an older version, back up the original `history.json` first. Older versions of the app cannot read the new overrides. The current version will not overwrite a history file from a newer version it does not recognize.
+Before rolling back, quit Artёmio and back up the entire data folder. Builds that use `history.json` cannot read changes made in SQLite. The original JSON remains as it was at migration. Artёmio refuses to overwrite an unrecognized database or prompt profile version.

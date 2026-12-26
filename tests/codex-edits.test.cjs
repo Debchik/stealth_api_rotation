@@ -70,8 +70,8 @@ async function savedChats(t) {
     return fs.realpath(value);
   };
   const start = async () => {
-    const app = projectApp({ dataDir, fileSystem: { writeFile: fs.writeFile, readFile: fs.readFile, rename: fs.rename } });
-    await app.run('restoreHistory({ applicationAudio })');
+    const app = projectApp({ dataDir });
+    await app.run('restoreHistory({ applicationAudio, systemLocale: preferences.uiLocale })');
     app.run('restoreActiveSession()');
     return app;
   };

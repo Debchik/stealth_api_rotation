@@ -8,19 +8,25 @@ function estimateTokens(text) {
   return countTokens(text, COUNT_AS_PLAIN_TEXT);
 }
 
-function estimateContext({ window, usedTokens, instructionsIncluded = false, history = [], text, instructions, images = [] }) {
-  if (!Number.isSafeInteger(window) || window <= 0) return;
+function estimateInputTokens({ usedTokens, instructionsIncluded = false, history = [], text, instructions, images = [], replayTokens = 0 }) {
   const historyTokens = usedTokens ?? history.reduce((total, message) => total + 4
-    + estimateTokens(message.prompt || message.text) + (message.images?.length || 0) * IMAGE_TOKEN_ESTIMATE, 0);
-  const inputTokens = historyTokens + estimateTokens(text) + images.length * IMAGE_TOKEN_ESTIMATE
+    + estimateTokens(message.prompt || message.text) + (message.images?.length || 0) * IMAGE_TOKEN_ESTIMATE, replayTokens);
+  return historyTokens + estimateTokens(text) + images.length * IMAGE_TOKEN_ESTIMATE
     + (instructionsIncluded ? 0 : estimateTokens(instructions));
+}
+
+function estimateContext(request) {
+  const { window } = request;
+  if (!Number.isSafeInteger(window) || window <= 0) return;
+  const inputTokens = estimateInputTokens(request);
   const reserve = Math.min(MAX_REPLY_RESERVE, Math.ceil(window * 0.05));
   return { inputTokens, window, reserve, exceeds: inputTokens + reserve > window };
 }
 
 function isContextOverflow(error) {
-  return error?.codexErrorInfo === 'contextWindowExceeded'
-    || /prompt (?:is )?too long|context window exceeded|context_window_exceeded|maximum context length|exceed(?:s|ed)? (?:the )?(?:model['’]s )?context (?:window|limit)/i.test(error?.message || '');
+  const message = typeof error === 'string' ? error : error?.message;
+  return error?.codexErrorInfo === 'contextWindowExceeded' || error?.code === 'context_length_exceeded'
+    || /prompt (?:is )?too long|context window exceeded|context_(?:length|window)_exceeded|maximum context length|exceed(?:s|ed)? (?:the )?(?:model['’]s )?context (?:window|limit)/i.test(message || '');
 }
 
-module.exports = { estimateContext, estimateTokens, isContextOverflow };
+module.exports = { estimateContext, estimateInputTokens, estimateTokens, isContextOverflow };

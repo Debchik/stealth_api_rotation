@@ -12,11 +12,12 @@ const files = [
   'ruff.toml', 'stryker.config.json', 'LICENSE', 'COPYRIGHT.md', 'LICENSE_FAQ.md',
   'TRADEMARK_POLICY.md', 'THIRD_PARTY_NOTICES.md', 'README.md', 'README.ru.md',
   'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md', 'docs/media/meeting.mp4', 'docs/media/system-design.mp4',
+  'src/speech/echo-search.wasm',
 ];
 const folders = ['src', 'native', 'assets', 'scripts', 'licenses', 'tests', 'docs'];
-// Preserve the audio helpers' execute bits even when packaging on Windows.
-const executableFiles = new Set(['tests/fixtures/capture.cjs', 'tests/fixtures/asr.cjs']);
-const sourceFile = /^(?:LICENSE|.+\.(?:[cm]?js|json|html|css|md|txt|svg|icns|ico|png|gif|webp|py|c|cs|csproj|swift|nsi))$/;
+// Preserve the CLI and audio helpers' execute bits even when packaging on Windows.
+const executableFiles = new Set(['src/cli/index.cjs', 'tests/fixtures/capture.cjs', 'tests/fixtures/asr.cjs']);
+const sourceFile = /^(?:LICENSE|.+\.(?:[cm]?js|json|html|css|md|txt|svg|icns|ico|png|gif|webp|py|c|cs|csproj|m|swift|nsi))$/;
 
 function packageSource(destination) {
   const root = path.resolve(__dirname, '..');

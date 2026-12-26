@@ -53,3 +53,25 @@ test('Artёmio imports history and rewrites stored image paths only once', async
   await importLegacyHistory(old, target);
   assert.deepEqual(await read(), imported);
 });
+
+test('profile import reads committed SQLite changes and leaves an existing database alone', async t => {
+  const { HistoryStore } = require('../src/main/history-store.cjs');
+  const root = await testDirectory(t, 'sqlite-profile');
+  const from = path.join(root, 'from');
+  const to = path.join(root, 'to');
+  const source = new HistoryStore(from);
+  const target = new HistoryStore(to);
+  t.after(() => Promise.all([source.close(), target.close()]));
+  await source.write({ sessions: [{ id: 'a', messages: [{ text: 'current' }], codexProject: { folder: 'private' } }] });
+  await fs.writeFile(path.join(from, 'history.json'), '{"sessions":[]}');
+  await importLegacyHistory(from, to);
+  const saved = await target.load();
+  assert.equal(saved.sessions[0].messages[0].text, 'current');
+  assert.equal(saved.sessions[0].codexProject, undefined);
+  await fs.rm(path.join(to, 'history.json'));
+  await fs.mkdir(path.join(from, 'workspace'));
+  await fs.writeFile(path.join(from, 'workspace', 'later'), 'do not copy');
+  await importLegacyHistory(from, to);
+  await assert.rejects(fs.access(path.join(to, 'workspace', 'later')), { code: 'ENOENT' });
+  assert.equal((await target.load()).sessions.length, 1);
+});

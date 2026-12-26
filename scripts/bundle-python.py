@@ -15,6 +15,11 @@ root = Path(__file__).resolve().parents[1]
 destination = Path(sys.argv[1]).resolve()
 clonefile = ctypes.CDLL(None).clonefile
 
+# mlx-whisper declares PyTorch for its separate torch_whisper implementation.
+# Both speech workers load weights and run inference with MLX. Keep the full
+# lockfile for development, but omit that backend and its private dependencies.
+TORCH_PACKAGES = {"torch", "sympy", "mpmath", "networkx"}
+
 
 def copy(source, target):
     # APFS clones are independent of their sources and avoid duplicating model libraries.
@@ -39,16 +44,24 @@ def relocate_sysconfig(library):
         output.write("}\n")
 
 
-def remove_install_origins(packages):
+def runtime_file(item):
+    if ".." in item.parts or "__pycache__" in item.parts or item.suffix == ".pyc":
+        return False
     # A wheel installed from a local file can expose the builder's download path.
-    for origin in packages.glob("*.dist-info/direct_url.json"):
-        record = origin.with_name("RECORD")
-        relative = origin.relative_to(packages).as_posix()
+    if item.parent.name.endswith(".dist-info") and item.name == "direct_url.json":
+        return False
+    if item.as_posix() == "mlx_whisper/torch_whisper.py":
+        return False
+    # Keep runtime support such as numpy.testing and librosa's lazy import stubs.
+    return not (item.parts[0] in {"numpy", "scipy", "sklearn", "numba"} and "tests" in item.parts)
+
+
+def trim_records(packages):
+    for record in packages.glob("*.dist-info/RECORD"):
         with record.open(encoding="utf-8", newline="") as source:
-            rows = [row for row in csv.reader(source) if row[0] != relative]
+            rows = [row for row in csv.reader(source) if runtime_file(Path(row[0]))]
         with record.open("w", encoding="utf-8", newline="") as target:
             csv.writer(target).writerows(rows)
-        origin.unlink()
 
 
 def bundle():
@@ -74,11 +87,13 @@ def bundle():
         if not spec.strip() or spec.startswith("#"):
             continue
         name, version = spec.strip().split("==")
+        if name.lower() in TORCH_PACKAGES:
+            continue
         package = distribution(name)
         if package.version != version or not package.files:
             raise SystemExit(f"Install the locked dependency {spec} before packaging.")
         for item in package.files:
-            if ".." in item.parts or "__pycache__" in item.parts or item.suffix == ".pyc":
+            if not runtime_file(item):
                 continue
             relative = Path(item.locate()).relative_to(packages)
             source = (packages / relative).resolve(strict=True)
@@ -87,7 +102,7 @@ def bundle():
             target = library / "site-packages" / relative
             target.parent.mkdir(exist_ok=True, parents=True)
             copy(source, target)
-    remove_install_origins(library / "site-packages")
+    trim_records(library / "site-packages")
 
 
 if __name__ == "__main__":

@@ -1,13 +1,18 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { DATABASE, readHistory } = require('./history-database.cjs');
 
 async function importLegacyHistory(from, to) {
   const history = path.join(to, 'history.json');
-  if (await fs.stat(history).catch(missing)) return;
-  const content = await fs.readFile(path.join(from, 'history.json'), 'utf8').catch(missing);
-  if (!content) return;
-
-  const state = JSON.parse(content);
+  if (await fs.stat(path.join(to, DATABASE)).catch(missing) || await fs.stat(history).catch(missing)) return;
+  // The old JSON can still exist after the source profile moved to SQLite.
+  // Read a committed snapshot instead of copying a live database without its WAL.
+  let state = readHistory(from);
+  if (!state) {
+    const content = await fs.readFile(path.join(from, 'history.json'), 'utf8').catch(missing);
+    if (!content) return;
+    state = JSON.parse(content);
+  }
   const oldImages = path.join(from, 'images');
   function moveImagePath(image) {
     if (typeof image?.path !== 'string' || !path.isAbsolute(image.path)) return;

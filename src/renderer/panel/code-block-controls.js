@@ -214,9 +214,13 @@ window.createArtemioCodeBlockControls = function createCodeBlockControls({ $, ac
     target.language = version?.language || original;
     const { element, previous, count, next } = target.navigation;
     const total = (history?.versions.length || 0) + 1;
+    const focused = document.activeElement;
     element.hidden = total < 2;
     previous.disabled = selected === 0;
     next.disabled = selected >= total - 1;
+    if (!element.hidden && (focused === previous || focused === next) && focused.disabled) {
+      (focused === previous ? next : previous).focus({ preventScroll: true });
+    }
     const position = `${selected + 1} / ${total}`;
     if (count.textContent !== position) count.textContent = position;
     target.button.textContent = codeLanguageLabel(target.language);
@@ -296,10 +300,16 @@ window.createArtemioCodeBlockControls = function createCodeBlockControls({ $, ac
 
   $('code-language-search').oninput = () => renderCodeLanguageChoices($('code-language-list').value);
   $('code-language-search').onkeydown = event => {
-    if (event.key === 'ArrowDown') { event.preventDefault(); $('code-language-list').focus(); }
+    if (!event.isComposing && !event.defaultPrevented && event.key === 'ArrowDown') {
+      event.preventDefault();
+      $('code-language-list').focus();
+    }
   };
   $('code-language-list').onkeydown = event => {
-    if (event.key === 'Enter') { event.preventDefault(); $('code-language-form').requestSubmit(); }
+    if (!event.isComposing && !event.defaultPrevented && event.key === 'Enter') {
+      event.preventDefault();
+      $('code-language-form').requestSubmit();
+    }
   };
   $('code-language-list').onchange = updateCodeLanguageActions;
   $('cancel-code-language').onclick = closeCodeLanguageDialog;

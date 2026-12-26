@@ -1,4 +1,3 @@
-const fs = require('node:fs/promises');
 const { HistoryStore } = require('./history-store.cjs');
 const { textMessage } = require('../shared/i18n.js');
 const { errorNotice } = require('../shared/errors.cjs');
@@ -11,7 +10,7 @@ function createPersistence({ dataDir }, parts) {
   const recordingState = parts.recording.state;
   const sessionsState = parts.sessions.state;
   const settingsState = parts.settings.state;
-  const historyStore = new HistoryStore(dataDir, fs);
+  const historyStore = new HistoryStore(dataDir);
 
   Object.assign(persistenceState, { saveTimer: undefined, historyProblem: undefined });
 
@@ -19,25 +18,50 @@ function createPersistence({ dataDir }, parts) {
     persistenceState.readOnly = false;
     try {
       ({
+        recovery: persistenceState.previousRun,
         sessions: sessionsState.sessions, activeId: sessionsState.activeId, selectedProvider: providersState.selectedProvider, providerSelections: providersState.providerSelections, selectedModel: providersState.selectedModel, selectedEffort: providersState.selectedEffort, selectedServiceTier: providersState.selectedServiceTier,
         microphone: recordingState.microphone, audioPid: recordingState.audioPid, preferences: settingsState.preferences, modes: settingsState.modes, modeId: settingsState.modeId, contextItems: materialsState.contextItems, materialProfiles: materialsState.materialProfiles, quickReplyAttachments: attachmentsState.quickReplyAttachments,
         pendingKnowledgeRemovals: materialsState.pendingKnowledgeRemovals,
+        memoryPolicies: materialsState.memoryPolicies,
       } = await historyStore.load({ applicationAudio, systemLocale }));
-    } catch (e) {
-      persistenceState.readOnly = e.code !== 'ENOENT';
+    } catch {
+      persistenceState.readOnly = true;
     }
   }
 
+  let lastWrite, queued;
+  // Keep at most one waiting draft/stream snapshot. Explicit flushes (such
+  // as pausing a recording) must always see the current state immediately.
+  function checkpoint() {
+    if (parts.lifecycle.state.quitting || persistenceState.readOnly) return false;
+    if (!lastWrite) return flush();
+    return queued ??= lastWrite.then(() => {
+      queued = undefined;
+      return checkpoint();
+    });
+  }
+
   function save() {
-    if (persistenceState.readOnly) return;
-    clearTimeout(persistenceState.saveTimer);
-    persistenceState.saveTimer = setTimeout(() => void writeState(), 200);
+    // A continuous stream of tokens or keystrokes must not postpone saving.
+    if (persistenceState.readOnly || persistenceState.saveTimer || parts.lifecycle.state.quitting) return;
+    persistenceState.saveTimer = setTimeout(() => {
+      persistenceState.saveTimer = undefined;
+      void checkpoint();
+    }, 200);
   }
 
   function flush() {
     clearTimeout(persistenceState.saveTimer);
     persistenceState.saveTimer = undefined;
-    return writeState();
+    const writing = lastWrite = writeState();
+    void writing.then(() => { if (lastWrite === writing) lastWrite = undefined; });
+    return writing;
+  }
+
+  function commitEdits() {
+    if (persistenceState.readOnly) return false;
+    if (persistenceState.saveTimer || persistenceState.historyProblem) return flush();
+    return queued ?? lastWrite ?? true;
   }
 
   async function writeState() {
@@ -45,10 +69,12 @@ function createPersistence({ dataDir }, parts) {
     providersState.providerSelections[providersState.selectedProvider] = { selectedModel: providersState.selectedModel, selectedEffort: providersState.selectedEffort, selectedServiceTier: providersState.selectedServiceTier };
     try {
       await historyStore.write({
-        sessions: sessionsState.sessions, activeId: sessionsState.activeId, selectedProvider: providersState.selectedProvider, providerSelections: providersState.providerSelections, selectedModel: providersState.selectedModel, selectedEffort: providersState.selectedEffort, selectedServiceTier: providersState.selectedServiceTier,
+        recovery: parts.recovery.captureRecovery(),
+        sessions: sessionsState.sessions, activeId: parts.sessions.historyActiveId(), selectedProvider: providersState.selectedProvider, providerSelections: providersState.providerSelections, selectedModel: providersState.selectedModel, selectedEffort: providersState.selectedEffort, selectedServiceTier: providersState.selectedServiceTier,
         microphone: recordingState.microphone, audioPid: recordingState.audioPid, preferences: settingsState.preferences, modes: settingsState.modes, modeId: settingsState.modeId, contextItems: materialsState.contextItems, materialProfiles: materialsState.materialProfiles, quickReplyAttachments: attachmentsState.quickReplyAttachments,
-        pendingKnowledgeRemovals: [...materialsState.pendingKnowledgeRemovals],
-      });
+        pendingKnowledgeRemovals: materialsState.pendingKnowledgeRemovals,
+        memoryPolicies: materialsState.memoryPolicies,
+      }, { incremental: true });
       if (persistenceState.historyProblem) {
         persistenceState.historyProblem = undefined;
         parts.presentation.update();
@@ -63,7 +89,12 @@ function createPersistence({ dataDir }, parts) {
     }
   }
 
-  return { save, flush, writeState, restoreHistory, historyStore };
+  async function closeHistory() {
+    clearTimeout(persistenceState.saveTimer);
+    await historyStore.close();
+  }
+
+  return { save, flush, checkpoint, commitEdits, writeState, restoreHistory, historyStore, closeHistory };
 }
 
 module.exports = { createPersistence };

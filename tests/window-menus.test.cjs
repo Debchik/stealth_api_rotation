@@ -30,6 +30,31 @@ test('both windows offer the native quit action in their menus even when the tra
   }
 });
 
+test('the dashboard menu stays below the button when the window moves or zooms', async () => {
+  const menus = [];
+  const app = scenario({ menu: {
+    buildFromTemplate: items => ({ popup: options => menus.push({ items, ...options }) }),
+  } });
+  app.run(`
+    preferences.uiLocale = 'ru';
+    dashboard = {
+      getContentBounds: () => ({ x: 140, y: 128, width: 760, height: 560 }),
+      webContents: { getZoomFactor: () => 1 },
+    };
+  `);
+  await app.action('dashboard-menu', { x: 732, y: 37 });
+  app.run(`
+    dashboard.getContentBounds = () => ({ x: -940, y: 42, width: 920, height: 670 });
+    dashboard.webContents.getZoomFactor = () => 1.25;
+  `);
+  await app.action('dashboard-menu', { x: 708.5, y: 37 });
+  assert.deepEqual(menus.map(({ x, y }) => [x, y]), [[732, 45], [886, 55]]);
+  assert.equal(menus[0].window, app.run('dashboard'));
+  assert.equal(menus[0].items[0].label, 'О программе Artёmio');
+  assert.equal(menus[0].items[1].type, 'separator');
+  assert.equal(menus[0].items[2].role, 'quit');
+});
+
 function fixture(platform, contentProtection) {
   const trays = [];
   const electron = {

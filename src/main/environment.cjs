@@ -17,7 +17,9 @@ function createEnvironment() {
   const xwayland = wayland && !!process.env.DISPLAY && (!ozone || ozone === 'auto');
   if (xwayland) app.commandLine.appendSwitch('ozone-platform', 'x11');
   const nativeWayland = wayland && !xwayland;
-  const applicationAudio = macOS || (windows && Number(os.release().split('.')[2]) >= 20348);
+  const windowsBuild = windows ? Number(os.release().split('.')[2]) : 0;
+  const applicationAudio = macOS || windowsBuild >= 20348;
+  const supportsBackdrop = windowsBuild >= 22621;
   // Keep shortcut positions stable across keyboard layouts on macOS.
   if (macOS) app.commandLine.appendSwitch('disable-features', 'LayoutAwareGlobalHotkeys');
   app.setName(APP_NAME);
@@ -46,7 +48,7 @@ function createEnvironment() {
     env: { ELECTRON_RUN_AS_NODE: '1' },
   } : {};
   const uiFixture = process.argv.includes('--ui-fixture');
-  return { runFile, windows, macOS, linux, wayland, nativeWayland, applicationAudio, appDataDir, importFrom, root, rendererDir, webPreferences, python, dataDir, launchFolder, captureBinary, captureLaunch, uiFixture };
+  return { runFile, windows, macOS, linux, wayland, nativeWayland, applicationAudio, supportsBackdrop, appDataDir, importFrom, root, rendererDir, webPreferences, python, dataDir, launchFolder, captureBinary, captureLaunch, uiFixture };
 }
 
 module.exports = { createEnvironment };

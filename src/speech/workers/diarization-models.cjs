@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { downloadModelFile } = require('./model-download.cjs');
+const { speakerRuntime } = require('./speaker-runtime.cjs');
 const { SpeakerDiarization, LocalDiarization } = require('../diarization.cjs');
 const { RATE } = require('../pcm.cjs');
 
@@ -35,19 +36,11 @@ async function prepareFiles(directory, files, base) {
   }));
 }
 
-async function communityModel(cache) {
+async function communityModel(cache, hardwareAcceleration) {
   const [segmentationModel, embeddingModel, params] = await prepareFiles(
     path.join(cache, 'diarization', 'community-1'), COMMUNITY, COMMUNITY_URL);
   const { DiarizationPipeline, EmbeddingModel, pyannoteFbank } = await import('diarization-js');
-  const { InferenceSession, Tensor } = require('onnxruntime-node');
-  // Reuse the embedding session for clean-only voice matching between clips.
-  const sessions = new Map();
-  const ort = { Tensor, InferenceSession: { create(file, options) {
-    if (!sessions.has(file)) sessions.set(file, InferenceSession.create(file, {
-      ...options, intraOpNumThreads: 2, interOpNumThreads: 1, executionProviders: ['cpu'],
-    }));
-    return sessions.get(file);
-  } } };
+  const ort = speakerRuntime(require('onnxruntime-node'), embeddingModel, hardwareAcceleration);
   const pipeline = await DiarizationPipeline.create({
     ort, segmentationModel, embeddingModel, pldaParamsJson: JSON.parse(await fs.readFile(params, 'utf8')),
     embeddingExcludeOverlap: true, embeddingBatchSize: 1, segmentationBatchSize: 4,
@@ -55,6 +48,7 @@ async function communityModel(cache) {
   });
   const encoder = await EmbeddingModel.load(embeddingModel, ort);
   return {
+    get provider() { return ort.provider; },
     async segment(samples) {
       // VBx needs multiple observations even for short utterances. Pad on both
       // sides, rounding up to a whole hop so we never drop the last partial second.
@@ -72,7 +66,7 @@ async function communityModel(cache) {
   };
 }
 
-async function createDiarizer({ engine, cache, fluidHelper }) {
+async function createDiarizer({ engine, cache, fluidHelper, hardwareAcceleration }) {
   const directory = path.join(cache, 'diarization');
   if (engine === 'sherpa') {
     const models = await prepareFiles(directory, SHERPA);
@@ -86,7 +80,7 @@ async function createDiarizer({ engine, cache, fluidHelper }) {
     return new LocalDiarization(await fluidModel(fluidHelper, folder));
   }
   if (engine !== 'community-1') throw new Error('Unknown diarization engine');
-  return new LocalDiarization(await communityModel(cache));
+  return new LocalDiarization(await communityModel(cache, hardwareAcceleration));
 }
 
 module.exports = { createDiarizer, communityModel };

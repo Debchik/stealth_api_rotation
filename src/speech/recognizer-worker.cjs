@@ -1,6 +1,7 @@
 const { spawn } = require('node:child_process');
 const { readJsonLines } = require('../shared/json-lines.cjs');
 const { UiError } = require('../shared/errors.cjs');
+const { WHISPER_LANGUAGES } = require('./speech-model.cjs');
 
 // Each process owns its startup deadline, diagnostic tail and line reader.
 // Queue entries and the idle policy belong to the transcription session.
@@ -8,7 +9,7 @@ function launchRecognizer(launch, { engine, language, modelPath, label }, handle
   const { command, args, env } = launch;
   const environment = { ...process.env, ...env };
   environment.ARTEMIO_SPEECH_ENGINE = engine;
-  environment.ARTEMIO_WHISPER_LANGUAGE = language;
+  environment.ARTEMIO_WHISPER_LANGUAGE = WHISPER_LANGUAGES.includes(language) ? language : 'auto';
   if (modelPath) environment.ARTEMIO_SPEECH_MODEL_PATH = modelPath;
   const processHandle = spawn(command, args, { env: environment, windowsHide: true, stdio: 'pipe' });
   const startup = Promise.withResolvers();

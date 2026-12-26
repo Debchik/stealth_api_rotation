@@ -67,6 +67,8 @@ window.createArtemioLive = function createLive({ $, act, t, getState, onStart, o
     call.stream = stream;
     const peer = call.peer = new RTCPeerConnection();
     const [mic] = stream.getAudioTracks();
+    // Apply the saved mute state before the peer can send its first sample.
+    mic.enabled = !call.muted;
     mic.onended = () => void stop(call, 'microphone');
     peer.addTrack(mic, stream);
     call.channel = peer.createDataChannel('oai-events');
@@ -82,7 +84,7 @@ window.createArtemioLive = function createLive({ $, act, t, getState, onStart, o
       if (peer.connectionState === 'connected') {
         if (call.meter) return;
         call.meter = setInterval(() => void levels(peer).catch(() => {}), 90);
-        void act('live-connected', call.id).then(result => {
+        void act('live-connected', { id: call.id, muted: call.muted }).then(result => {
           if (!result.ok || !result.value) void stop(call, 'connection');
         });
       } else if (peer.connectionState === 'disconnected') {
@@ -98,12 +100,10 @@ window.createArtemioLive = function createLive({ $, act, t, getState, onStart, o
     await peer.setRemoteDescription({ type: 'answer', sdp: result.value });
   }
 
-  toggle.onclick = async () => {
+  async function begin(muted, resuming = false) {
     const state = getState();
-    if (current) return stop(current);
-    if (state.live) return act('live-stop', { id: state.live.id });
-    const call = current = {};
-    onStart();
+    const call = current = { muted };
+    onStart(resuming);
     toggle.disabled = true;
     const result = await act('live-begin', state.session.id);
     if (!result.ok || !result.value) {
@@ -116,11 +116,22 @@ window.createArtemioLive = function createLive({ $, act, t, getState, onStart, o
     if (call.disposed) return act('live-stop', { id: call.id });
     try { await connect(call); }
     catch { await stop(call, call.stream ? 'connection' : 'microphone'); }
+  }
+  function resume({ sessionId, muted }) {
+    const state = getState();
+    if (current || state?.live || state?.session?.id !== sessionId || document.hidden) return;
+    return begin(muted === true, true);
+  }
+  toggle.onclick = () => {
+    if (current) return stop(current);
+    if (getState().live) return act('live-stop', { id: getState().live.id });
+    return begin(false);
   };
   mute.onclick = () => {
     if (!current?.stream) return;
     current.muted = !current.muted;
     current.stream.getAudioTracks().forEach(track => { track.enabled = !current.muted; });
+    void act('live-muted', { id: current.id, muted: current.muted });
     render(getState());
   };
   window.addEventListener('pagehide', () => void stop(current));
@@ -129,5 +140,5 @@ window.createArtemioLive = function createLive({ $, act, t, getState, onStart, o
   function release(id) {
     if (current?.id === id) dispose(current);
   }
-  return { render, release };
+  return { render, release, resume };
 };

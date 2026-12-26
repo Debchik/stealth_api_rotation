@@ -56,8 +56,10 @@ class ProviderClient extends EventEmitter {
   liveVoices() { return this.#active.liveVoices(); }
   setAccountVoice(voice) { return this.#active.setAccountVoice(voice); }
   refineKnowledgeQuery(request) { return this.#active.refineKnowledgeQuery(request); }
+  prepareText(request) { return this.#active.prepareText?.(request); }
   generateText(request) { return this.#active.generateText(request); }
   contextBudget(request) { return this.#active.contextBudget(request); }
+  readUsageLimits() { return this.#active.readUsageLimits?.() ?? []; }
   dictationAccess(launches, refreshToken) { return this.clients.codex.dictationAccess(launches, refreshToken); }
   listCodexThreads() { return this.clients.codex.listThreads(); }
   readCodexThread(id) { return this.clients.codex.readThread(id); }
@@ -68,8 +70,8 @@ class ProviderClient extends EventEmitter {
   readAntigravityThread(id) { return this.clients.antigravity.readThread(id); }
   interrupt() { return this.#active.interrupt(); }
   disconnect(provider) {
-    if (provider) this.clients[provider]?.disconnect();
-    else for (const client of Object.values(this.clients)) client.disconnect();
+    if (provider) return this.clients[provider]?.disconnect();
+    return Promise.all(Object.values(this.clients).map(client => client.disconnect()));
   }
 }
 

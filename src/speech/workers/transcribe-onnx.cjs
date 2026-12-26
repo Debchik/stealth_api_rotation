@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
-const { SpeechModel, localEngine } = require('../speech-model.cjs');
+const { SpeechModel, localEngine, WHISPER_LANGUAGES } = require('../speech-model.cjs');
 const { timedWords } = require('../speaker-words.cjs');
 const { textMessage } = require('../../shared/i18n.js');
 
@@ -30,7 +30,7 @@ async function main() {
     modelConfig.whisper = {
       encoder: file('turbo-encoder.int8.onnx'),
       decoder: file('turbo-decoder.int8.onnx'),
-      language: language === 'ru' || language === 'en' ? language : '',
+      language: language !== 'auto' && WHISPER_LANGUAGES.includes(language) ? language : '',
       task: 'transcribe',
     };
   } else if (engine === 'gigaam') {
@@ -51,7 +51,7 @@ async function main() {
       request = JSON.parse(line);
       const start = performance.now();
       // Node opens Unicode paths on Windows and provides a V8-owned sample buffer in Electron.
-      const waveform = readWaveFromBinary(await fs.readFile(request.path), false);
+      const waveform = readWaveFromBinary(request.wav ? Buffer.from(request.wav, 'base64') : await fs.readFile(request.path), false);
       if (!waveform?.samples?.length || waveform.sampleRate !== 16000) throw new Error('Use a mono WAV recording with 16-bit PCM audio at 16 kHz.');
       const stream = recognizer.createStream();
       stream.acceptWaveform(waveform);

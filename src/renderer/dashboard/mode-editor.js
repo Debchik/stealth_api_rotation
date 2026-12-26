@@ -1,4 +1,4 @@
-window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions, modeName, t, getState, getLocale, isVisible, onChange }) {
+window.createArtemioModeEditor = function createModeEditor({ $, act, autosave, setOptions, modeName, t, getState, getLocale, isVisible, onChange }) {
   let editingModeId = null;
   let modeActionPending = false;
   let modeStatus = '', sharedPromptsStatus = '';
@@ -42,13 +42,18 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
   }
 
   function canDiscardDraft() {
-    return !hasDraft() || window.confirm(t('Discard unsaved changes to this mode?'));
+    return autosave.pending('mode') || !hasDraft() || window.confirm(t('Discard unsaved changes to this mode?'));
   }
+
+  const modeFields = { 'mode-name': 'name', 'mode-instructions': 'instructions', 'mode-notes-template': 'notesTemplate' };
+  const dirty = new Set();
 
   function renderEditorField(id, value, reset = false) {
     const input = $(id);
     value ??= '';
-    if ((reset || input.dataset.saved === undefined || input.value === input.dataset.saved) && input.value !== value) {
+    const untouched = !dirty.has(id) && document.activeElement !== input &&
+      (input.dataset.saved === undefined || input.value === input.dataset.saved);
+    if ((reset || untouched) && input.value !== value) {
       input.value = value;
     }
     input.dataset.saved = value;
@@ -74,7 +79,7 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
       prompt.setAttribute('aria-label', t('Action prompt {n}', { n: i + 1 }));
       updateLabel(s, i);
       prompt.placeholder = shared || preset?.prompt || s.quickReplyDefaults?.[i] || '';
-      label.readOnly = prompt.readOnly = modeActionPending;
+      label.readOnly = prompt.readOnly = !!busy || modeActionPending;
     });
     $('mode-dirty').hidden = !hasDraft();
     $('mode-name').dataset.mode = mode.id;
@@ -88,9 +93,9 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     $('reset-mode').hidden = plain || !builtIn;
     $('mode-select').disabled = modeActionPending;
     for (const id of ['save-mode', 'reset-mode', 'duplicate-mode', 'activate-mode', 'delete-mode', 'new-mode', 'save-base']) $(id).disabled = !!busy || modeActionPending;
-    for (const id of ['mode-name', 'mode-instructions', 'mode-notes-template']) $(id).readOnly = modeActionPending;
+    for (const id of ['mode-name', 'mode-instructions', 'mode-notes-template']) $(id).readOnly = !!busy || modeActionPending;
     for (const { key, input, restoring } of sharedFields) {
-      input.readOnly = modeActionPending;
+      input.readOnly = !!busy || modeActionPending;
       renderEditorField(input.id, s.preferences[key]);
       if (restoring && s.sharedPromptDefaults && input.value !== s.sharedPromptDefaults[key]) input.value = s.sharedPromptDefaults[key];
     }
@@ -131,12 +136,67 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     }, 120);
   }
 
+  async function saveMode() {
+    const snapshot = new Map(draftFields.filter(field => dirty.has(field.id)).map(field => [field, field.value]));
+    if (!snapshot.size) return true;
+    const payload = { id: editingModeId };
+    for (const [id, key] of Object.entries(modeFields)) {
+      if (dirty.has(id)) payload[key] = $(id).value;
+    }
+    if (actions.some(({ label, prompt }) => dirty.has(label.id) || dirty.has(prompt.id))) {
+      payload.quickActions = actions.map(({ label, prompt }) => ({ label: label.value, prompt: prompt.value }));
+    }
+    const result = await act('save-mode', payload);
+    if (!result.ok) return false;
+    for (const [field, value] of snapshot) {
+      if (field.value !== value) continue;
+      dirty.delete(field.id);
+      delete field.dataset.saved;
+    }
+    if (!draftFields.some(field => dirty.has(field.id))) modeStatus = 'Saved';
+    if (result.value) onChange(result.value);
+    return true;
+  }
+
+  // Send only touched fields so localized defaults follow future locale changes.
+  async function saveShared() {
+    const edited = sharedFields.filter(({ input }) => dirty.has(input.id));
+    if (!edited.length) return true;
+    const values = Object.fromEntries(edited.map(({ key, input, restoring }) => [key, restoring ? '' : input.value]));
+    const result = await act('preferences', values);
+    if (!result.ok) return false;
+    for (const field of edited) {
+      if ((field.restoring ? '' : field.input.value) !== values[field.key]) continue;
+      dirty.delete(field.input.id);
+      delete field.input.dataset.saved;
+      field.restoring = false;
+    }
+    sharedPromptsStatus = 'Saved';
+    if (result.value) onChange(result.value);
+    return true;
+  }
+
+  for (const input of [...draftFields, ...sharedFields.map(field => field.input)]) {
+    input.onblur = () => {
+      if (!dirty.has(input.id) && input.dataset.saved !== undefined && input.value !== input.dataset.saved) {
+        input.value = input.dataset.saved;
+        $('mode-dirty').hidden = !hasDraft();
+      }
+    };
+  }
+
   async function changeModeSettings(name, payload, onSuccess) {
     if (modeActionPending) return;
+    const active = document.activeElement;
     modeActionPending = true;
     render(getState());
     let next;
     try {
+      if (autosave.pending('mode') && !await autosave.flush('mode')) return;
+      if (!name) {
+        onSuccess();
+        return;
+      }
       const result = await act(name, payload);
       if (result.ok) {
         next = result.value;
@@ -145,6 +205,9 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     } finally {
       modeActionPending = false;
       onChange(next || getState());
+      if (isVisible() && active && $('page-modes').contains(active) && document.activeElement === document.body) {
+        (active.closest('[hidden]') || active.disabled ? $('mode-select') : active).focus();
+      }
     }
   }
   $('mode-select').onchange = () => {
@@ -152,12 +215,13 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
       $('mode-select').value = editingModeId;
       return;
     }
-    editingModeId = $('mode-select').value;
-    modeStatus = '';
-    render(getState());
+    const id = $('mode-select').value;
+    return changeModeSettings(null, null, () => { editingModeId = id; modeStatus = ''; });
   };
   $('mode-preview').ontoggle = updateModePreview;
   for (const field of draftFields) field.oninput = () => {
+    dirty.add(field.id);
+    autosave.schedule('mode', saveMode);
     const firstEdit = $('mode-dirty').hidden;
     $('mode-dirty').hidden = !hasDraft();
     modeStatus = '';
@@ -184,10 +248,11 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     });
     $('mode-name').focus();
   };
-  $('save-mode').onclick = () => changeModeSettings('save-mode', modeDraft(), () => {
-    delete $('mode-name').dataset.mode;
-    modeStatus = 'Saved';
-  });
+  $('save-mode').onclick = () => {
+    for (const field of draftFields) if (field.value !== field.dataset.saved) dirty.add(field.id);
+    if (!autosave.pending('mode') && draftFields.some(field => dirty.has(field.id))) autosave.schedule('mode', saveMode);
+    return autosave.flush('mode');
+  };
   $('reset-mode').onclick = async () => {
     const mode = getState().modes.find(m => m.id === editingModeId);
     if (window.confirm(t('Restore defaults for “{name}”? Changes to the name, instructions, quick actions and notes template will be lost.', { name: modeName(t, mode) }))) {
@@ -205,15 +270,15 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     }
   };
   function updateSharedControls(s) {
-    let dirty = false;
+    let changed = false;
     for (const { key, input, reset, restoring } of sharedFields) {
       // An explicit override can match the current translation but stay pinned across languages.
       const overridden = s.sharedPromptEdits?.includes(key);
       reset.disabled = modeActionPending || !s.sharedPromptDefaults || restoring ||
         (!overridden && input.value === s.sharedPromptDefaults[key]);
-      if (input.value !== input.dataset.saved || (restoring && overridden)) dirty = true;
+      if (input.value !== input.dataset.saved || (restoring && overridden)) changed = true;
     }
-    const status = dirty ? 'Unsaved changes' : sharedPromptsStatus;
+    const status = changed ? 'Unsaved changes' : sharedPromptsStatus;
     $('shared-prompts-status').textContent = t(status);
     $('shared-prompts-status').hidden = !status;
   }
@@ -221,6 +286,8 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
   for (const field of sharedFields) {
     field.input.oninput = () => {
       field.restoring = false;
+      dirty.add(field.input.id);
+      autosave.schedule('shared-prompts', saveShared);
       sharedPromptsStatus = '';
       updateSharedControls(getState());
     };
@@ -229,20 +296,16 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
       field.restoring = true;
       field.input.value = state.sharedPromptDefaults[field.key];
       field.input.scrollTop = 0;
+      dirty.add(field.input.id);
+      autosave.schedule('shared-prompts', saveShared);
       sharedPromptsStatus = '';
       updateSharedControls(state);
     };
   }
   $('save-base').onclick = () => {
-    // Reset by clearing the override, so future translations and defaults still apply.
-    const values = Object.fromEntries(sharedFields.map(({ key, input, restoring }) => [key, restoring ? '' : input.value]));
-    return changeModeSettings('preferences', values, () => {
-      for (const field of sharedFields) {
-        delete field.input.dataset.saved;
-        field.restoring = false;
-      }
-      sharedPromptsStatus = 'Saved';
-    });
+    for (const { input } of sharedFields) if (input.value !== input.dataset.saved) dirty.add(input.id);
+    if (!autosave.pending('shared-prompts') && sharedFields.some(({ input }) => dirty.has(input.id))) autosave.schedule('shared-prompts', saveShared);
+    return autosave.flush('shared-prompts');
   };
 
   return { render };

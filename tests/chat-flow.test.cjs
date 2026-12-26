@@ -131,6 +131,43 @@ test('Retry receives the original screenshots and speech after submission fails'
   assert.equal(app.chat().attachments.length, 0);
 });
 
+test('a new question after a failed send does not resubmit a removed screenshot or the failed prompt', async () => {
+  const app = scenario();
+  await app.action('screen');
+  const send = app.codex.ask;
+  app.codex.ask = async () => { throw Error('Transport failure'); };
+  await assert.rejects(app.send('Original question'), /Transport failure/);
+  const [image] = app.chat().attachments;
+  await app.action('remove-image', image.id);
+  app.codex.ask = send;
+  const next = await app.send('New question');
+  assert.equal(next.images.length, 0);
+  assert.doesNotMatch(next.text, /Original question/);
+  assert.match(next.text, /New question/);
+  app.complete({text:'New answer'});
+
+  await app.action('retry', {sessionId:app.chat().id, messageIndex:1});
+  assert.deepEqual(Array.from(app.calls.at(-1).images), [image.path]);
+  assert.match(app.calls.at(-1).text, /Original question/);
+});
+
+test('a removed screenshot from a failed send does not consume the next thread’s estimated budget', async () => {
+  const app = scenario();
+  await app.action('screen');
+  const send = app.codex.ask;
+  app.codex.ask = async () => { throw Error('Transport failure'); };
+  await assert.rejects(app.send('Failed question'), /Transport failure/);
+  await app.action('remove-image', app.chat().attachments[0].id);
+  app.codex.ask = send;
+  await app.send('Short question');
+  app.complete({ thread: 'retained', text: 'Short answer' });
+
+  // The provider knows the window size but has no usage report for this thread.
+  app.codex.contextBudget = () => ({ window: 4000, instructionsIncluded: true });
+  app.electron.dialog.showMessageBox = async (_, options) => assert.fail(options.detail);
+  assert.equal((await app.send('Continue')).threadId, 'retained');
+});
+
 test('regeneration creates versions in the same turn and opens the newest answer', async () => {
  const h = scenario();
  const target = {sessionId: h.run('activeId'), messageIndex: 1};
@@ -416,6 +453,31 @@ test('recognized text from a photo is available to a text-only model', async () 
  assert.equal(h.chat().attachments.length, 0);
  assert.deepEqual(Array.from(h.chat().messages[0].context.attachedDocuments), ['receipt.png']);
 });
+test('a teleprompter script stays with its chat and out of requests, even without any messages', async () => {
+  const h = scenario();
+  const sessionId = h.chat().id;
+  const panel = { sender: h.run('win.webContents') };
+  const action = h.ipc.get('action');
+  const script = { sessionId, text: 'Private outline\n1. Launch date', open: true };
+  assert.equal((await action({}, 'save-teleprompter', script)).ok, false);
+  assert.equal((await action(panel, 'save-teleprompter', script)).value, true);
+  assert.equal(h.snapshot().sessions[0].id, sessionId);
+  assert.equal(h.chat().messages.length, 0);
+  assert.equal(h.calls.length, 0);
+  await h.action('new');
+  assert.notEqual(h.chat().id, sessionId);
+  assert.equal((await action(panel, 'save-teleprompter', script)).value, false);
+  assert.equal(h.chat().teleprompter, undefined);
+  await h.action('session', sessionId);
+  assert.deepEqual(h.snapshot().session.teleprompter, { text: script.text, open: true });
+  const request = await h.send({ text: 'Hello' });
+  assert.doesNotMatch(JSON.stringify(request), /Private outline/);
+  h.complete();
+  assert.equal(h.chat().teleprompter.text, script.text);
+  await h.action('save-teleprompter', { sessionId, text: '' });
+  assert.equal(h.chat().teleprompter, undefined);
+});
+
 test('Starting another chat retains the mode and isolates the draft and thread', async () => {
   const app = scenario();
   app.run("modeId='lecture'");
@@ -728,4 +790,18 @@ test('a saved Codex chat can override and clear its reasoning effort while inher
  h.complete();
  await h.action('new');
  assert.equal(h.run('snapshot().selectedEffort'), 'low');
+});
+
+test('follow-up buttons leave active screen capture, window text and draft files out of the request', async () => {
+  const app = scenario();
+  const { screenContext, attachments } = app.application;
+  screenContext.choose = () => assert.fail('follow-ups must not select screen frames');
+  screenContext.readWindow = () => assert.fail('follow-ups must not read the active document');
+  attachments.reviewDocuments = () => assert.fail('follow-ups must not review draft attachments');
+  app.chat().attachments = [{ id: 'later', kind: 'document', text: 'Draft secret', name: 'draft.txt' }];
+  await app.action('ask', { kind: 'assist', fromAnswer: true, text: 'Explain the result.' });
+  assert.equal(app.calls.length, 1);
+  assert.doesNotMatch(app.calls[0].text, /Draft secret/);
+  assert.equal(app.chat().attachments.length, 1);
+  app.complete();
 });

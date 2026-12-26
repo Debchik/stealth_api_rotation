@@ -57,7 +57,7 @@ function notesLocale(settings) {
       return settings.uiLocale;
     default: {
       const language = responseLanguage(settings);
-      return interfaceLocales.find(item => localeResponseLanguage(item.id) === language)?.id;
+      return interfaceLocales.find(item => item.responseLanguage === language)?.id;
     }
   }
 }
@@ -117,11 +117,13 @@ function messageTitle(input, speech, selected) {
   return title;
 }
 
-function knowledgeQuery({ mode, text, screenText }, speech) {
-  if (mode.id === 'plain') return '';
-  // Keep the full transcript and OCR in the request, but search for the current
-  // question without speaker labels or the lead-in to a selected utterance.
-  return text.trim().slice(0, 4000) || speech.lines.at(-1)?.text.trim().slice(-1600) || screenText.slice(0, 2400);
+function knowledgeQuery({ text, screenText, documents }, speech) {
+  // Keep the query for a retry in another mode. The sending mode controls
+  // whether to search. Attached images carry local OCR separately from a
+  // provider's screen transcription, and neither outranks actual speech.
+  return text.trim().slice(0, 4000) || speech.lines.at(-1)?.text.trim().slice(-1600) ||
+    screenText.trim().slice(0, 2400) ||
+    documents.findLast(file => file.kind === 'image' && file.text?.trim())?.text.trim().slice(0, 2400) || '';
 }
 
 function requestDetails({ mode, preferences, hasImage, screenText, documents }, speech, library) {
@@ -144,7 +146,7 @@ function buildRequest(options) {
   const input = { kind, session, mode, preferences, documents, text: String(text), hasImage, screenText, transcriptGroup };
   const library = mode.id === 'plain' ? [] : context;
   const incremental = kind === 'notes' && Boolean(session.notes) && newNotesOnly;
-  const speech = selectTranscript(session, kind, transcriptIndex, incremental, transcriptGroup, autoReplyEnd);
+  const speech = selectTranscript(session, kind, transcriptIndex, incremental, transcriptGroup, autoReplyEnd, options.leadInTokens);
   const selected = Number.isInteger(transcriptIndex);
   const message = messageTitle(input, speech, selected);
   message.prompt = requestBody(input, speech, selected, incremental);

@@ -10,10 +10,11 @@ const createPanelDOM = require('./helpers/panel-dom.cjs');
 function openPanel() {
   const { window, document } = createPanelDOM();
   const commands = [];
-  let receive, delta;
+  let receive, delta, command;
   window.artemio = {
     snapshot: async () => ({}),
     onState(fn) { receive = fn; },
+    onCommand(fn) { command = fn; },
     onAnswerDelta(fn) { delta = fn; },
     onLevel() {},
     async action(name, payload) {
@@ -24,6 +25,7 @@ function openPanel() {
   const ctx = vm.createContext({
     window, document, console, setTimeout, clearTimeout, marked: new Marked(),
     DOMPurify: { sanitize: value => value }, ArtemioI18n: require('../src/shared/i18n.js'),
+    ArtemioThemes: require('../src/shared/themes.js'),
     ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
   });
   const dir = path.join(__dirname, '../src/renderer/panel');
@@ -34,7 +36,7 @@ function openPanel() {
     vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
   }
   const state = scenario().snapshot();
-  return { window, document, commands, state, receive, delta };
+  return { window, document, commands, state, receive, delta, command };
 }
 
 function openStream() {
@@ -158,13 +160,13 @@ test('switching panel views resumes reading positions within a session only', ()
   assert.equal(content.scrollTop, 0);
   content.scrollTop = 95;
   $('show-session').click();
-  content.scrollTop = 34;
+  $('transcript').scrollTop = 34;
   $('show-chat').click();
   assert.equal(content.scrollTop, 137);
   $('show-tracker').click();
   assert.equal(content.scrollTop, 95);
   $('show-session').click();
-  assert.equal(content.scrollTop, 34);
+  assert.equal($('transcript').scrollTop, 34);
   receive({ ...state, session: { ...state.session, id: 'second' } });
   $('show-tracker').click();
   assert.equal(content.scrollTop, 0);
@@ -235,7 +237,7 @@ test('arrow keys, Home and End focus quick replies without submitting them or st
 });
 
 test('the numbered shortcut and displayed quick action send the same customized prompt exactly once', async () => {
-  const { state, receive, document, commands } = openPanel();
+  const { state, receive, document, commands, command } = openPanel();
   const app = scenario();
   app.run("preferences.quickReplies[2]='Explain the sequence.'");
   Object.assign(state, app.snapshot(), { sessionRunning: true });
@@ -253,7 +255,11 @@ test('the numbered shortcut and displayed quick action send the same customized 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(app.calls.length, 1);
   shortcut(false);
-  await new Promise(resolve => setImmediate(resolve));
+  const forwarded = app.events.filter(([channel, payload]) => channel === 'command' && payload?.quickReply === 2);
+  assert.equal(forwarded.length, 1);
+  await command(forwarded[0][1]);
+  assert.deepEqual(commands, [['quick-reply', 2], ['quick-reply', 2]]);
+  await app.action(...commands[1]);
   assert.equal(app.calls.length, 2);
   assert.match(app.calls[1].text, /Explain the sequence\./);
   app.complete();
@@ -341,9 +347,9 @@ test('choice shortcuts are scoped to the latest chat response, outside editable 
   key({});
   key({ ctrlKey: true }, document.getElementById('question'));
   const dialog = document.getElementById('audio-check-dialog');
-  dialog.open = true;
+  dialog.setAttribute('open', '');
   key({ ctrlKey: true });
-  dialog.open = false;
+  dialog.removeAttribute('open');
   key({ ctrlKey: true, repeat: true });
   key({ ctrlKey: true, isComposing: true });
   key({ ctrlKey: true, shiftKey: true });
@@ -535,6 +541,123 @@ test('ordinary replies request contextual suggestions in the same turn and only 
   assert.equal(commands.length, 0);
   await buttons[0].onclick();
   assert.equal(commands[0][1].text, 'What is a partition?');
+});
+
+test('a chat starting with arithmetic shows and sends follow-ups in the interface language', async () => {
+  const app = scenario();
+  await app.action('ui-locale', 'ru');
+  const request = await app.send({ text: '2+2' });
+  app.complete({ text: '4' });
+  const { document, receive, commands } = openPanel();
+  receive(app.snapshot());
+  const buttons = document.querySelectorAll('.response-choice');
+  assert.equal(buttons.length, 3);
+  assert.ok([...buttons].every(button => /[а-яё]/iu.test(button.textContent)));
+  assert.match(request.instructions, /follow-up[^\n]*Russian/);
+  assert.equal(request.text, '2+2');
+  assert.equal(app.calls.length, 1);
+  await buttons[0].onclick();
+  assert.equal(commands[0][1].text, 'Можете привести конкретный пример?');
+});
+
+test('numeric opening suggestions follow every interface locale without changing the saved answer', async () => {
+  const app = scenario();
+  await app.action('ui-locale', 'fr');
+  await app.send({ text: '2+2' });
+  app.complete({ text: '4' });
+  const saved = app.chat().messages.at(-1);
+  assert.equal(saved.suggestions[0], 'Pouvez-vous donner un exemple concret ?');
+  for (const [locale, start] of [
+    ['de', 'Können Sie'], ['es', '¿Puedes'], ['it', 'Puoi'], ['pt', 'Pode'],
+    ['en', 'Can you'], ['ru', 'Можете'], ['fr', 'Pouvez-vous'],
+  ]) {
+    await app.action('ui-locale', locale);
+    const { suggestions } = app.snapshot().session.messages.at(-1);
+    assert.equal(suggestions.length, 3);
+    assert.ok(suggestions[0].startsWith(start), locale);
+  }
+  assert.equal(saved.suggestions[0], 'Pouvez-vous donner un exemple concret ?');
+});
+
+test('neutral turns follow the latest conversation language before the interface language', async () => {
+  for (const [locale, question, pattern] of [
+    ['ru', 'What is two plus two?', /[a-z]/i],
+    ['en', 'Сколько будет два плюс два?', /[а-яё]/iu],
+  ]) {
+    const app = scenario();
+    await app.action('ui-locale', locale);
+    for (const text of [question, '3+3', '👍']) {
+      await app.send({ text });
+      app.complete({ text: text === question ? '4' : '6' });
+      assert.ok(app.chat().messages.at(-1).suggestions.every(value => pattern.test(value)));
+    }
+  }
+});
+
+test('unrelated footer language cannot establish the language of a numeric chat', async () => {
+  const app = scenario();
+  await app.action('ui-locale', 'ru');
+  await app.send({ text: '2+2' });
+  const raw = '4\n<followups>{"suggestions":["Why?","Как проверить?","What else?"]}</followups>';
+  app.complete({ text: raw });
+  const answer = app.chat().messages.at(-1);
+  assert.equal(answer.rawText, raw);
+  assert.equal(answer.text, '4');
+  assert.equal(answer.suggestions[0], 'Как проверить?');
+  assert.equal(answer.suggestions.length, 3);
+  assert.ok(answer.suggestions.every(value => /[а-яё]/iu.test(value)));
+  await app.action('ui-locale', 'en');
+  await app.send({ text: '2+3' });
+  app.complete({ text: '5' });
+  assert.ok(app.chat().messages.at(-1).suggestions.every(value => /[a-z]/i.test(value)));
+});
+
+test('switching the interface updates saved neutral suggestions without rewriting history or later English turns', async () => {
+  const app = scenario();
+  await app.action('ui-locale', 'en');
+  await app.send({ text: '2+2' });
+  app.complete({ text: '4' });
+  await app.send({ text: 'Can you explain?' });
+  app.complete({ text: 'Two pairs make four.' });
+  await app.send({ text: '3+3' });
+  app.complete({ text: '6' });
+  const saved = app.snapshot().session.messages;
+  assert.ok(saved[1].suggestions.every(value => /[a-z]/i.test(value)));
+  await app.action('ui-locale', 'ru');
+  const { document, receive } = openPanel();
+  const snapshot = app.snapshot();
+  receive(snapshot);
+  const first = document.querySelector('.response-choice');
+  assert.equal(first.textContent, '1. Можете привести конкретный пример?');
+  assert.deepEqual(snapshot.session.messages[3].suggestions, saved[3].suggestions);
+  assert.deepEqual(snapshot.session.messages[5].suggestions, saved[5].suggestions);
+  assert.deepEqual(Array.from(app.chat().messages[1].suggestions), saved[1].suggestions);
+});
+
+test('math notation, links, code and generated speaker labels are not conversation language', async () => {
+  const app = scenario();
+  await app.action('ui-locale', 'ru');
+  app.speak('2 + 2?');
+  await app.send({ text: '' });
+  app.complete({ text: '\\(\\boxed{4}\\)' });
+  await app.send({ text: 'https://example.com' });
+  app.complete({ text: '\x604\x60' });
+  for (const index of [1, 3]) {
+    assert.ok(app.chat().messages[index].suggestions.every(value => /[а-яё]/iu.test(value)));
+  }
+});
+
+test('the selected answer version supplies the language when the next turn has no words', async () => {
+  const app = scenario();
+  await app.action('ui-locale', 'en');
+  await app.send({ text: '2+2' });
+  app.complete({ text: 'Четыре.' });
+  await app.action('retry', { sessionId: app.chat().id, messageIndex: 1 });
+  app.complete({ text: 'Four.' });
+  await app.action('select-answer-version', { sessionId: app.chat().id, messageIndex: 1, step: -1 });
+  await app.send({ text: '3+3' });
+  app.complete({ text: '6' });
+  assert.ok(app.chat().messages.at(-1).suggestions.every(value => /[а-яё]/iu.test(value)));
 });
 
 test('JSON suggestions are validated and fenced examples remain code', () => {

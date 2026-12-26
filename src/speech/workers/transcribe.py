@@ -1,5 +1,7 @@
 """Line-oriented adapter between the desktop app and a resident MLX recognizer."""
 
+import base64
+import io
 import json
 import sys
 from contextlib import redirect_stdout
@@ -32,7 +34,7 @@ def process(line, read, recognize, clear):
             raise ValueError("Expected a JSON transcription request")
         identifier = job.get("id")
         start = monotonic()
-        audio = read(job["path"])
+        audio = read(io.BytesIO(base64.b64decode(job["wav"], validate=True)) if "wav" in job else job["path"])
         with redirect_stdout(sys.stderr):
             hint = job.get("hint") if environ.get("ARTEMIO_SPEECH_ENGINE") == "whisper" else None
             options = {"initial_prompt": hint} if hint else {}

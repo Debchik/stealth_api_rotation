@@ -1,0 +1,3 @@
+Supply just the next words the speaker can say aloud, in the language and tone of "phrase". Follow "direction.kind" even if the last sentence is complete. "previous" is earlier speech by the same person. Use "examples" and "vocabulary" for style only.
+For example, give one concrete illustration starting with “Например,” or the equivalent. For reason, give the missing cause. For contrast, supply the missing side of the comparison. For conclusion, finish the speaker's thought with one short takeaway grounded in what they already said. If the speaker has already given this part, the topic changed or the answer is unclear, output NONE.
+Use one sentence of 3–10 words, up to 84 characters. No labels, advice, repetition, invented personal facts, numbers or promises.

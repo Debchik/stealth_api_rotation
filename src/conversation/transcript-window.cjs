@@ -1,6 +1,7 @@
 const { prompt } = require('../prompts/registry.cjs');
 const { transcriptSpeaker, translator } = require('../shared/i18n.js');
 const { groupTranscript, transcriptKey } = require('./transcript-groups.cjs');
+const { estimateTokens } = require('./context-budget.cjs');
 
 const WHOLE_TRANSCRIPT_ACTIONS = new Set(['notes', 'recap', 'email']);
 const english = translator('en');
@@ -49,7 +50,7 @@ function promptLine(entry) {
   return `${promptSpeaker(entry)}: ${entry.text}`;
 }
 
-function selectTranscript(session, kind, index, newNotesOnly = false, group, autoReplyEnd) {
+function selectTranscript(session, kind, index, newNotesOnly = false, group, autoReplyEnd, leadInTokens) {
   const whole = usesWholeTranscript(kind);
   const grouped = !whole && !Number.isInteger(index);
   const entries = kind === 'auto-reply' && grouped ? automaticTranscriptEntries(session, autoReplyEnd)
@@ -63,6 +64,12 @@ function selectTranscript(session, kind, index, newNotesOnly = false, group, aut
   for (let i = utterances.length - 1; i >= 0; i--) {
     const line = promptLine(utterances[i]);
     if (length + line.length + referenceLength > limit) break;
+    // The last (possibly explicitly selected) utterance is the subject of
+    // the request. Only its lead-in may yield to a smaller model window.
+    if (lines.length && leadInTokens !== undefined) {
+      leadInTokens -= estimateTokens(line + '\n') + (referenceLength ? 8 : 0);
+      if (leadInTokens < 0) break;
+    }
     lines.push(line);
     length += line.length + 1 + referenceLength;
   }

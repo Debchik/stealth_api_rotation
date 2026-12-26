@@ -22,6 +22,8 @@ class CaptureProcess {
     });
     const lines = readJsonLines(child.stdout, message => {
       if (message.type === 'started') {
+        if (this.#stopping) return;
+        this.micPreview = message.micPreview === true;
         this.#ready = true;
         clearTimeout(this.#deadline);
       }
@@ -31,7 +33,7 @@ class CaptureProcess {
     });
     this.#deadline = setTimeout(() => {
       this.failStartup(new Error(STARTUP_ERRORS[process.platform] || STARTUP_ERRORS.darwin));
-      child.kill();
+      this.kill();
     }, startupTimeout);
     child.stdin.on('error', () => {});
     child.stderr.resume();
@@ -49,6 +51,13 @@ class CaptureProcess {
   get started() { return this.#started.promise; }
 
   get stopping() { return this.#stopping; }
+
+  previewMicrophone() {
+    // Older helpers treat unknown stdin commands as a request to stop.
+    if (this.micPreview && !this.#stopping && this.child.stdin.writable && !this.child.stdin.writableLength) {
+      this.child.stdin.write('mic-preview\n');
+    }
+  }
 
   pushMicrophone(pcm) {
     if (!this.#stopping && this.child.stdin.writable && this.child.stdin.writableLength < 65536) {
@@ -79,6 +88,7 @@ class CaptureProcess {
   async stop() {
     if (this.#stopping) return this.#exit.promise;
     this.#stopping = true;
+    if (!this.#ready) this.failStartup(new Error('The operation was cancelled.'));
     if (this.child.exitCode !== null || this.child.signalCode !== null) return this.#exit.promise;
     const deadline = setTimeout(() => this.child.kill(), 3000);
     try {

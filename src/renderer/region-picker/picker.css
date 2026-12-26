@@ -1,0 +1,41 @@
+body {
+  margin: 0;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+  --scrim: rgb(8 14 24 / 36%);
+}
+
+body:has(#selection[hidden]) {
+  background: var(--scrim);
+}
+
+#selection {
+  position: absolute;
+  outline: 2px solid #65d3ff;
+  outline-offset: -2px;
+  box-shadow: 0 0 0 3px #153953, 0 0 0 150vmax var(--scrim);
+}
+
+output {
+  position: absolute;
+  top: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(90%, 680px);
+  box-sizing: border-box;
+  text-align: center;
+  pointer-events: none;
+  padding: 8px 14px;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 10px;
+  background: rgb(17 24 34 / 95%);
+  color: white;
+  font: 500 14px/20px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 14px rgb(0 0 0 / 24%);
+}

@@ -68,10 +68,14 @@ private struct UtteranceBuffer {
         }
     }
 
-    mutating func takeChunk() -> SpeechChunk? {
-        defer { frames.removeAll(); speechFrames = 0 }
+    var currentChunk: SpeechChunk? {
         guard hasSpeech, !frames.isEmpty else { return nil }
         return SpeechChunk(frames: frames, startedAt: startedAt, voicedFrames: speechFrames, speechEndedAt: speechEndedAt)
+    }
+
+    mutating func takeChunk() -> SpeechChunk? {
+        defer { frames.removeAll(); speechFrames = 0 }
+        return currentChunk
     }
 }
 
@@ -135,6 +139,14 @@ final class SpeechSegments {
         if isSpeech && (source != .microphone || utterance.hasSpeech) { setSpeaking(true) }
         if utterance.chunkReady { try flush() }
         if utterance.utteranceEnded { setSpeaking(false) }
+    }
+
+    // A preview never consumes samples or ends the turn.
+    func preview() {
+        guard source == .microphone, let chunk = utterance.currentChunk else { return }
+        let pcm = chunk.frames.map { Int16(max(-32768, min(32767, $0 * 32768))).littleEndian }
+        publish(["type": "mic-preview", "at": chunk.startedAt, "speechEndedAt": chunk.speechEndedAt,
+                 "pcm": pcm.withUnsafeBytes { Data($0).base64EncodedString() }])
     }
 
     func flushIfIdle() throws {

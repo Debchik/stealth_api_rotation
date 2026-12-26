@@ -1,4 +1,4 @@
-const { bundledClaude, copyNotices } = require('./package-notices.cjs');
+const { runtimeOptions } = require('./package-runtime.cjs');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -11,7 +11,7 @@ const { interfaceLocales, translator } = require('../src/shared/i18n.js');
 
 const permissionDescriptions = {
   NSMicrophoneUsageDescription: 'Use your microphone to check audio, transcribe speech or talk to GPT Live through Codex.',
-  NSScreenCaptureUsageDescription: 'Artёmio takes a screenshot when you ask to include the screen in a request.',
+  NSScreenCaptureUsageDescription: 'Artёmio captures screenshots on request and keeps a short screen buffer when you enable screen context.',
   NSAudioCaptureUsageDescription: 'Check the computer audio signal and transcribe it when you start listening.',
 };
 
@@ -38,17 +38,10 @@ function runPython(script, ...args) {
 
 function packageOptions(project, capture) {
   return {
-    dir: project, platform: 'darwin', arch: 'arm64',
+    dir: project, ...runtimeOptions('darwin', 'arm64'),
     name: APP_NAME, executableName: APP_ID, appBundleId: BUNDLE_ID,
-    overwrite: true, asar: false, prune: true,
+    overwrite: true, asar: false,
     icon: path.join(project, 'assets', 'artemio.icns'),
-    // Packager copies from the repo root, so include only app files and production dependencies.
-    afterCopy: [copyNotices],
-    ignore: [
-      bundledClaude, /^\/(?!(?:src|assets|node_modules|package\.json)(?:\/|$))/,
-      /\/(?:\.DS_Store|__pycache__|[^/]+\.pyc)$/,
-      /^\/node_modules\/onnxruntime-node\/bin\/[^/]+\/(?:linux|win32)(?:\/|$)/,
-    ],
     extraResource: [capture, compileDiarize()],
     extendInfo: { CFBundleIconFile: 'artemio.icns', ...permissionDescriptions, LSMinimumSystemVersion: '15.0' }
   };

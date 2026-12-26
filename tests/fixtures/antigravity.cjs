@@ -57,6 +57,7 @@ actions.on('line', line => {
     case 'session/prompt': {
       const { sessionId, prompt } = params;
       const text = prompt[0].text;
+      if (appData && !desktopId) fs.writeFileSync(path.join(process.env.AGY_HOME, appData, 'history.txt'), text);
       if (sessionId === 'old-chat') assert.equal(text, 'Continue the original conversation.');
       if (text === 'Stop me') {
         interrupted = respond;

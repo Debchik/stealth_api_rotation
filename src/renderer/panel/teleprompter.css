@@ -1,0 +1,168 @@
+#view-nav #prompter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 5px;
+  padding-inline: 9px;
+}
+#prompter-toggle svg, .prompter-tools svg { width: 16px; height: 16px; }
+#view-nav #prompter-toggle[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+
+/* The chat keeps its own scroll container, answer navigation and search. */
+.panel-main:has(#teleprompter:not([hidden])) { overflow-y: auto; scrollbar-width: thin; }
+#panel-conversation:has(#teleprompter:not([hidden])) {
+  display: grid;
+  min-height: 180px;
+  grid-template-columns: 45% minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  #view-nav, #chat-search { grid-column: 1 / -1; }
+  #content { grid-area: 3 / 2; }
+  .response-actions { flex-wrap: wrap; height: auto; }
+  .response-more > button { inset: auto -12px 26px auto; }
+}
+#teleprompter, #prompter-reader, #prompter-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+#teleprompter {
+  grid-area: 3 / 1;
+  border-inline-end: 1px solid var(--line);
+  background: rgb(var(--ink) / .025);
+  overflow: hidden;
+}
+#teleprompter.file-drop {
+  outline: 2px dashed var(--focus);
+  outline-offset: -4px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+#prompter-text, #prompter-input {
+  min-height: 0;
+  flex: 1;
+  color: var(--answer-text);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  scrollbar-color: rgb(var(--ink) / .2) transparent;
+  scrollbar-width: thin;
+  user-select: text;
+  line-height: 1.5;
+}
+#prompter-text {
+  padding: 12px 14px 18px 17px;
+  font-size: 18px;
+  font-weight: 450;
+  mask-image: linear-gradient(transparent, black 10px, black calc(100% - 14px), transparent);
+}
+#prompter-input {
+  background: var(--input-bg);
+  padding: 10px 12px;
+  font-size: 14px;
+  margin: 12px 12px 0;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  caret-color: var(--accent);
+}
+#prompter-text:focus-visible, #prompter-input:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+#prompter-hint, #prompter-status {
+  margin: 7px 14px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+#prompter-status { color: var(--warning); }
+.prompter-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#prompter-reader .prompter-tools { flex-wrap: wrap; padding-inline: 5px; gap: 2px; border-top: 1px solid var(--line); }
+.prompter-tools button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 4px;
+  border-radius: 7px;
+}
+#prompter-done, #prompter-play {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 550;
+}
+#prompter-play:enabled:hover, #prompter-done:enabled:hover { background: var(--accent-hover); }
+#prompter-import { padding-inline: 6px; color: var(--answer-text); }
+#prompter-done { margin-inline-start: auto; padding-inline: 13px; }
+#prompter-speed { flex: 1; padding: 0; margin-inline: 4px; accent-color: var(--accent); cursor: pointer; }
+#prompter-rate { width: 32px; font-size: 11px; font-variant-numeric: tabular-nums; }
+#prompter-larger { font-size: 15px; }
+#prompter-edit { margin-inline-start: auto; }
+@container (height < 195px) {
+  #prompter-hint { display: none; }
+  .prompter-tools { padding-block: 3px; }
+  #prompter-input { margin-top: 5px; }
+}
+
+#prompter-text.with-pages {
+  padding: 8px;
+  overflow-anchor: none;
+}
+.prompter-page {
+  width: var(--page-zoom, 100%);
+  position: relative;
+  margin-bottom: 8px;
+  background: white;
+  box-shadow: 0 1px 5px #0002;
+}
+.prompter-page img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-size: 0;
+}
+#prompter-text.following { cursor: pointer; }
+#prompter-text::highlight(prompter-word) {
+  color: #242016;
+  background-color: #ffe177;
+  text-decoration: underline;
+}
+.prompter-marker {
+  position: absolute;
+  pointer-events: none;
+  background: #ffba2266;
+  outline: 2px solid #ec9410;
+  border-radius: 2px;
+}
+#prompter-reader .prompter-tools button[aria-pressed="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+#prompter-reader #prompter-follow[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent);
+}
+#prompter-listening {
+  flex: 1;
+  font-size: 11px;
+  padding-inline: 3px;
+  color: var(--answer-text);
+}
+#prompter-reader #prompter-speed { min-width: 36px; width: 0; }
+#prompter-text.with-styles {
+  background: #fff;
+  color: #242424;
+}

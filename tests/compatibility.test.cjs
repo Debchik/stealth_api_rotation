@@ -18,7 +18,8 @@ test('preload keeps its channel allowlist and passes only the payload to each li
     window: { addEventListener() {} },
   });
   const commands = {
-    snapshot: ['snapshot'], saveDraft: ['save-draft', 'text'], action: ['action', 'open', { id: 4 }],
+    commitEdits: ['commit-edits'], snapshot: ['snapshot'], saveDraft: ['save-draft', 'text'], action: ['action', 'open', { id: 4 }],
+    saveWorkspace: ['save-workspace', { page: 'chat' }],
     recordShortcut: ['record-shortcut'], cancelShortcutRecording: ['cancel-shortcut-recording'],
     searchFileMentions: ['file-mention-search', null],
   };
@@ -27,7 +28,9 @@ test('preload keeps its channel allowlist and passes only the payload to each li
     onShortcutModifiers: 'shortcut-modifiers', onLevel: 'level', onAudioCheck: 'audio-check',
     onFileMentionResults: 'file-mention-results',
   };
-  assert.deepEqual(Object.keys(api).sort(), Object.keys({ ...events, ...commands, attachFiles: true }).sort());
+  assert.deepEqual(Object.keys(api).sort(), Object.keys({ ...events, ...commands, onFlushEdits: true, attachFiles: true, readTeleprompterFile: true }).sort());
+  const script = await api.readTeleprompterFile('chat', { path: '/forged', native: '/speech.docx' });
+  assert.deepEqual(JSON.parse(JSON.stringify(script)), ['read-teleprompter-file', 'chat', { path: '/speech.docx' }]);
   const drop = await api.attachFiles('chat', [
     { path: '/forged', native: '/real.png' },
     { path: '/forged', name: 'screenshot.png', size: 2, arrayBuffer: async () => new Uint8Array([5, 6]).buffer },
@@ -38,6 +41,12 @@ test('preload keeps its channel allowlist and passes only the payload to each li
   for (const [name, expected] of Object.entries(commands)) {
     assert.deepEqual(api[name](...expected.slice(1), 'extra'), expected);
   }
+  const acknowledgements = [];
+  ipc.invoke = (...args) => acknowledgements.push(args);
+  api.onFlushEdits(async (...args) => { assert.deepEqual(args, []); return true; });
+  ipc.emit('flush-edits', { sender: 1 }, 123);
+  await new Promise(setImmediate);
+  assert.deepEqual(acknowledgements, [['edits-flushed', 123, true]]);
   const received = [];
   for (const [name, event] of Object.entries(events)) {
     api[name]((...args) => received.push([name, ...args]));

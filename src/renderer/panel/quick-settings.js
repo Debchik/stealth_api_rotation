@@ -89,10 +89,8 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
       $('quick-voice-enabled').checked = !!p.speakAnswers;
       updateOptions($('quick-voice-output'), ArtemioAnswerVoice.voiceOutputOptions(t, quickVoiceOutputs, p.voiceOutput), p.voiceOutput || '');
     }
-    const options=[['',t('Monitor with the Artёmio window')],...(s.displays||[]).map(d=>[d.id,d.label || t('Monitor {index}',d)])];
-    if(p.displayId && !options.some(([id])=>id===p.displayId)) options.push([p.displayId,t('Disconnected monitor')]);
-    updateOptions($('quick-display'),options,p.displayId || '');
-    $('quick-display').parentElement.hidden = !!s.wayland;
+    window.ArtemioCaptureSources.render(displaySelect, s, 'screenshot', t, act);
+    window.ArtemioControls.renderScreenControls(s, t, act, 'quick-row');
     for (const slider of sliders) {
       const { input, key, fallback } = slider;
       if (document.activeElement !== input) input.value = p[key] || fallback;
@@ -110,6 +108,15 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
     $('click-through-row').title = s.nativeWayland ? $('quick-unlock').textContent : formatShortcutLabel(s);
     $('quick-click-through').checked = !!s.clickThrough;
     $('quick-auto').checked=!!p.autoReply;
+    $('quick-completion').checked = !!p.speechCompletion;
+    $('quick-completion-audio').hidden = p.speechToText !== 'codex' || !!p.microphoneBrowser;
+    $('quick-completion-paused').hidden = !p.previewRequests;
+    $('quick-completion-repair').checked = p.speechCompletionRepair !== false;
+    $('quick-completion-repair').parentElement.hidden = $('quick-completion-repair-help').hidden = !p.speechCompletion;
+    $('quick-completion-repair').disabled = !!p.previewRequests;
+    $('quick-completion-question').checked = !!p.speechCompletionQuestion;
+    $('quick-completion-question').parentElement.hidden = $('quick-completion-question-help').hidden = !p.speechCompletion;
+    $('quick-completion-question').disabled = !!p.previewRequests;
     const canUseContext = s.supportsModes && s.modeId !== 'plain';
     for (const [id, key] of [['quick-system-context','systemContext'],['quick-knowledge','knowledgeSearch']]) {
       const checkbox = $(id);
@@ -166,8 +173,15 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
   document.addEventListener('focusin', closeOutside);
   window.addEventListener('resize', showQuickSettings);
   $('quick-toggle').onclick = () => quickSettingsRequest ? closeQuickSettings() : openQuickSettings();
+  $('screen-context-indicator').onclick = async () => {
+    $('context-displays').open = true;
+    if ($('quick-settings').hidden) await openQuickSettings();
+    const group = $('context-displays');
+    group.querySelector('summary').focus({preventScroll:true});
+    group.scrollIntoView?.({block:'nearest'});
+  };
   $('quick-close').onclick = () => closeQuickSettings();
-  for (const [button, page] of [['quick-shortcuts', 'shortcuts'], ['quick-materials', 'materials'], ['quick-full-settings']]) {
+  for (const [button, page] of [['quick-shortcuts', 'shortcuts'], ['quick-appearance', 'appearance'], ['quick-materials', 'materials'], ['quick-full-settings']]) {
     $(button).onclick = () => {
       closeQuickSettings();
       return page ? act('open-dashboard', page) : act('open-settings');
@@ -189,15 +203,15 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
   const displaySelect = $('quick-display');
   for (const event of ['focusin', 'pointerover', 'click']) {
     displaySelect.addEventListener(event, ({ target }) => {
-      if (target instanceof HTMLOptionElement) void act('preview-display', target.value);
+      if (target instanceof HTMLOptionElement) {
+        void act('preview-display', event === 'pointerover' ? { hover: target.value } : target.value);
+      }
     });
   }
-  displaySelect.onchange = () => {
-    const displayId = displaySelect.value;
-    void act('preview-display', displayId);
-    return act('widget-preferences', { displayId });
-  };
-  for (const [id,key] of [['quick-on-top','alwaysOnTop'],['quick-buttons','interactiveButtons'],['quick-auto','autoReply'],['quick-voice-enabled','speakAnswers'],['quick-system-context','systemContext'],['quick-knowledge','knowledgeSearch'],['quick-multi','multiScreenshot']]) {
+  displaySelect.addEventListener('pointerout', ({ target }) => {
+    if (target instanceof HTMLOptionElement && displaySelect.matches(':open')) void act('preview-display', null);
+  });
+  for (const [id,key] of [['quick-on-top','alwaysOnTop'],['quick-buttons','interactiveButtons'],['quick-auto','autoReply'],['quick-completion','speechCompletion'],['quick-completion-repair','speechCompletionRepair'],['quick-completion-question','speechCompletionQuestion'],['quick-voice-enabled','speakAnswers'],['quick-system-context','systemContext'],['quick-knowledge','knowledgeSearch'],['quick-multi','multiScreenshot']]) {
     $(id).onchange=()=>act('widget-preferences',{[key]:$(id).checked});
   }
   for (const slider of sliders) {

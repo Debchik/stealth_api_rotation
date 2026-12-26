@@ -95,6 +95,31 @@ test('linked Codex chats use the target history and recover from disconnection',
   assert.equal(rpc.listenerCount('notification'), 1);
 });
 
+test('linked Codex history cannot reintroduce unsuccessful turns into Live', () => {
+  const turns = ['completed', 'failed', 'interrupted', 'inProgress'].map(status => ({
+    status, items: [
+      { type: 'userMessage', content: [{ type: 'text', text: status + ' document' }] },
+      { type: 'agentMessage', text: status + ' answer' },
+    ],
+  }));
+  const items = liveContext([], '', turns);
+  assert.deepEqual(items.slice(1).map(item => item.text), ['completed document', 'completed answer']);
+});
+
+test('Live matches local and linked messages before truncating long UTF-8 prompts', () => {
+  const prompt = 'Я'.repeat(4001);
+  const messages = [{ role: 'user', text: 'Short label', prompt }];
+  const turns = [{ items: [
+    { type: 'agentMessage', text: 'Earlier answer' },
+    { type: 'userMessage', content: [{ type: 'text', text: prompt }] },
+  ] }];
+  const items = liveContext(messages, '', turns).slice(1);
+  assert.deepEqual(items.map(item => item.role), ['assistant', 'user']);
+  assert.equal(items[0].text, 'Earlier answer');
+  assert.match(items[1].text, /^…Я+$/u);
+  assert.ok(Buffer.byteLength(items[1].text) <= 8000);
+});
+
 test('startup failure frees the thread without leaving an open listener or accepting stale speech', async () => {
   const { start, rpc, client, event, captions } = transport();
   const request = rpc.request;
@@ -123,6 +148,16 @@ test('the initial conversation is bounded, role-preserving and excludes private 
   const long = liveContext(Array(30).fill({ role: 'user', text: 'Я🟠'.repeat(8000) }), 'я'.repeat(30000));
   assert.ok(long.reduce((n, item) => n + Buffer.byteLength(item.text), 0) <= 30000);
   assert.doesNotMatch(JSON.stringify(long), /�/);
+});
+
+test('Live excludes the document in a failed turn and keeps interrupted voice captions', () => {
+  const messages = [
+    { role: 'user', text: 'Original question', prompt: 'Unsent document' },
+    { role: 'assistant', state: 'failed', text: 'Error' },
+    { role: 'user', live: true, text: 'Spoken question' },
+    { role: 'assistant', live: true, state: 'interrupted', text: 'Partial caption' },
+  ];
+  assert.deepEqual(liveContext(messages, '').slice(1).map(item => item.text), ['Spoken question', 'Partial caption']);
 });
 
 test('ChatGPT voices keep their account IDs and are only written on request', async () => {

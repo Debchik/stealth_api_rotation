@@ -2,16 +2,18 @@ const { validSuggestions } = require('../shared/answer-voice.js');
 const { randomUUID } = require('node:crypto');
 const { chatMessageText, sessionTitle } = require('../shared/i18n.js');
 const { UiError } = require('../shared/errors.cjs');
+const { THEME_NAME_LIMIT, themeNameKey } = require('../shared/themes.js');
 const { restorePreferences, DEFAULT_SHORTCUTS } = require('./preferences.cjs');
 const { QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { ATTACHED_TEXT_LIMIT } = require('../conversation/session-request.cjs');
 const { defaultModes, SHARED_PROMPT_DEFAULTS } = require('../conversation/mode-presets.cjs');
 const { storePrompts, restorePrompts, PROFILE_VERSION } = require('../conversation/prompt-profile.cjs');
-const { transcriptKey } = require('../conversation/transcript-groups.cjs');
+const { coveredNotesKeys, transcriptKey } = require('../conversation/transcript-window.cjs');
 const { markEdit } = require('../prompts/overrides.cjs');
 const { compileVocabulary } = require('../speech/vocabulary.cjs');
 const { MEMORY_LIMIT } = require('../knowledge/library.cjs');
 const { ensureAgendaIds } = require('./meeting-tracker.cjs');
+const { validFolderPath } = require('../knowledge/folders.cjs');
 
 const FORMAT = 'artemio';
 const VERSION = 1;
@@ -69,6 +71,13 @@ function codeHistory(input) {
   return result;
 }
 
+function portableTeleprompter(input) {
+  if (input == null) return;
+  const text = string(record(input).text, 100_000);
+  // PDF references and page layout belong to the original profile.
+  if (text.trim()) return { text, open: input.open === true };
+}
+
 function chatData(chat, image, ui) {
   record(chat);
   const transcript = list(chat.transcript ?? []).map(line => {
@@ -79,6 +88,7 @@ function chatData(chat, image, ui) {
     for (const field of ['at', 'speaker', 'seconds', 'duration']) {
       if (Number.isFinite(line[field])) entry[field] = line[field];
     }
+    if (line.duringVoicePlayback === true) entry.duringVoicePlayback = true;
     return { ...entry, ...strings(line, ['originalText', 'engine']) };
   });
   const message = (item, version = false) => {
@@ -132,15 +142,45 @@ function chatData(chat, image, ui) {
     }))),
     transcriptReplies: list(chat.transcriptReplies ?? []).map(item => message(item)),
     notes: string(chat.notes ?? ''), draft: string(chat.draft ?? ''),
-    notesTranscriptKeys: list(chat.notesTranscriptKeys ?? []).map(key => string(key, 65536)),
+    teleprompter: portableTeleprompter(chat.teleprompter),
+    notesTranscriptKeys: list(ui ? coveredNotesKeys(chat) : chat.notesTranscriptKeys ?? []).map(key => string(key, 65536)),
     attachments: files(chat.attachments, image),
   };
 }
 
+function portableChats(source, image, ui) {
+  const chats = list(source, 10000).map(chat => chatData(chat, image, ui));
+  // Only positions within this export can link chats. Local IDs never cross profiles.
+  const positions = ui && new Map(source.map(({ id }, index) => [id, index]));
+  for (const [index, { branch }] of source.entries()) {
+    if (branch === undefined) continue;
+    const { messageIndex, number } = record(branch);
+    const parentIndex = ui ? positions.get(branch.sessionId) : branch.parentIndex;
+    if (ui && parentIndex === undefined) continue;
+    check(Number.isInteger(parentIndex) && parentIndex >= 0 && parentIndex < chats.length);
+    check(Number.isInteger(messageIndex) && messageIndex >= 0 &&
+      messageIndex < chats[index].messages.length && messageIndex < chats[parentIndex].messages.length);
+    check(Number.isSafeInteger(number) && number > 0);
+    chats[index].branch = { parentIndex, messageIndex, number };
+  }
+  // A path may join an earlier path, but must never revisit one of its own chats.
+  const visited = new Map();
+  for (const start of chats.keys()) {
+    let index = start;
+    while (chats[index].branch && !visited.has(index)) {
+      visited.set(index, start);
+      index = chats[index].branch.parentIndex;
+    }
+    check(visited.get(index) !== start);
+  }
+  return chats;
+}
+
 function portableSettings(input) {
-  const result = strings(record(input), ['theme', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'questionFilter', 'replyPace', 'diarizationEngine'], 60);
+  const result = strings(record(input), ['theme', 'accentColor', 'windowsBackdrop', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'questionFilter', 'replyPace', 'diarizationEngine'], 60);
+  if (input.customThemes !== undefined) result.customThemes = list(input.customThemes);
   for (const flag of ['autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes',
-    'contentProtection', 'noFocusWhenPrivate', 'alwaysOnTop', 'interactiveButtons', 'autoReply', 'autoSuggestions', 'micQuestions', 'questionContext', 'ignoreLogistics', 'speakAnswers', 'speakFirstTwo', 'echoSuppression', 'diarization', 'refineSpeakers',
+    'contentProtection', 'noFocusWhenPrivate', 'alwaysOnTop', 'interactiveButtons', 'autoReply', 'autoSuggestions', 'micQuestions', 'questionContext', 'ignoreLogistics', 'speakFirstTwo', 'speechCompletion', 'speechCompletionRepair', 'speechCompletionQuestion', 'speakAnswers', 'echoSuppression', 'diarization', 'refineSpeakers',
     'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot', 'showRequestDetails']) {
     if (typeof input[flag] === 'boolean') result[flag] = input[flag];
   }
@@ -195,7 +235,11 @@ function portableMaterials(data) {
     check(document.text.trim());
     if (row.memory === true) {
       check(document.text.length <= MEMORY_LIMIT);
-      return { ...document, memory: true };
+      return { ...document, memory: true, ...(row.automatic === true && { automatic: true }) };
+    }
+    if (row.folderPath !== undefined) {
+      check(validFolderPath(row.folderPath) && validFolderPath(document.name) && !document.name.includes('/'));
+      document.folderPath = row.folderPath;
     }
     return document;
   });
@@ -221,7 +265,7 @@ function profileData(input, image) {
 function exportData(parts, sessions, image, documents) {
   const data = {
     format: FORMAT, version: VERSION, createdAt: new Date().toISOString(),
-    chats: list(sessions, 10000).map(chat => chatData(chat, image, parts.presentation.ui)),
+    chats: portableChats(sessions, image, parts.presentation?.ui),
   };
   if (documents) {
     const { preferences, modes } = parts.settings.state;
@@ -247,7 +291,7 @@ function readData(raw, scope) {
     check(Number.isInteger(item.image) && item.image >= 0 && typeof images[item.image] === 'string');
     return item.image;
   };
-  const chats = list(raw.chats, 10000).map(row => chatData(row, image));
+  const chats = portableChats(raw.chats, image);
   const profile = scope === 'profile' && raw.profile ? profileData(raw.profile, image) : undefined;
   if (!profile && !chats.length) throw new UiError('No chats in this file.');
   return { images, chats, profile };
@@ -264,6 +308,37 @@ function previewData({ chats, profile }) {
       title: chat.title, createdAt: chat.createdAt, messages: chat.messages.length, files: count(chat),
     })),
   };
+}
+
+// Keep locally edited palettes. Reimporting the same file should also reuse
+// the numbered copy created for an earlier naming conflict.
+function importCustomThemes(next, current, onMatch) {
+  const themes = new Map(current.map(item => [themeNameKey(item.name), item]));
+  const ids = new Set(current.map(item => item.id));
+  const incomingNames = new Set(next.customThemes.map(item => themeNameKey(item.name)));
+  const selected = next.theme;
+  for (const item of next.customThemes) {
+    let name = item.name;
+    for (let n = 1; ; n++) {
+      if (n > 1) {
+        const suffix = ' (' + n + ')';
+        name = item.name.slice(0, THEME_NAME_LIMIT - suffix.length).trimEnd().toWellFormed() + suffix;
+        if (incomingNames.has(themeNameKey(name))) continue;
+      }
+      const key = themeNameKey(name);
+      const existing = themes.get(key);
+      if (existing && ['base', 'bg', 'panel', 'ink', 'accent'].some(field => existing[field] !== item[field])) continue;
+      const id = existing?.id ?? (ids.has(item.id) ? 'custom-' + randomUUID() : item.id);
+      if (!existing) {
+        ids.add(id);
+        themes.set(key, { ...item, id, name });
+      }
+      if (item.id === selected) next.theme = id;
+      onMatch?.(item, themes.get(key), !!existing);
+      break;
+    }
+  }
+  next.customThemes = [...themes.values()];
 }
 
 function importPrompts(prompts, preferences, current, modeIds) {
@@ -319,6 +394,7 @@ function importChat(chat, sessionRecord, modeIds, profileIds, attachments) {
     ...session, title: chat.title, createdAt: chat.createdAt, listenedMs: chat.listenedMs, codeLanguage: chat.codeLanguage,
     agenda: chat.agenda?.map(row => ({ ...row, source: keys.get(row.source) })),
     notes: chat.notes, draft: chat.draft, materialProfileId: profileIds.get(chat.materialProfileId) ?? 'global',
+    teleprompter: chat.teleprompter,
     messages: chat.messages.map(restore), transcriptReplies: chat.transcriptReplies.map(restore),
     sentTranscriptKeys: session.transcript.map(line => line.id),
     notesTranscriptKeys: chat.notesTranscriptKeys.map(key => keys.get(key) || ''),
@@ -326,4 +402,15 @@ function importChat(chat, sessionRecord, modeIds, profileIds, attachments) {
   };
 }
 
-module.exports = { check, exportData, readData, previewData, importPrompts, importMaterials, importChat, builtinIds };
+function importChats(chats, indices, sessionRecord, modeIds, profileIds, attachments) {
+  const sessions = chats.map((chat, index) => indices.has(index)
+    ? importChat(chat, sessionRecord, modeIds, profileIds, attachments) : undefined);
+  for (const index of indices) {
+    const branch = chats[index].branch;
+    const parent = branch && sessions[branch.parentIndex];
+    if (parent) sessions[index].branch = { sessionId: parent.id, messageIndex: branch.messageIndex, number: branch.number };
+  }
+  return sessions.filter(Boolean);
+}
+
+module.exports = { check, exportData, readData, previewData, importCustomThemes, importPrompts, importMaterials, importChats, builtinIds };

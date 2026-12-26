@@ -16,7 +16,16 @@ input[type="checkbox"] {
 
   input[type="checkbox"]:checked {
     border-color: var(--accent);
-    background: var(--accent) url("checkbox-check.svg") center / 12px 12px no-repeat;
+    background: var(--accent);
+  }
+
+  input[type="checkbox"]:checked::before {
+    content: "";
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--accent-text);
+    mask: url("checkbox-check.svg") center / 12px 12px no-repeat;
   }
 
   /* Switches take effect immediately. Lists and bulk selection keep checkmarks. */

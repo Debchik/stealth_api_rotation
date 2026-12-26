@@ -1,17 +1,18 @@
 // Explicit check with known speech. Only counts from the active session are printed.
 const { setTimeout: wait } = require('node:timers/promises');
-const { readFile } = require('node:fs/promises');
 const { homedir } = require('node:os');
 const { join } = require('node:path');
+const { readHistory } = require('../../src/main/history-database.cjs');
 
 async function check(expression, source) {
   const pattern = new RegExp(expression || 'college|graduation|three stories|connecting the dots', 'i');
-  const file = join(homedir(), 'Library/Application Support/Artёmio/history.json');
+  const directory = process.env.ARTEMIO_DATA_DIR || join(homedir(), 'Library/Application Support/Artёmio');
   const end = Date.now() + 25000;
   for (;;) {
-    const { sessions: [current] } = JSON.parse(await readFile(file, 'utf8'));
+    const saved = readHistory(directory);
+    const current = saved?.sessions.find(session => session.id === saved.activeId);
     const words = [];
-    for (const segment of current.transcript) {
+    for (const segment of current?.transcript || []) {
       if (segment.source === source) words.push(segment.text);
     }
     const count = words.length + ' ' + source + ' segments; ';

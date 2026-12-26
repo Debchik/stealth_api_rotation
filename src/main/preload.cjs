@@ -23,7 +23,17 @@ const api = {
   snapshot: () => ipc.invoke('snapshot'),
   action: (name, value) => ipc.invoke('action', name, value),
   attachFiles: async (sessionId, files) => ipc.invoke('attach-files', sessionId, await Promise.all(Array.from(files, droppedFile))),
+  readTeleprompterFile: async (sessionId, file) => ipc.invoke('read-teleprompter-file', sessionId, await droppedFile(file)),
   saveDraft: text => ipc.invoke('save-draft', text),
+  commitEdits: () => ipc.invoke('commit-edits'),
+  onFlushEdits(callback) {
+    ipc.on('flush-edits', async (_, request) => {
+      let saved = false;
+      try { saved = await callback() === true; }
+      finally { await ipc.invoke('edits-flushed', request, saved); }
+    });
+  },
+  saveWorkspace: state => ipc.invoke('save-workspace', state),
   recordShortcut: () => ipc.invoke('record-shortcut'),
   cancelShortcutRecording: () => ipc.invoke('cancel-shortcut-recording'),
   searchFileMentions: query => ipc.invoke('file-mention-search', query),

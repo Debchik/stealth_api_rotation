@@ -1,8 +1,58 @@
 import AVFoundation
+import ApplicationServices
 import CoreAudio
 import Foundation
 
 @main struct PCMTests {
+    static func checkWindowText() {
+        let selection = CaptureOptions(["--window-text", "window:42:0", "--selection"])
+        precondition(selection.operation == .windowText && selection.value == "window:42:0")
+        precondition(selection.selection && !selection.document)
+        let both = CaptureOptions(["--window-text", "window:42:0", "--selection", "--document"])
+        let text = "Слово 🪶 \n"
+        let fields = [kAXRoleAttribute: kAXTextAreaRole, kAXValueAttribute: text,
+                      kAXSelectedTextAttribute: "🪶 ", kAXSubroleAttribute: kAXSecureTextFieldSubrole]
+        let blocked = WindowText.extract(both) { key in
+            precondition(![kAXValueAttribute, kAXSelectedTextAttribute].contains(key))
+            return fields[key] as CFTypeRef?
+        }
+        precondition(blocked == ["unavailable": "protected"])
+        let selected = WindowText.extract(selection) { key in
+            precondition(key != kAXValueAttribute)
+            return key == kAXSubroleAttribute ? nil : fields[key] as CFTypeRef?
+        }
+        precondition(selected == ["selection": "🪶 "])
+        let complete = WindowText.extract(both) { key in
+            key == kAXSubroleAttribute ? nil : fields[key] as CFTypeRef?
+        }
+        precondition(complete == ["selection": "🪶 ", "document": text])
+        var range = CFRange(location: 6, length: 3)
+        let selectionRange = AXValueCreate(.cfRange, &range)
+        let rangeOnly = WindowText.extract(both, rangeText: { span in
+            (text as NSString).substring(with: NSRange(location: span.location, length: span.length))
+        }) { key -> CFTypeRef? in
+            switch key {
+            case kAXRoleAttribute: return kAXTextAreaRole as CFString
+            case kAXNumberOfCharactersAttribute: return NSNumber(value: text.utf16.count)
+            case kAXSelectedTextRangeAttribute: return selectionRange
+            default: return nil
+            }
+        }
+        precondition(rangeOnly == complete)
+        let oversized = WindowText.extract(both) { key in
+            precondition(key != kAXValueAttribute)
+            if key == kAXNumberOfCharactersAttribute { return NSNumber(value: 100_001) }
+            return key == kAXSubroleAttribute ? nil : fields[key] as CFTypeRef?
+        }
+        precondition(oversized == ["unavailable": "too-large", "selection": "🪶 "])
+        for invalid in ["/tmp/title.txt", "https://example.test/test", "file://attacker/tmp/a",
+                        "file:relative.txt", "file:///tmp/%00", "file:///tmp/a#anchor"] {
+            precondition(WindowText.localPath(invalid) == nil)
+        }
+        precondition(WindowText.localPath("file:///tmp/one%20two.txt") == "/tmp/one two.txt")
+        print("PASS: window text respects the requested fields, protected editors, size limits and local file hints")
+    }
+
     static func checkCommands() {
         let options = CaptureOptions(["--listen", "first", "--meter", "Me", "--listen", "second", "--pid", "-9"])
         precondition(options.operation == .meter && options.value == "Me")
@@ -11,7 +61,17 @@ import Foundation
         precondition(CaptureOptions(["--devices", "--read-document", "x"]).operation == .document)
         precondition(CaptureOptions(["--listen"]).value == "")
         precondition(CaptureOptions(["--pid", "invalid"]).pid == nil)
+        precondition(ScreenSelection("42,43") == .displays([42, 43]))
+        precondition(ScreenSelection("window:42:0") == .window(42))
+        precondition(ScreenSelection("region:42:1280:720:100:20:1180:700") == .region(
+            42, CGSize(width: 1280, height: 720), CGRect(x: 100, y: 20, width: 1180, height: 700)))
+        for invalid in ["", "window::0", "window:42:1", "window:42:0,43", "42,window:43:0",
+                        "region:42:1280:720:100:20:1181:700", "region:42:1280:720:0:0:1:0",
+                        "region:42:1280:720:-1:20:1180:700", "region:42:1280:720:100:20:1180"] {
+            precondition(ScreenSelection(invalid) == nil)
+        }
         precondition(CaptureCommand("flush:a:b", browserAudio: false) == .flush("a:b"))
+        precondition(CaptureCommand("mic-preview", browserAudio: false) == .microphonePreview)
         precondition(CaptureCommand("speak:{\"text\":\"a:b\"}", browserAudio: false) == .speak("{\"text\":\"a:b\"}"))
         precondition(CaptureCommand("mic-pcm:AQID", browserAudio: true) == .microphone(Data([1, 2, 3])))
         precondition(CaptureCommand("mic-pcm:AQID", browserAudio: false) == nil)
@@ -115,6 +175,7 @@ import Foundation
         checkBrowserPCM()
         checkCapturePlan()
         checkCommands()
+        checkWindowText()
         try checkAudioRoutes()
         var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: 0, mData: nil))
         precondition(withUnsafeBytes(of: list, Devices.channelCount) == 2)
@@ -234,8 +295,13 @@ import Foundation
         let prefixDirectory = directory.appendingPathComponent("pre-roll")
         try FileManager.default.createDirectory(at: prefixDirectory, withIntermediateDirectories: false)
         var chunkEvents: [(path: String, at: Double)] = []
+        var previews: [Data] = []
         var microphoneEvents: [String] = []
         let withPreRoll = SpeechSegments(.microphone, directory: prefixDirectory.path, publish: { event in
+            if event["type"] as? String == "mic-preview" {
+                precondition(abs((event["at"] as? Double ?? 0) - 19.75) < 0.00001)
+                previews.append(Data(base64Encoded: event["pcm"] as! String)!)
+            }
             if event["type"] as? String == "segment", let path = event["path"] as? String, let at = event["at"] as? Double {
                 precondition(abs((event["speechEndedAt"] as? Double ?? 0) - 20.24) < 0.00001)
                 chunkEvents.append((path, at))
@@ -249,9 +315,16 @@ import Foundation
         for _ in 0..<3 { try withPreRoll.append(speech) }
         for i in 0..<1920 { data[i] = 0.1 }
         try withPreRoll.append(speech, at: 20)
+        withPreRoll.preview()
+        precondition(previews.isEmpty)
         try withPreRoll.append(speech, at: 20.12)
+        withPreRoll.preview()
+        precondition(previews.first?.count == (4000 + 3840) * 2 && chunkEvents.isEmpty)
+        precondition(microphoneEvents == ["start"])
         clockTime += 1
         try withPreRoll.flushIfIdle()
+        withPreRoll.preview()
+        precondition(previews.count == 1, "Previews must not flush or replay a finished microphone segment")
         precondition(microphoneEvents == ["start", "segment", "end"], "Microphone activity must cover the segment until it is published")
         precondition(chunkEvents.count == 1 && abs(chunkEvents[0].at - 19.75) < 0.00001)
         let chunk = try AVAudioFile(forReading: URL(fileURLWithPath: chunkEvents[0].path))

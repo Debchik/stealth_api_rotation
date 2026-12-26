@@ -75,8 +75,12 @@
 #quick-unlock { font-size: 11px; font-weight: 400; color: var(--muted); }
 #quick-live-retry { padding-inline-start: 0; color: var(--link); font-size: 12px; }
 .quick-action:not(:disabled):hover { background: rgb(var(--ink) / .105); }
-#quick-shortcuts svg { width: 10px; height: 10px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.5; }
-.quick-row:has(>select) { display: grid; grid-template-columns: minmax(0, 38%) minmax(0, 1fr); overflow-wrap: anywhere; }
+.quick-action svg { width: 10px; height: 10px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.quick-row:has(> select) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
+  overflow-wrap: anywhere;
+}
 .quick-row select {
   width: 100%;
   height: 32px;
@@ -99,6 +103,9 @@
 #quick-display::picker-icon { display: none; }
 #quick-display::picker(select) {
   appearance: base-select;
+  max-width: min(420px, 90vw);
+  max-height: 65vh;
+  overflow-wrap: anywhere;
   color: inherit;
   background: var(--popover);
   border: 1px solid rgb(var(--ink) / .24);

@@ -1,0 +1,68 @@
+#command-palette {
+  width: min(460px, calc(100vw - 32px));
+  height: min(352px, calc(100vh - 24px));
+  padding: 0;
+  overflow: hidden;
+  color: var(--answer-text, var(--text));
+  background: var(--popover, var(--panel));
+  border: 1px solid rgb(var(--ink) / .16);
+  border-radius: 15px;
+  box-shadow: 0 12px 50px #0004;
+  -webkit-app-region: no-drag;
+
+  &[open] { display: flex; flex-direction: column; }
+  &::backdrop { background: #0005; }
+  .palette-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+  input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    padding: 4px 0;
+    color: var(--answer-text, var(--text));
+    background: transparent;
+    font: inherit;
+    font-size: 15px;
+  }
+  .palette-search:focus-within { border-color: var(--accent); }
+  input::placeholder, button, kbd, p { color: var(--muted); }
+  button, kbd {
+    border: 1px solid rgb(var(--ink) / .18);
+    border-radius: 5px;
+    font: inherit;
+    font-size: 11px;
+    padding: 2px 6px;
+  }
+  p { text-align: center; margin: auto; }
+  [role="listbox"] { overflow: auto; padding: 6px; scrollbar-width: thin; }
+  [role="option"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 8px;
+  }
+  [role="option"] span { overflow-wrap: anywhere; }
+  [role="option"] kbd { flex-shrink: 0; white-space: nowrap; }
+  [aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+}
+@media (forced-colors: active) {
+  #command-palette [aria-selected="true"] { outline: 2px solid Highlight; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #command-palette[open] { animation: palette-open 260ms linear(0, .48 17%, .89 34%, 1.035 54%, .996 85%, 1); }
+}
+@keyframes palette-open {
+  from { transform: translateY(-12px) scale(.97); }
+  to { transform: translateY(0) scale(1); }
+}

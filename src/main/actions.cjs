@@ -2,7 +2,7 @@
 const windowCommands = ['open-settings', 'toggle-privacy', 'compact', 'more', 'preferences'];
 const chatCommands = ['new', 'listen', 'screen', 'type-question', 'choose-mode', 'choose-model'];
 const measured = new Set([...windowCommands, ...chatCommands]);
-const leaveLive = new Set(['ask', 'listen', 'toggle-session', 'end-session', 'new', 'session', 'close-chat']);
+const leaveLive = new Set(['ask', 'listen', 'toggle-session', 'end-session', 'new', 'new-incognito', 'session', 'close-chat']);
 
 function createActions(parts) {
   const { state } = parts.windows;
@@ -18,6 +18,7 @@ function createActions(parts) {
       if (measured.has(name)) state.windowHealth?.record('action', { action: name });
       const run = routes.get(name);
       if (!run) throw new Error('Unknown action.');
+      if (leaveLive.has(name) || name === 'live-begin' || name === 'live-stop') parts.recovery?.cancelResume();
       if (leaveLive.has(name) && parts.live?.liveStatus()) {
         const session = parts.sessions.active();
         await parts.live.endLive();

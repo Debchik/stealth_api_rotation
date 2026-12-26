@@ -25,7 +25,7 @@ function affects(platform, file) {
     ['scripts/build-windows.cjs', 'scripts/windows-installer.nsi'].includes(file)) return platform === 'windows';
   if (file === 'scripts/build-linux.cjs') return platform === 'linux';
   if (/^(native|licenses)\/macos\/|^scripts\/signing\//.test(file) ||
-    ['requirements.lock', 'scripts/build.cjs', 'scripts/bundle-python.py', 'scripts/check-bundle-paths.py',
+    ['requirements.lock', 'scripts/build.cjs', 'scripts/build-dmg.cjs', 'scripts/bundle-python.py', 'scripts/check-bundle-paths.py',
       'scripts/compile-capture.cjs', 'scripts/macos-install.cjs', 'scripts/signing.cjs'].includes(file)) return platform === 'macos';
   return true;
 }

@@ -13,6 +13,7 @@ const { advertisedWindow, modelEntry, modelWindow } = require('./model-catalog.c
 const { readJsonLines } = require('../../shared/json-lines.cjs');
 const { encodeClaudeMessage, writeClaudeInstructions, claudePrintArgs } = require('./print-request.cjs');
 const { ClaudeTurnStream, SIGN_IN } = require('./turn-stream.cjs');
+const { claudeLimits } = require('../usage-limits.cjs');
 const runFile = promisify(execFile);
 
 function claudeSessionId(value) {
@@ -62,6 +63,7 @@ class ClaudeRun {
   constructor(sessionId, options) {
     this.sessionId = sessionId;
     this.linked = options.existingClaudeChat;
+    this.ephemeral = options.ephemeral;
     this.stream = new ClaudeTurnStream(options);
   }
 
@@ -132,19 +134,30 @@ class ClaudeClient extends EventEmitter {
     this.connected = true;
     return { models, auth: account.authMethod, account: { type: account.authMethod, email: account.email, planType: account.subscriptionType } };
   }
-  async listModels() {
+  async #readMetadata(read, timeout) {
+    const options = this.sdkOptions(new AbortController());
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
     // Initialize the installed CLI without a user message or a persisted session.
-    const session = query({ prompt: (async function* () {})(), options: this.sdkOptions(new AbortController()) });
-    const timer = setTimeout(() => session.close(), 15000);
+    const session = query({ prompt: (async function* () {})(), options });
+    const timer = setTimeout(() => session.close(), timeout);
+    try { return await read(session); }
+    finally { clearTimeout(timer); session.close(); }
+  }
+  async readUsageLimits() {
+    this.#requireConnection();
+    const usage = await this.#readMetadata(session =>
+      session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), 8000);
+    return claudeLimits(usage);
+  }
+  async listModels() {
     try {
-      const models = await session.supportedModels();
+      const models = await this.#readMetadata(session => session.supportedModels(), 15000);
       if (!models.length) throw new Error('Claude Code returned no models.');
       this.modelWindows = new Map(models.map(model => [model.value, advertisedWindow(model, this.env)]));
       return models.map(modelEntry);
     } catch (error) {
       throw new Error('Could not load models from Claude Code.', { cause: error });
-    } finally { clearTimeout(timer); session.close(); }
+    }
   }
   sdkOptions(abortController) {
     return {
@@ -156,7 +169,7 @@ class ClaudeClient extends EventEmitter {
     };
   }
   refineKnowledgeQuery(request) { return this.generateText(request); }
-  async generateText({ text, instructions, model, effort, signal, maxOutput }) {
+  async generateText({ text, instructions, model, effort, signal, maxOutput, onDelta }) {
     this.#requireConnection();
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
     const controller = new AbortController();
@@ -167,8 +180,10 @@ class ClaudeClient extends EventEmitter {
     try {
       session = query({ prompt: text, options: {
         ...this.sdkOptions(controller), systemPrompt: instructions, model, maxTurns: 1, ...(effort ? { effort } : {}),
+        ...(onDelta && { includePartialMessages: true }),
       } });
       for await (const event of session) {
+        if (event.type === 'stream_event' && event.event?.delta?.type === 'text_delta') onDelta?.(event.event.delta.text);
         if (event.type === 'result') return event.subtype === 'success' ? event.result.slice(0, maxOutput) : '';
       }
       return '';
@@ -213,11 +228,12 @@ class ClaudeClient extends EventEmitter {
       : Math.max(0, usage.tokens - estimateTokens(usage.instructions));
     return { window, usedTokens, instructionsIncluded };
   }
-  #complete(run, status, message) {
+  #complete(run, status, message, usage) {
     if (run.done) return;
     this.#release(run);
     const result = { status: run.cancelled ? 'interrupted' : status };
     if (message) result.error = { message };
+    if (usage && result.status === 'completed') result.usage = usage;
     this.emit('completed', result);
   }
 
@@ -235,7 +251,7 @@ class ClaudeClient extends EventEmitter {
     if (existingClaudeChat && (!threadId || claudeSessionId(threadId) !== threadId)) {
       throw new Error('Enter a Claude chat ID.');
     }
-    const options = { existingClaudeChat, model, serviceTier, instructions };
+    const options = { existingClaudeChat, resumed: Boolean(threadId), model, serviceTier, instructions, ephemeral: request.ephemeral };
     this.run = new ClaudeRun(threadId || randomUUID(), options);
     this.busy = true;
     return this.run;
@@ -249,18 +265,18 @@ class ClaudeClient extends EventEmitter {
       this.#complete(run, 'failed', 'This Claude chat is unavailable.');
       return;
     }
-    if (id && this.thread !== id) {
+    if (!run.ephemeral && id && this.thread !== id) {
       this.thread = id;
       this.emit('thread', id);
     }
     for (const [type, event] of run.stream.read(message)) {
       switch (type) {
         case 'finish':
-          this.#complete(run, event.status, event.error);
+          this.#complete(run, event.status, event.error, event.usage);
           break;
         case 'usage': {
           const { observedWindow, ...usage } = event;
-          this.threadUsage.set(run.sessionId, usage);
+          if (!run.ephemeral) this.threadUsage.set(run.sessionId, usage);
           if (usage.selection && observedWindow > 0) this.observedWindows.set(usage.selection, observedWindow);
           break;
         }
@@ -306,7 +322,7 @@ class ClaudeClient extends EventEmitter {
         threadId, sessionId, existingClaudeChat, smart, model, serviceTier, effort, ephemeral: request.ephemeral,
       });
       await this.#send(run, useOriginal ? threadCwd : this.cwd, args, input);
-      return { threadId: sessionId };
+      return run.ephemeral ? {} : { threadId: sessionId };
     } catch (error) {
       this.#release(run);
       void run.prompt?.dispose();

@@ -7,12 +7,14 @@ const { chatMessageText, count, localizeDocument, renderMessage, resolveLocale, 
 const { errorNotice } = require('../src/shared/errors.cjs');
 const { HistoryStore } = require('../src/main/history-store.cjs');
 const locales = require('../src/shared/locales.js');
+const { template, checkLocale, browserScript, extensionScript } = require('../scripts/locales.cjs');
+const { restorePreferences } = require('../src/main/preferences.cjs');
 const harness = require('./helpers/workflow-harness.cjs');
 
 const ru = translator('ru');
 const en = translator('en');
 
-test('HTML text and accessible labels have a Russian translation and can switch back', () => {
+test('all pages switch text and accessible labels between every bundled locale and back', () => {
   for (const page of ['about', 'dashboard', 'panel']) {
     const { document } = parseHTML(fs.readFileSync(require.resolve(`../src/renderer/${page}/index.html`), 'utf8'));
     const fields = [...document.querySelectorAll('[data-i18n], [data-i18n-attrs]')].flatMap(element => {
@@ -22,22 +24,56 @@ test('HTML text and accessible labels have a Russian translation and can switch 
       }
       return fields.map(read => ({ read, source: read() }));
     });
-    localizeDocument(document, 'ru-RU');
-    assert.equal(document.documentElement.lang, 'ru');
-    for (const { read, source } of fields) {
-      assert.ok(Object.hasOwn(locales.ru.messages, source), `${page} is missing “${source}”`);
-      assert.equal(read(), ru(source), `${page} did not localize “${source}”`);
+    for (const [id, { messages, direction }] of Object.entries(locales)) {
+      localizeDocument(document, id);
+      assert.equal(document.documentElement.lang, id);
+      assert.equal(document.documentElement.dir, direction);
+      for (const { read, source } of fields) {
+        assert.ok(Object.hasOwn(messages, source), `${id} ${page} is missing “${source}”`);
+        assert.equal(read(), messages[source], `${id} ${page} did not localize “${source}”`);
+      }
     }
     localizeDocument(document, 'en');
     for (const { read, source } of fields) assert.equal(read(), en(source));
   }
 });
 
-test('locale selection, interpolation and plural fallback apply across registries', () => {
-  const placeholders = value => new Set([...value.matchAll(/\{(\w+)\}/g)].map(match => match[1]));
-  for (const [id, { messages }] of Object.entries(locales)) {
-    for (const [key, value] of Object.entries(messages)) assert.deepEqual(placeholders(value), placeholders(key), `${id}: ${key}`);
+test('all catalogs match the English keys, placeholders and local plural forms', () => {
+  for (const [id, catalog] of Object.entries(locales)) assert.deepEqual(checkLocale(id, catalog), [], id);
+  const fr = structuredClone(locales.fr);
+  delete fr.messages.Settings;
+  fr.messages['Version {version}'] = 'Version {id}';
+  delete fr.counts.files.one;
+  assert.deepEqual(checkLocale('fr', fr).sort(), [
+    'Check placeholders: Version {version}', 'Missing: Settings', 'Missing: files.one',
+  ]);
+});
+
+test('browser and main process agree on regional preferences, labels, replies and counts', () => {
+  const browser = {};
+  vm.runInNewContext(browserScript(), browser);
+  vm.runInNewContext(fs.readFileSync(require.resolve('../src/shared/i18n.js'), 'utf8'), browser);
+  const api = browser.ArtemioI18n;
+  for (const [region, id, label, language, files] of [
+    ['es-MX', 'es', 'Ajustes', 'Spanish', '2 archivos'],
+    ['fr_CA', 'fr', 'Paramètres', 'French', '2 fichiers'],
+    ['de-AT', 'de', 'Einstellungen', 'German', '2 Dateien'],
+    ['it-CH', 'it', 'Impostazioni', 'Italian', '2 file'],
+    ['pt-BR', 'pt', 'Configurações', 'Portuguese', '2 arquivos'],
+    ['pt-PT', 'pt', 'Configurações', 'Portuguese', '2 arquivos'],
+  ]) {
+    assert.equal(restorePreferences({}, region).uiLocale, id);
+    assert.equal(restorePreferences({ uiLocale: region, whisperLanguage: id }, 'ru').whisperLanguage, id);
+    assert.equal(api.resolveLocale(region), id);
+    assert.equal(api.translator(region)('Settings'), label);
+    assert.equal(translator(region)('Settings'), label);
+    assert.equal(api.localeResponseLanguage(region), language);
+    assert.equal(api.count(region, 2, 'files'), files);
   }
+  assert.equal(restorePreferences({ whisperLanguage: 'qaa' }).whisperLanguage, 'auto');
+});
+
+test('locale selection, interpolation and plural fallback apply across registries', () => {
   assert.equal(resolveLocale('xx-INVALID', 'RU_ru'), 'ru');
   assert.equal(resolveLocale('??'), 'en');
   assert.equal(count('ru-RU', 1, 'characters'), '1 знак');
@@ -47,16 +83,41 @@ test('locale selection, interpolation and plural fallback apply across registrie
   assert.equal(count('qaa', 2, 'characters'), '2 characters');
 });
 
-test('a registered Chinese locale works with regional spellings and English fallback', () => {
+test('the exported microphone page follows browser languages and localizes both permission outcomes', async () => {
+  const html = fs.readFileSync(require.resolve('../src/renderer/browser-extension/setup.html'), 'utf8');
+  const setup = fs.readFileSync(require.resolve('../src/renderer/browser-extension/setup.js'), 'utf8');
+  for (const id of Object.keys(locales)) {
+    const { document } = parseHTML(html);
+    const navigator = {
+      languages: ['qaa', id],
+      mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+    };
+    const context = vm.createContext({ document, navigator, chrome: { storage: { local: { set() {} } } } });
+    vm.runInContext(extensionScript(), context);
+    vm.runInContext(setup, context);
+    const allow = document.getElementById('allow');
+    const status = document.getElementById('status');
+    const t = translator(id);
+    assert.equal(document.documentElement.lang, id);
+    assert.equal(document.title, t('extension.title'));
+    assert.equal(allow.textContent, t('extension.allow'));
+    assert.equal(context.ArtemioI18n.hasMessage('Settings'), false);
+    await allow.onclick();
+    assert.equal(status.textContent, t('extension.ready'));
+    navigator.mediaDevices.getUserMedia = async () => { throw new Error('denied'); };
+    await allow.onclick();
+    assert.equal(status.textContent, t('extension.denied'));
+  }
+});
+
+test('a partially translated template supports regional spellings and English fallback', () => {
+  const chinese = template('zh-Hans');
+  assert.equal(chinese.responseLanguage, 'Simplified Chinese');
+  assert.equal(template('ar').direction, 'rtl');
+  chinese.counts.characters.other = '{count} 个字符';
+  chinese.messages.Settings = '设置';
   const browser = {
-    ArtemioLocales: {
-      ...locales,
-      'zh-Hans': {
-        name: '简体中文', responseLanguage: 'Simplified Chinese', direction: 'ltr',
-        counts: { characters: { other: '{count} 个字符' } },
-        messages: { Settings: '设置' },
-      },
-    },
+    ArtemioLocales: { ...locales, 'zh-Hans': chinese },
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../src/shared/i18n.js'), 'utf8'), browser);
   const i18n = browser.ArtemioI18n;
@@ -64,20 +125,28 @@ test('a registered Chinese locale works with regional spellings and English fall
   assert.equal(i18n.translator('zh-CN')('Settings'), '设置');
   assert.equal(i18n.translator('zh-CN')('Edit menu'), 'Edit');
   assert.equal(i18n.count('zh-CN', 12, 'characters'), '12 个字符');
+  assert.equal(i18n.count('zh-CN', 1, 'files'), '1 file');
   assert.equal(i18n.localeResponseLanguage('zh-CN'), 'Simplified Chinese');
   assert.ok(i18n.interfaceLocales.some(({ id }) => id === 'zh-Hans'));
 });
 
-test('an ENOSPC history write re-renders in both interface languages and clears after a successful retry', async () => {
+test('a history error follows the interface language and clears after a successful retry', async context => {
   let diskFull = true;
-  const h = harness({ fileSystem: { writeFile: async () => {
+  const h = harness();
+  context.mock.method(h.run('historyStore'), 'write', async () => {
     if (diskFull) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
-  } } });
+  });
   assert.equal(await h.run('writeState()'), false);
   assert.match(h.run('snapshot().problem'), /^Could not save history\. There is not enough free disk space/);
   const russian = await h.run("action('ui-locale', 'ru')");
   assert.equal(russian.problem, 'Не удалось сохранить историю. На диске закончилось свободное место. Освободите место и повторите попытку.');
   assert.doesNotMatch(russian.problem, /ENOSPC|write/);
+  for (const id of ['es', 'fr', 'de', 'it', 'pt']) {
+    const snapshot = await h.run(`action('ui-locale', '${id}')`);
+    const t = translator(id);
+    const detail = t('There is not enough free disk space. Free up some space and try again.');
+    assert.equal(snapshot.problem, t('Could not save history. {detail}', { detail }));
+  }
   diskFull = false;
   assert.equal(await h.run('writeState()'), true);
   assert.equal(h.run('snapshot().problem'), '');
@@ -141,8 +210,10 @@ test('history restores speaker labels in saved chat bubbles and keeps message co
       context: { ...context, screenTranscription: true } },
   ];
   const saved = { sessions: [{ title: speech, messages, transcript, lastPreparedRequest: { label: speech, prompt, context } }] };
-  const store = new HistoryStore('/fixture', { readFile: async () => JSON.stringify(saved) });
+  const store = new HistoryStore(':memory:');
+  await store.write(saved);
   const { sessions: [session] } = await store.load({ applicationAudio: false });
+  await store.close();
   const display = 'Я: Реплика\nMe: цитата\nГоворящий 2 (Компьютер): Ответ.';
   assert.deepEqual(session.messages.map(message => chatMessageText(ru, message)), [
     display, speech, 'Me: текст\n\n' + display, display + '\n\nMe: текст на снимке',

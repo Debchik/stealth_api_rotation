@@ -336,6 +336,7 @@ function renderer(name, app) {
   const ctx = vm.createContext({
     window, document, console, setTimeout, clearTimeout, marked: new Marked(),
     ArtemioI18n: require('../src/shared/i18n.js'),
+    ArtemioThemes: require('../src/shared/themes.js'),
     ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
     DOMPurify: { sanitize: value => value },
   });

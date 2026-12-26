@@ -1,6 +1,11 @@
-const { speechWords } = require('./speech-content.cjs');
+// Keep decimal points and negative contractions intact. Dropping punctuation
+// would let word joining turn 1.5 into 15 or let fuzzy matching skip the t in can't.
+function words(text) {
+  const normalized = text.toLowerCase().replaceAll('ё', 'е').replaceAll('’', "'")
+    .replaceAll(/(?<=\p{N}),(?=\p{N})/gu, '.');
+  return normalized.match(/\p{N}+(?:\.\p{N}+)+|[\p{L}\p{M}\p{N}]+(?:'t\b)?/gu) || [];
+}
 
-const words = text => speechWords(text.replaceAll(/[Ёё]/gu, 'е'));
 const raw = entry => entry.originalText ?? entry.text;
 const end = entry => entry.at + entry.duration;
 const timed = entry => Number.isFinite(entry.at) && Number.isFinite(entry.duration) && entry.duration > 0;
@@ -22,7 +27,7 @@ function sameSpelling(phrase, playback) {
 }
 
 // A change of number or polarity can be a correction from the local speaker.
-const protectedWord = word => /\p{N}|^(?:не|нет|ни|без|no|not|never)$/u.test(word);
+const protectedWord = word => /\p{N}|n't$|^(?:не|нет|ни|без|no|not|never|cannot)$/u.test(word);
 
 function matchesPlayback(mic, playback) {
   // Word edit distance to a contiguous part of playback. Both ends of the

@@ -3,12 +3,21 @@ const vm = require('node:vm');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { createRequire } = require('node:module');
+const { afterEach } = require('node:test');
+const { HistoryStore } = require('../../src/main/history-store.cjs');
 
 const mainFile = require.resolve('../..');
 const requireFromMain = createRequire(mainFile);
 const mainDir = path.dirname(mainFile);
 
-function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir = '/tmp/artemio-workflow-tests', platform = 'darwin', env = {}, now } = {}){
+// Close SQLite workers before the test's temporary directories are removed.
+const diskStores = new Set();
+afterEach(async () => {
+ for (const app of diskStores) await Promise.all([app.persistence.closeHistory(), app.materials.knowledgeBase.close()]);
+ diskStores.clear();
+});
+
+function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir, platform = 'darwin', env = {}, now, preserveTimers = false } = {}){
  const calls=[],events=[],ipc=new Map(),shortcuts=new Map(),appEvents=new Map();let captures=0, profiles=[], claudeProfiles=[];
  const bitmap = Buffer.from('PNG');
  const image = {
@@ -23,7 +32,7 @@ function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir = '/t
      commandLine: { appendSwitch() {}, getSwitchValue() { return ''; } }, setPath() {}, setName() {},
      on(name, callback) { return appEvents.set(name, callback); },
      whenReady: () => new Promise(() => {}),
-     getPath: () => dataDir, requestSingleInstanceLock: () => true,
+     getPath: () => dataDir || '/tmp/artemio-workflow-tests', requestSingleInstanceLock: () => true,
    },
    systemPreferences: { getMediaAccessStatus: () => 'granted' },
    ipcMain: { handle: (key, fn) => ipc.set(key, fn) },
@@ -76,6 +85,9 @@ function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir = '/t
    ['../providers/codex/profiles.cjs', { ...requireFromMain('../providers/codex/profiles.cjs'), discoverCodexProfiles: async () => profiles }],
    ['../providers/claude/profiles.cjs', { ...requireFromMain('../providers/claude/profiles.cjs'), discoverClaudeProfiles: async () => claudeProfiles }],
  ]);
+ if (!dataDir) modules.set('./history-store.cjs', {
+   HistoryStore: class extends HistoryStore { constructor() { super(':memory:'); } },
+ });
  if (execFile) modules.set('node:child_process', { execFile });
  if (now) modules.set('node:perf_hooks', { performance: { now } });
  const runtime = { platform, env, argv: [], resourcesPath: '', execPath: process.execPath };
@@ -88,7 +100,7 @@ function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir = '/t
  const context = vm.createContext({
    console, Buffer, clearTimeout, AbortController, AbortSignal,
    process: runtime,
-   setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 1)),
+   setTimeout: preserveTimers ? setTimeout : (fn, ms) => setTimeout(fn, Math.min(ms, 1)),
    path, fakeWin: win,
    WindowPrivacy: requireFromMain('./windows/privacy.cjs').WindowPrivacy,
    SemanticIndex: requireFromMain('../knowledge/semantic-index.cjs').SemanticIndex,
@@ -123,6 +135,7 @@ function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir = '/t
    return module.exports;
  }
  const application = load(applicationFile).createApplication();
+ if (dataDir) diskStores.add(application);
  application.lifecycle.start();
  Object.assign(context, application.environment);
  // Existing workflow scenarios can inspect a domain through the same instance the IPC handlers use.
@@ -153,7 +166,8 @@ function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir = '/t
  // Renderers receive a separate copy of the snapshot across IPC.
  const snapshot = () => JSON.parse(run('JSON.stringify(snapshot())'));
  return {
-   run, snapshot, calls, events, ipc, codex, audio, electron, shortcuts, appEvents,
+   application, run, snapshot, calls, events, ipc, codex, audio, electron, shortcuts, appEvents,
+   historyStore: application.persistence.historyStore,
    captures: () => captures,
    setProfiles(value) { profiles = value; },
    setClaudeProfiles(value) { claudeProfiles = value; },

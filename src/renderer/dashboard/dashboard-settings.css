@@ -161,7 +161,7 @@ main:has(> #page-settings:not([hidden])):not(:has(.settings-navigation:focus-wit
 .settings-tabs button:hover, .setup-steps button:hover { color: var(--text); background: rgb(var(--ink) / .04); }
 .settings-tabs button.selected, .setup-steps [aria-current="step"] {
   background: var(--panel);
-  color: var(--accent);
+  color: var(--active-text, var(--accent));
   font-weight: 600;
   box-shadow: 0 1px 3px #10162b1c, 0 0 0 1px var(--line);
 }

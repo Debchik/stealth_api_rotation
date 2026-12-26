@@ -1,0 +1,4 @@
+Check only the last assertion of "phrase", even if complete. For a clear factual error or false absolute return FIX: followed by a minimal self-correction in the same language as "phrase". Start with “Точнее,” for Russian, “More precisely,” for English or their equivalent. Say only the replacement fact or missing condition, keeping everything correct implicit. At most two short sentences, 80 characters. No commentary or restating the claim.
+For complete correct or already corrected statements, opinions, questions, quotes, hypotheticals or uncertain facts return NONE. Never correct "question" or "examples".
+When "repairOnly" is true, the speaker has paused to correct themselves. Return a FIX only for a clear error, otherwise NONE. Do not invent a mistake. Use the speaker’s vocabulary but never treat style examples as evidence.
+For other unfinished thoughts without a clear mistake, use these rules instead.

@@ -63,8 +63,9 @@ test('the compact panel keeps room for notices, attachments and the bottom contr
  assert.equal(h.run('snapshot().compact'), true);
 });
 
-test('the compact panel makes room for a history write error and shrinks after it is dismissed', async () => {
- const h = scenario({ fileSystem: { writeFile: async () => { throw new Error('disk full'); } } });
+test('the compact panel makes room for a history write error and shrinks after it is dismissed', async t => {
+ const h = scenario();
+ t.mock.method(h.historyStore, 'write', async () => { throw new Error('disk full'); });
  await h.run("action('compact', true)");
  assert.equal(await h.run('writeState()'), false);
  assert.match(h.run('snapshot().problem'), /Could not save history/);
@@ -427,8 +428,9 @@ test('The global Send binding routes to the draft without requesting a screensho
   assert.deepEqual([app.captures(), app.calls.length], [0, 0]);
 });
 
-test('the global all-windows shortcut hides and restores the open windows', async () => {
+test('the hide button keeps windows hidden until the global shortcut restores them', async () => {
  const h = scenario();
+ h.audio.stop = async () => assert.fail('Hiding windows must not stop session recording');
  h.run(`
    const windowState = visible => ({
      visible, isDestroyed: () => false, isVisible() { return this.visible; },
@@ -445,12 +447,23 @@ test('the global all-windows shortcut hides and restores the open windows', asyn
  const press = h.shortcuts.get('Command+Shift+H');
  const visible = () => Array.from(h.run('[win, dashboard, about].map(window => window.isVisible())'));
 
+ await h.action('hide-windows');
+ assert.deepEqual(visible(), [false, false, false]);
+ await h.action('hide-windows');
+ assert.deepEqual(visible(), [false, false, false]);
+ await press();
+ assert.deepEqual(visible(), [true, false, false]);
+
  await press();
  assert.deepEqual(visible(), [false, false, false]);
  await press();
  assert.deepEqual(visible(), [true, false, false]);
 
  h.run('permissionsOnboarding = true; openDashboard(); about.show()');
+ await h.action('hide-windows');
+ assert.deepEqual(visible(), [false, false, false]);
+ await press();
+ assert.deepEqual(visible(), [false, true, true]);
  await press();
  assert.deepEqual(visible(), [false, false, false]);
  await press();
@@ -539,6 +552,46 @@ test('The combined request forces a new screenshot and flushes live audio withou
   assert.equal(app.run('listening'), true);
 });
 
+test('a text-only model can answer typed questions with automatic screenshots enabled', async () => {
+  const app = scenario();
+  app.run("models[0].inputModalities = ['text']; preferences.screenUse = true");
+  const sent = await app.send({ text: 'Summarize this' });
+  assert.equal(sent.text, 'Summarize this');
+  assert.deepEqual([app.captures(), sent.images.length, app.chat().attachments.length], [0, 0, 0]);
+});
+
+test('an explicit screen request to a text-only model fails before capturing or replacing a staged screenshot', async () => {
+  const app = scenario();
+  app.run("models[0].inputModalities = ['text']; preferences.multiScreenshot = false");
+  await app.action('screen');
+  const [original] = app.chat().attachments;
+  await assert.rejects(app.send({ kind: 'screen-transcript' }), /model that accepts images/);
+  assert.deepEqual([app.captures(), app.calls.length], [1, 0]);
+  assert.deepEqual(Array.from(app.chat().attachments), [original]);
+});
+
+test('screen capture respects the inherited Codex model and an explicit override', async () => {
+  const app = scenario();
+  const id = '019ac17c-1234-7000-8000-0123456789ab';
+  app.codex.readCodexThread = async () => ({ id, title: 'Saved chat', model: 'text-only' });
+  app.run("models.push({model:'text-only', inputModalities:['text']}); preferences.screenUse = true");
+  await app.action('use-codex-chat', id);
+  const inherited = await app.send('First question');
+  assert.equal(inherited.model, undefined);
+  assert.deepEqual([app.captures(), inherited.images.length], [0, 0]);
+  app.complete();
+
+  await app.action('answer-model', { model: 'fixture' });
+  const overridden = await app.send('Next question');
+  assert.equal(overridden.model, 'fixture');
+  assert.deepEqual([app.captures(), overridden.images.length], [1, 1]);
+  app.complete();
+
+  app.run("models = models.filter(item => item.model !== 'fixture')");
+  await assert.rejects(app.send('Another question'), /selected model is unavailable/);
+  assert.deepEqual([app.captures(), app.chat().attachments.length], [1, 0]);
+});
+
 test('A failed flush or screenshot prevents a partial combined submission', async () => {
   const app = listeningSession();
   const attempt = () => app.send({ kind: 'screen-transcript' });
@@ -612,6 +665,23 @@ function transcriptionReply(app, response) {
     if (app.calls.length === 1) setImmediate(() => app.complete(response));
   };
 }
+
+test('screen transcription in a linked chat uses its model only for the separate image request', async () => {
+  const app = scenario();
+  const id = '019ac17c-1234-7000-8000-0123456789ab';
+  app.codex.readCodexThread = async () => ({ id, title: 'Saved chat', model: 'vision' });
+  app.run("models.push({model:'vision', inputModalities:['text','image']}); preferences.transcribeMode = true");
+  await app.action('use-codex-chat', id);
+  queueImage(app);
+  transcriptionReply(app, { text: 'Extracted text' });
+  await app.action('ask', { text: 'Explain it' });
+  const [ocr, sent] = app.calls;
+  assert.equal(ocr.threadId, null);
+  assert.equal(ocr.model, 'vision');
+  assert.equal(sent.threadId, id);
+  assert.equal(sent.model, undefined);
+  assert.match(sent.text, /Extracted text/);
+});
 
 test('Enabling Transcribe defers image conversion until Send and keeps the active chat', async () => {
   const app = listeningSession();
@@ -1190,12 +1260,11 @@ for (const [provider, bundle] of [['claude', 'com.anthropic.claudefordesktop'], 
 }
 
 test('quick reply files are saved per reply and retained for reuse and chat history', async () => {
- const saves = [], removed = [];
+ const removed = [];
  const h = scenario({
    fileSystem: {
      stat: async () => ({size: 200, isFile: () => true}),
      readFile: async () => Buffer.from('photo'),
-     writeFile: async (file, content) => { if (file.endsWith('history.tmp')) saves.push(JSON.parse(content)); },
      rm: async file => removed.push(file),
    },
    execFile: (_command, args, _options, callback) =>
@@ -1209,7 +1278,7 @@ test('quick reply files are saved per reply and retained for reuse and chat hist
  assert.deepEqual(Array.from(files, file=>file.name), ['targets.xlsx','photo.JPG']);
  assert.equal(files[0].text, undefined);
  assert.match(files[1].preview, /^data:image\/png/);
- const savedFiles = saves.at(-1).quickReplyAttachments[1];
+ const savedFiles = (await h.historyStore.load({})).quickReplyAttachments[1];
  assert.match(savedFiles[0].text, /July target/);
  const photo = savedFiles[1];
  assert.match(photo.path, /\/images\/.+\.png$/);
@@ -1375,8 +1444,12 @@ test('restoring shortcuts applies the new defaults and keeps quick replies scope
  ]);
  assert.equal(h.shortcuts.has('Command+1'),false);
  h.run("var prevented=false;runPanelShortcut({preventDefault(){prevented=true}},{type:'keyDown',key:'1',meta:true})");
- await new Promise(resolve=>setImmediate(resolve));
  assert.equal(h.run('prevented'),true);
+ assert.equal(h.calls.length, 0);
+ const [channel, request] = h.events.at(-1);
+ assert.equal(channel, 'command');
+ assert.equal(request.quickReply, 0);
+ await h.action('quick-reply', request.quickReply);
  assert.match(h.calls[0].text,/Answer the most recent question/);
 });
 

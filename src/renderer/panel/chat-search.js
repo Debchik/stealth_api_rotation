@@ -103,7 +103,11 @@ window.createArtemioChatSearch = function createChatSearch({ $, t }) {
     CSS.highlights.delete('chat-current-match');
     chatMatches = [];
     chatMatchIndex = 0;
-    if (restoreFocus) (searchPreviousFocus?.isConnected && searchPreviousFocus !== document.body ? searchPreviousFocus : $('question')).focus({ preventScroll: true });
+    if (restoreFocus) {
+      const target = searchPreviousFocus?.isConnected && searchPreviousFocus !== document.body ? searchPreviousFocus : $('question');
+      target.focus({ preventScroll: true });
+      if (document.activeElement !== target) $('question').focus({ preventScroll: true });
+    }
     searchPreviousFocus = undefined;
   }
 

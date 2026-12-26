@@ -159,7 +159,7 @@ class ParaphraseSearch {
     const question = centered(vector, origins.question);
     return candidates.map(({ chunk, vectors, offset }) => ({
       chunk, score: dot(question, centered(vectors.subarray(offset, offset + DIMENSIONS), profileMean)),
-    })).sort((a, b) => b.score - a.score).slice(0, 6).map(row => row.chunk);
+    })).sort((a, b) => b.score - a.score).slice(0, 6);
   }
 
   async passages(chunks, signal) {

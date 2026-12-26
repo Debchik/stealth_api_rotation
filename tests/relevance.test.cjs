@@ -469,7 +469,8 @@ test('a sole quantity match outside the first three neighbours still needs a sub
 test('a slower first scoring pass can borrow time from excerpt verification without extending the total budget', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
   const library = new KnowledgeBase('/tmp');
-  library.indexDocument('a', 'schedule.md', 'Утренняя электричка отправляется в восемь.', 'work');
+  // Long passages need a second scoring pass. Short ones reuse their score.
+  library.indexDocument('a', 'schedule.md', 'Утренняя электричка отправляется в восемь. ' + 'Станция на ремонте. '.repeat(28), 'work');
   const index = indexFor(library, {});
   const chunk = library.documents.get('a').chunks[0];
   index.worker = {};

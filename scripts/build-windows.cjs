@@ -1,4 +1,4 @@
-const { bundledClaude, copyNotices } = require('./package-notices.cjs');
+const { stageRuntime } = require('./package-runtime.cjs');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -39,18 +39,10 @@ async function main() {
 
   const stage = await fs.mkdtemp(path.join(output, 'stage-'));
   try {
-    for (const entry of ['package.json', 'package-lock.json', 'src', 'assets']) {
-      await fs.cp(path.join(project, entry), path.join(stage, entry), { recursive: true, filter: source => path.basename(source) !== '.DS_Store' });
-    }
-    const npm = process.env.npm_execpath;
-    if (!npm) throw new Error('Run this build with npm run build:windows.');
-    run(process.execPath, [npm, 'ci', '--omit=dev', '--os=win32', `--cpu=${arch}`], { cwd: stage });
-    await fs.access(path.join(stage, 'node_modules', `sherpa-onnx-win-${arch}`, 'sherpa-onnx.node'));
-
+    const options = await stageRuntime(stage, 'win32', arch);
     const [folder] = await packager({
-      ignore: [bundledClaude], afterCopy: [copyNotices],
-      dir: stage, name: APP_NAME, executableName: APP_ID, platform: 'win32', arch,
-      electronVersion: require('electron/package.json').version, out: output, overwrite: true, asar: false, prune: false,
+      ...options, name: APP_NAME, executableName: APP_ID,
+      electronVersion: require('electron/package.json').version, out: output, overwrite: true, asar: false,
       icon: path.join(stage, 'assets', 'artemio.ico'), extraResource: [path.join(capture, `${CAPTURE_BINARY}.exe`)],
     });
     const publish = configureRelease(path.join(folder, 'resources'), 'win32', arch, installer ? 'setup' : 'zip');

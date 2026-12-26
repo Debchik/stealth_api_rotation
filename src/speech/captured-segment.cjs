@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const { splitAtWords } = require('./speaker-words.cjs');
 
-async function* transcribeCapturedSegment({ path: file, source, at, duration, voicedDuration, speechEndedAt }, { processing, echo, diarization, transcribe, wordAligned }) {
+async function* transcribeCapturedSegment({ path: file, source, at, duration, voicedDuration, speechEndedAt }, { processing, echo, diarization, transcribe, wordAligned, keepSource }) {
   const temporary = [];
   try {
     let parts = [{}];
@@ -45,7 +45,8 @@ async function* transcribeCapturedSegment({ path: file, source, at, duration, vo
       }
     }
   } finally {
-    await Promise.all([file, ...temporary].map(name => fs.rm(name, { force: true }).catch(() => {})));
+    if (!keepSource) temporary.push(file);
+    await Promise.all(temporary.map(name => fs.rm(name, { force: true }).catch(() => {})));
   }
 }
 

@@ -37,13 +37,16 @@ test('each target carries component, icon and runtime notices separately from pr
     await fs.cp(join(root, icons), join(buildPath, icons));
     await copyNotices({ buildPath, platform });
     const archive = new AdmZip(join(buildPath, SOURCE_ARCHIVE));
-    for (const fixture of ['tests/fixtures/capture.cjs', 'tests/fixtures/asr.cjs']) {
+    for (const fixture of ['src/cli/index.cjs', 'tests/fixtures/capture.cjs', 'tests/fixtures/asr.cjs']) {
       assert.equal(archive.getEntry(fixture).header.fileAttr, 0o755, fixture);
     }
     assert.equal(archive.getEntry('package.json').header.fileAttr, 0o644);
     for (const file of ['package.json', 'package-lock.json', 'requirements.lock', 'Makefile', 'LICENSE',
       '.github/workflows/test.yml', '.github/workflows/release.yml', 'docs/release-notes.md',
+      'assets/artemio.png', 'assets/artemio.icns', 'assets/artemio.ico',
       'scripts/build.cjs', 'scripts/build-linux.cjs', 'scripts/build-windows.cjs', 'scripts/package-source.cjs',
+      'scripts/package-runtime.cjs', 'scripts/bundle-python.py',
+      'src/speech/echo-search.wasm', 'native/echo-search.c',
       'src/main/about.cjs', 'native/macos/Entry.swift', 'native/windows/Capture.csproj']) {
       assert.deepEqual(archive.readFile(file), await fs.readFile(join(root, file)), file);
     }
@@ -61,6 +64,8 @@ test('each target carries component, icon and runtime notices separately from pr
     const bundled = await fs.readFile(join(buildPath, 'licenses', 'NOTICE.md'));
     const original = await fs.readFile(join(root, 'licenses', 'common', 'NOTICE.md'));
     assert.deepEqual(bundled, original);
+    assert.deepEqual(await fs.readFile(join(buildPath, 'licenses/sqlite-vec-LICENSE.txt')),
+      await fs.readFile(join(root, 'licenses/common/sqlite-vec-LICENSE.txt')));
     const iconTerms = await fs.readFile(join(buildPath, icons));
     assert.equal(createHash('sha256').update(iconTerms).digest('hex'),
       '668dcc52803480e0a026b31140a4cae668772663cd764e5991d252eef03f98db',

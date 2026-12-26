@@ -360,7 +360,7 @@ test('a provider ignoring cancellation does not block or finish the replacement 
 });
 
 test('history transfer remaps agenda evidence and preserves manual decisions', async () => {
-  const { exportData, readData, importChat } = require('../src/main/transfer-format.cjs');
+  const { exportData, readData, importChats } = require('../src/main/transfer-format.cjs');
   const { app, mark, check, agenda } = await meeting();
   app.speak('The budget was approved.');
   app.speak('Voice playback.', { duringVoicePlayback: true });
@@ -370,7 +370,7 @@ test('history transfer remaps agenda evidence and preserves manual decisions', a
   const parts = { presentation: { ui: app.run('ui') } };
   const data = { ...exportData(parts, [app.chat()]), images: [] };
   const [chat] = readData(JSON.parse(JSON.stringify(data)), 'history').chats;
-  const restored = importChat(chat, app.run('sessionRecord'), new Map(), new Map(), files => files);
+  const [restored] = importChats([chat], new Set([0]), app.run('sessionRecord'), new Map(), new Map(), files => files);
   assert.deepEqual(restored.agenda.map(row => row.id), agenda().map(row => row.id));
   assert.notEqual(restored.transcript[0].id, agenda()[0].source);
   assert.equal(restored.agenda[0].source, restored.transcript[0].id);
@@ -523,17 +523,18 @@ test('editing a running automatic check retains successfully processed batches',
   assert.equal(app.chat().agenda[0].done, false);
 });
 
-test('an older history gains unique topic IDs once and keeps them on reload', async () => {
+test('an older history gains unique topic IDs once and keeps them on reload', async t => {
   const { HistoryStore } = require('../src/main/history-store.cjs');
   const agenda = [
     { stage: '', text: 'Budget', done: true, source: 'ev', manual: true },
     { stage: '', text: 'Date', done: false, id: 'existing-id' },
     { stage: '', text: 'Owner', done: false, id: 'existing-id' },
   ];
-  let json = JSON.stringify({ sessions: [{ messages: [], agenda, transcript: [{ id: 'ev', source: 'Computer', text: 'OK' }] }] });
-  const store = new HistoryStore('/memory', {
-    readFile: async () => json, writeFile: async (_, content) => { json = content; }, rename: async () => {},
-  });
+  const directory = await require('./helpers/test-directory.cjs')(t, 'tracker-history');
+  const legacy = { sessions: [{ messages: [], agenda, transcript: [{ id: 'ev', source: 'Computer', text: 'OK' }] }] };
+  await require('node:fs/promises').writeFile(require('node:path').join(directory, 'history.json'), JSON.stringify(legacy));
+  const store = new HistoryStore(directory);
+  t.after(() => store.close());
   const state = await store.load({});
   const items = state.sessions[0].agenda;
   assert.ok(items[0].id);
