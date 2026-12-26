@@ -36,18 +36,20 @@ function createDictation({ fetch, loadAccess, timeoutMs = 8000 }) {
     await acquire();
   }
 
-  async function transcribe(path, source) {
+  async function transcribe(path, source, signal) {
     const started = performance.now();
     const session = acquire;
-    const [access, bytes] = await Promise.all([session(), readFile(path)]);
+    const [access, bytes] = await Promise.all([session(), Buffer.isBuffer(path) ? path : readFile(path)]);
     const body = new FormData();
     body.set('file', new File([bytes], 'artemio.wav', { type: 'audio/wav' }));
 
     async function upload({ account, token }) {
+      signal?.throwIfAborted();
+      const timeout = AbortSignal.timeout(timeoutMs);
       const request = new Request(TRANSCRIPTION_URL, {
         method: 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: {
           originator: APP_ID,
           'User-Agent': `${APP_ID}/${APP_VERSION}`,

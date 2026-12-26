@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { APP_ID, APP_NAME, APP_VERSION } = require('../../shared/branding.cjs');
 const { UiError } = require('../../shared/errors.cjs');
-const { imageMimeType } = require('../image-attachment.cjs');
+const { imageMimeType, imageBytes } = require('../image-attachment.cjs');
 const { RpcProcess } = require('../rpc-process.cjs');
 const { desktopChatId, listDesktopChats, prepareDesktopChat } = require('./desktop.cjs');
 const { antigravityEnvironment, findAntigravity } = require('./environment.cjs');
@@ -53,7 +53,7 @@ async function promptBlocks({ text = '', instructions, images = [], existingAnti
   const prompt = [!existingAntigravityChat && instructions && `Instructions for this reply:\n${instructions}`, text].filter(Boolean).join('\n\n');
   const content = prompt ? [{ type: 'text', text: prompt }] : [];
   for (const file of images) {
-    const bytes = await fs.readFile(file).catch(() => { throw new Error('Could not read an attached image.'); });
+    const bytes = await imageBytes(file).catch(() => { throw new Error('Could not read an attached image.'); });
     const mimeType = imageMimeType(bytes);
     if (!mimeType) throw new Error('Select an image in PNG or JPEG format.');
     content.push({ type: 'image', mimeType, data: bytes.toString('base64') });
@@ -67,6 +67,7 @@ class AntigravityClient extends EventEmitter {
     this.cwd = path.join(workspace, 'antigravity');
     this.launch = launch;
     this.sessions = new Map();
+    this.privateTurns = new Set();
   }
 
   async connect(home) {
@@ -211,22 +212,63 @@ class AntigravityClient extends EventEmitter {
     }
   }
 
+  async openPrivateSession(turn) {
+    // ACP's session/close releases a session but can leave it in the CLI's
+    // history. Keep authentication in the selected home and isolate all chat
+    // data in a disposable --app-data-dir relative to that home.
+    const home = this.home;
+    turn.store = await fs.mkdtemp(path.join(home, '.artemio-incognito-'));
+    if (turn.cancelled) return;
+    const rpc = turn.rpc = this.launchAcp(home, path.basename(turn.store));
+    turn.exited = new Promise(resolve => rpc.child.once('close', resolve));
+    await this.initialize(rpc);
+    const session = await rpc.request('session/new', { cwd: this.cwd, mcpServers: [] });
+    if (!session?.sessionId) throw new Error('Antigravity did not return a conversation ID.');
+    return session;
+  }
+
+  async closePrivateSession(turn) {
+    try {
+      if (turn.rpc) {
+        turn.rpc.close();
+        const timer = setTimeout(() => turn.rpc.child.kill('SIGKILL'), 1500);
+        try { await turn.exited; }
+        finally { clearTimeout(timer); }
+      }
+      if (turn.store) await fs.rm(turn.store, { recursive: true, force: true, maxRetries: 3 });
+    } finally {
+      this.privateTurns.delete(turn);
+      turn.cleaned.resolve();
+    }
+  }
+
   async generate(request, onDelta, temporary = false) {
     let rpc = this.rpc;
     if (!rpc || rpc.closed) throw new Error('Antigravity is disconnected. Reconnect to continue.');
     if (this.turn) throw new Error('Stop the current answer before sending.');
-    const turn = { id: '', text: '', onDelta, cancelled: false };
+    const turn = { id: '', text: '', onDelta, cancelled: false, speculative: temporary && request.speculative };
     this.turn = turn;
+    if (request.incognito) {
+      turn.cleaned = Promise.withResolvers();
+      this.privateTurns.add(turn);
+    }
     const cancel = () => this.cancelTurn(turn);
     request.signal?.addEventListener('abort', cancel, { once: true });
     try {
       if (request.signal?.aborted) return { interrupted: true };
       if (request.images?.length && !this.supportsImages) throw new Error('Choose a model that accepts images or send the question without the image.');
       const prompt = await promptBlocks(request);
-      let id = request.threadId;
+      if (turn.cancelled) return { interrupted: true };
+      let id = request.incognito ? null : request.threadId;
       const desktopId = desktopChatId(id);
       let config;
-      if (desktopId) {
+      if (request.incognito) {
+        const session = await this.openPrivateSession(turn);
+        if (turn.cancelled) return { interrupted: true };
+        rpc = turn.rpc;
+        id = session.sessionId;
+        config = sessionModel(session);
+      } else if (desktopId) {
         const desktop = await this.openDesktopChat(id, desktopId);
         rpc = desktop.rpc;
         config = desktop.config;
@@ -249,7 +291,7 @@ class AntigravityClient extends EventEmitter {
       const result = await rpc.request('session/prompt', { sessionId: turn.id, prompt }, 15 * 60 * 1000);
       if (turn.cancelled || result?.stopReason === 'cancelled') return { interrupted: true };
       if (!turn.text) throw new Error('The model returned no text.');
-      return { threadId: id, text: turn.text };
+      return request.incognito ? { text: turn.text } : { threadId: id, text: turn.text };
     } catch (error) {
       if (turn.cancelled) return { interrupted: true };
       if (error.code === -32002) throw new UiError('This conversation is unavailable in the selected Antigravity profile.');
@@ -257,7 +299,8 @@ class AntigravityClient extends EventEmitter {
     } finally {
       request.signal?.removeEventListener('abort', cancel);
       if (this.turn === turn) this.turn = null;
-      if (temporary && turn.id && rpc === this.rpc) {
+      if (request.incognito) await this.closePrivateSession(turn);
+      else if (temporary && turn.id && rpc === this.rpc) {
         this.sessions.delete(turn.id);
         if (this.canClose && !rpc.closed) await rpc.request('session/close', { sessionId: turn.id }, 5000).catch(() => {});
       }
@@ -271,7 +314,7 @@ class AntigravityClient extends EventEmitter {
   }
 
   async generateText(request) {
-    const result = await this.generate(request, undefined, true);
+    const result = await this.generate(request, request.onDelta, true);
     request.signal?.throwIfAborted();
     return (result.text || '').slice(0, request.maxOutput);
   }
@@ -283,7 +326,11 @@ class AntigravityClient extends EventEmitter {
   cancelTurn(turn) {
     if (turn.cancelled) return;
     turn.cancelled = true;
-    if (turn.id && !turn.rpc.closed) turn.rpc.send({ method: 'session/cancel', params: { sessionId: turn.id } });
+    // A discarded completion has its own temporary session. Free the foreground
+    // slot immediately, even while that session is still opening or closing.
+    if (turn.speculative && this.turn === turn) this.turn = null;
+    if (this.privateTurns.has(turn)) turn.rpc?.close();
+    else if (turn.id && !turn.rpc.closed) turn.rpc.send({ method: 'session/cancel', params: { sessionId: turn.id } });
   }
 
   async interrupt() { if (this.turn) this.cancelTurn(this.turn); }
@@ -297,6 +344,11 @@ class AntigravityClient extends EventEmitter {
     this.firstSession = '';
     this.sessions.clear();
     rpc?.close();
+    const pending = Array.from(this.privateTurns, turn => {
+      this.cancelTurn(turn);
+      return turn.cleaned.promise;
+    });
+    return Promise.all(pending);
   }
 }
 

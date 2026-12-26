@@ -47,6 +47,14 @@ test('Antigravity reuses the chosen profile, resumes the chat, sends images and 
   await once(client, 'delta');
   await client.interrupt();
   assert.equal((await pending).interrupted, true);
+  const controller = new AbortController();
+  const started = Promise.withResolvers();
+  const suggestion = client.generateText({ text: 'Stop me', speculative: true, signal: controller.signal, onDelta: started.resolve });
+  await started.promise;
+  controller.abort();
+  const foreground = client.ask({ threadId: first.threadId, text: 'Keep going' });
+  await assert.rejects(suggestion, { name: 'AbortError' });
+  assert.equal((await foreground).text, 'Reply in session-1');
 });
 
 test('opening an Artёmio Antigravity chat restores its provider and saved profile', async t => {
@@ -60,6 +68,35 @@ test('opening an Artёmio Antigravity chat restores its provider and saved profi
   assert.deepEqual(options, [{ provider: 'antigravity', home: profile }]);
   assert.equal(h.run('snapshot().connectedAntigravityProfile'), profile);
   assert.equal(h.run('snapshot().sessions.find(s => s.id === saved.id).provider'), 'antigravity');
+});
+
+test('incognito Antigravity requests isolate their stores and remove them on completion and disconnect', async t => {
+  const directory = await workspace(t);
+  const profile = path.join(directory, 'personal');
+  await fs.mkdir(profile);
+  const fixture = path.join(__dirname, 'fixtures', 'antigravity.cjs');
+  const stores = [];
+  const client = new AntigravityClient(directory, (args, options) => {
+    const index = args.indexOf('--app-data-dir');
+    const store = index > 0 && args[index + 1];
+    if (store) stores.push(store);
+    return new RpcProcess(process.execPath, store ? [fixture, store] : [fixture], options);
+  });
+  t.after(() => client.disconnect());
+  await client.connect(profile);
+  const result = await client.ask({ incognito: true, ephemeral: true, text: 'Private chat' });
+  assert.equal(result.threadId, undefined);
+  assert.equal(stores.length, 1);
+  assert.deepEqual(await fs.readdir(profile), []);
+  const regular = await client.ask({ text: 'Ordinary question' });
+  assert.equal(regular.threadId, 'session-1');
+  const pending = client.generateText({ incognito: true, text: 'Stop me', onDelta: () => client.emit('ready') });
+  await once(client, 'ready');
+  assert.equal(new Set(stores).size, 2);
+  assert.equal(await fs.readFile(path.join(profile, stores[1], 'history.txt'), 'utf8'), 'Stop me');
+  await client.disconnect();
+  assert.deepEqual(await fs.readdir(profile), []);
+  await pending;
 });
 
 test('Antigravity lists saved CLI chats and resumes an older chat in its original workspace', async t => {

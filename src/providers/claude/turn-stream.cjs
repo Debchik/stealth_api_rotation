@@ -1,4 +1,5 @@
 const { modelWindow } = require('./model-catalog.cjs');
+const { anthropicUsage, sumTokenCounts } = require('../token-usage.cjs');
 
 const SIGN_IN = 'Claude Code found no sign-in for this profile. Sign in to Claude, then reconnect.';
 const AUTH_FAILURE = /not logged in|please run \/login|authentication_error|invalid api key|oauth token/i;
@@ -15,16 +16,20 @@ const fastUnavailable = reason => reason === 'extra_usage_disabled'
 
 class ClaudeTurnStream {
   #model;
+  #assistantModel;
   #fastState;
   #fastReason;
   #usage;
+  #calls = new Map();
+  #resumed;
   #messageId = null;
   #streamed = new Set();
   #separate = false;
   #hasText = false;
   #endsWithSpace = false;
 
-  constructor({ model, existingClaudeChat, instructions, serviceTier }) {
+  constructor({ model, existingClaudeChat, resumed = existingClaudeChat, instructions, serviceTier }) {
+    this.#resumed = resumed;
     this.selection = model || (!existingClaudeChat ? 'default' : undefined);
     this.instructions = existingClaudeChat ? undefined : instructions;
     this.serviceTier = serviceTier;
@@ -62,12 +67,31 @@ class ClaudeTurnStream {
     if (message?.model === '<synthetic>') return;
     // The CLI repeats each completed block. Match the message ID because the
     // completed block index differs from the stream's index.
-    if (!this.#streamed.has(message?.id ?? null)) {
+    const id = message?.id ?? null;
+    if (!this.#streamed.has(id)) {
       for (const block of message?.content || []) {
         if (block.type === 'text' && block.text) this.#append(block.text, emitted, true);
       }
     }
-    if (message?.usage?.input_tokens != null) this.#usage = message.usage;
+    if (typeof message?.model === 'string' && message.model.trim()) this.#assistantModel = message.model.trim();
+    // Keep the last call for the next context budget. Fall back to the sum
+    // of unique messages only when all calls in this turn reported usage.
+    if (message?.usage?.input_tokens != null) {
+      this.#usage = message.usage;
+      this.#calls.set(id, anthropicUsage(message.usage));
+    } else if (!this.#calls.has(id)) this.#calls.set(id, undefined);
+  }
+
+  #turnUsage(message) {
+    // result.usage covers this turn. modelUsage and total_cost_usd can
+    // include the entire saved conversation when the CLI uses --resume.
+    const usage = anthropicUsage(message.usage) ?? sumTokenCounts(this.#calls.values()) ?? {};
+    const cost = message.total_cost_usd;
+    if (!this.#resumed && Number.isFinite(cost) && cost >= 0) usage.costUsd = cost;
+    if (!Object.keys(usage).length) return;
+    const model = this.#assistantModel || this.#model;
+    if (typeof model === 'string' && model.trim()) usage.model = model.trim();
+    return usage;
   }
 
   #readResult(message, emitted) {
@@ -93,7 +117,8 @@ class ClaudeTurnStream {
     if (this.serviceTier === 'fast' && (fastState === 'cooldown' || fastState === 'off')) {
       emitted.push(['notice', fastUnavailable(message.fast_mode_disabled_reason || this.#fastReason)]);
     }
-    emitted.push(['finish', { status: 'completed' }]);
+    const turnUsage = this.#turnUsage(message);
+    emitted.push(['finish', { status: 'completed', ...(turnUsage && { usage: turnUsage }) }]);
   }
 
   read(message) {

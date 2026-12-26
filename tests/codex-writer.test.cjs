@@ -124,6 +124,17 @@ test('leaving a linked chat releases the idle writer so another client can resum
   assert.match(calls.at(-2).params.items[0].content[0].text, /Project background/);
 });
 
+test('deleting the active linked chat releases the Codex writer', async () => {
+  const { app, client, calls } = await linkedChat(0);
+  app.codex.releaseCodexThread = id => client.releaseThread(id);
+  await app.send('Continue');
+  client.rpc.emit('notification', { method: 'turn/completed', params: { threadId: original, turn: { id: 'turn', status: 'completed' } } });
+  app.electron.dialog.showMessageBox = async () => ({ response: 1 });
+  await app.action('delete-history', [app.chat().id]);
+  assert.deepEqual(calls.at(-1), { method: 'thread/unsubscribe', params: { threadId: original } });
+  assert.equal(client.thread, null);
+});
+
 test('unexpected resume IDs and unrelated RPC errors never redirect the question', async () => {
   for (const result of [{ thread: { id: copy } }, new Error('thread not found')]) {
     const { app, client, dialogs } = await linkedChat(1);

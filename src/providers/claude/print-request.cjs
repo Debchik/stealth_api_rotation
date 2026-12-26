@@ -1,10 +1,10 @@
-const { readFile, mkdtemp, writeFile, rm } = require('node:fs/promises');
+const { mkdtemp, writeFile, rm } = require('node:fs/promises');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
-const { imageMimeType } = require('../image-attachment.cjs');
+const { imageMimeType, imageBytes } = require('../image-attachment.cjs');
 
 async function attachment(filename) {
-  const data = await readFile(filename);
+  const data = await imageBytes(filename);
   const mime = imageMimeType(data);
   if (!mime) throw new Error('Use PNG or JPEG for images sent to Claude.');
   const source = { type: 'base64', media_type: mime, data: data.toString('base64') };

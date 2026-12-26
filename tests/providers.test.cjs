@@ -56,6 +56,17 @@ async function answer(client, options) {
   return JSON.parse(text);
 }
 
+test('Claude reads plan limits without a prompt or a transcript scan', async t => {
+  const { client } = await openClaude(t);
+  assert.deepEqual(await client.readUsageLimits(), [
+    { minutes: 300, usedPercent: 0, resetsAt: Date.parse('2026-12-20T18:25:00Z'), name: '' },
+    { minutes: 10080, usedPercent: 82, resetsAt: null, name: '' },
+    { minutes: 10080, usedPercent: 100, resetsAt: null, name: 'Fable' },
+  ]);
+  assert.equal(client.busy, false);
+  assert.equal(client.thread, undefined);
+});
+
 test('resuming a Claude conversation updates its instructions and retains the measured context budget', async t => {
   const { client, auth, models } = await openClaude(t);
   assert.equal(auth, 'claude.ai');
@@ -97,6 +108,22 @@ test('Claude rejects a signed-out profile before creating a conversation', async
   const { client } = await fixture(t, { CLAUDE_FIXTURE_LOGGED_OUT: '1' });
   await assert.rejects(client.connect(), { code: 'PROVIDER_SIGN_IN_REQUIRED', message: /Sign in to Claude/ });
   assert.equal(client.connected, false);
+});
+
+test('incognito Claude turns replay context without resuming or retaining a provider thread', async t => {
+  const { client } = await openClaude(t);
+  client.on('thread', () => assert.fail('Temporary chat exposed a reusable thread ID'));
+  const session = { incognito: true, messages: [] };
+  const send = prompt => answer(client, routeRequest(session, 'claude', { prompt, images: [] }));
+  const first = await send('Private question');
+  assert.equal(first.ephemeral, true);
+  session.messages.push({ role: 'user', text: first.prompt }, { role: 'assistant', text: 'Private reply' });
+  const second = await send('Next question');
+  assert.equal(second.ephemeral, true);
+  assert.equal(second.resumed, false);
+  assert.match(second.prompt, /Private reply/);
+  assert.equal(client.threadUsage.size, 0);
+  assert.equal(client.thread, undefined);
 });
 
 test('model, authentication and transport failures release Claude for another turn', async t => {
@@ -282,6 +309,53 @@ test('image references follow the history cursor of each provider in a shared ch
   assert.deepEqual(next.images, [table.path]);
   assert.equal(next.threadId, session.threadId);
   assert.deepEqual(routeState(session, 'claude'), checkpoint);
+});
+
+test('switching providers omits unsuccessful turns before numbering the remaining images', () => {
+  const session = { messages: [
+    { role: 'user', text: 'Discarded question', images: [{ path: '/discarded.png' }] },
+    { role: 'assistant', state: 'interrupted', text: 'Partial response' },
+    { role: 'user', text: 'Chart', images: [{ path: '/chart.png' }] },
+    { role: 'assistant', state: 'completed', text: 'Chart answer' },
+    { role: 'user', text: 'Unsent question', images: [{ path: '/unsent.png' }] },
+    { role: 'assistant', state: 'failed', text: 'Transport error' },
+  ] };
+  const prepared = { prompt: 'Compare', images: [{ path: '/table.png' }] };
+  const request = routeRequest(session, 'claude', prepared);
+  assert.deepEqual(request.images, ['/chart.png', '/table.png']);
+  assert.match(request.text, /"text":"Chart","images":\[1\]/);
+  assert.doesNotMatch(request.text, /Discarded|Partial|Unsent|Transport/);
+  const direct = routeRequest(session, 'openai', prepared);
+  assert.deepEqual(direct.history.map(item => item.text), ['Chart', 'Chart answer']);
+  assert.deepEqual(direct.history[0].images, ['/chart.png']);
+});
+
+test('incognito ignores saved targets and delivery cursors while honoring retry boundaries', () => {
+  const session = {
+    incognito: true, threadId: 'legacy', codexTarget: { id: 'outside' },
+    providerState: { claude: { threadId: 'previous', through: 2 } },
+    messages: [
+      { role: 'user', text: 'First question', images: [{ path: '/chart.png' }] },
+      { role: 'assistant', text: 'First reply' },
+      { role: 'user', text: 'Last question' },
+      { role: 'assistant', text: 'Replace me' },
+    ],
+  };
+  const input = { prompt: 'Last question', images: [], historyEnd: 2 };
+  for (const provider of ['codex', 'claude', 'antigravity']) {
+    const request = routeRequest(session, provider, input);
+    assert.equal(request.ephemeral, true);
+    assert.equal(request.incognito, true);
+    assert.equal(request.threadId, null);
+    assert.equal(request.existingCodexChat, undefined);
+    assert.deepEqual(request.images, ['/chart.png']);
+    assert.match(request.text, /First question/);
+    assert.match(request.text, /First reply/);
+    assert.doesNotMatch(request.text, /Replace me/);
+  }
+  const direct = routeRequest(session, 'openai', input);
+  assert.equal(direct.incognito, true);
+  assert.deepEqual(direct.history.map(item => item.text), ['First question', 'First reply']);
 });
 
 function providerScenario() {

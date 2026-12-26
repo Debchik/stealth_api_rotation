@@ -1,11 +1,35 @@
 const { EventEmitter } = require('node:events');
-const { readFile } = require('node:fs/promises');
 const { isIPv4 } = require('node:net');
 const { StringDecoder } = require('node:string_decoder');
-const { imageMimeType } = require('./image-attachment.cjs');
+const { imageMimeType, imageBytes } = require('./image-attachment.cjs');
+const { anthropicUsage, tokenCounts } = require('./token-usage.cjs');
 
 const CONNECT_TIMEOUT = 12000;
 const GENERATION_TIMEOUT = 15 * 60 * 1000;
+const REQUEST_STREAM_USAGE = new Set(['openai', 'gemini', 'lmstudio', 'ollama']);
+
+function answerUsage(provider, usage) {
+  if (!usage) return;
+  if (provider.protocol === 'anthropic') return anthropicUsage(usage);
+  const details = usage.prompt_tokens_details;
+  const counts = tokenCounts(usage.prompt_tokens, usage.completion_tokens, details?.cached_tokens, details?.cache_write_tokens)
+    ?? (Number.isSafeInteger(usage.total_tokens) && usage.total_tokens > 0 ? { totalTokens: usage.total_tokens } : undefined);
+  if (provider.id === 'openrouter' && Number.isFinite(usage.cost) && usage.cost >= 0) {
+    return { ...counts, costUsd: usage.cost };
+  }
+  return counts;
+}
+
+function anthropicStreamUsage(event, previous) {
+  // The initial output count is provisional. Later counters are cumulative and may omit unchanged inputs.
+  if (event.type === 'message_start') return { ...event.message?.usage, output_tokens: undefined };
+  if (event.type !== 'message_delta' || !event.usage) return previous;
+  const usage = previous || {};
+  for (const key of ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']) {
+    if (event.usage[key] != null) usage[key] = event.usage[key];
+  }
+  return usage;
+}
 
 function privateAddress(host) {
   // URL.hostname canonicalizes IPv4 and encloses IPv6 literals in brackets.
@@ -34,7 +58,7 @@ function parseBaseURL(value) {
 function normalizeBaseURL(value, approvedHTTP) {
   const { baseURL, localHTTP } = parseBaseURL(value);
   if (localHTTP && approvedHTTP !== baseURL) {
-    throw new Error('Use HTTPS or choose Save and connect in settings to confirm local HTTP.');
+    throw new Error('Use HTTPS or choose Connect in settings to confirm local HTTP.');
   }
   return baseURL;
 }
@@ -82,7 +106,7 @@ async function messageContent({ text = '', images = [] }, anthropic) {
   if (!images.length && !anthropic) return text;
   const content = text ? [{ type: 'text', text }] : [];
   for (const file of images) {
-    const bytes = await readFile(file).catch(() => { throw new Error('Could not read an attached image.'); });
+    const bytes = await imageBytes(file).catch(() => { throw new Error('Could not read an attached image.'); });
     const media_type = imageMimeType(bytes);
     if (!media_type) throw new Error('Select an image in PNG or JPEG format.');
     const data = bytes.toString('base64');
@@ -212,7 +236,7 @@ class DirectClient extends EventEmitter {
 
   contextBudget({ model }) { return { window: this.models?.find(entry => entry.model === model)?.window }; }
 
-  async generate({ text, instructions, baseInstructions, images, history = [], model, maxTokens }, signal, onDelta) {
+  async generate({ text, instructions, baseInstructions, images, history = [], model, maxTokens, speculative }, signal, onDelta, onUsage) {
     const connection = this.connection;
     if (!connection) throw new Error('Connect to the API server first.');
     if (!model) throw new Error('Choose a model before sending.');
@@ -233,6 +257,9 @@ class DirectClient extends EventEmitter {
       messages.push({ role: message.role, content });
     }
     const body = { model, messages, stream: Boolean(onDelta) };
+    // OpenRouter includes usage by default. Custom endpoints may reject stream_options.
+    if (onUsage && body.stream && REQUEST_STREAM_USAGE.has(this.provider.id)) body.stream_options = { include_usage: true };
+    if (speculative && this.provider.id === 'ollama') body.reasoning_effort = 'none';
     if (this.anthropic) {
       if (system) body.system = system;
       body.max_tokens = maxTokens || 4096;
@@ -241,23 +268,29 @@ class DirectClient extends EventEmitter {
     }
     const response = await this.request(connection, this.anthropic ? '/messages' : '/chat/completions', { body, signal });
     if (!response.ok) throw apiError(response.status, await this.json(response, signal));
+    // Aborting fetch cannot discard data that is already buffered.
     if (!onDelta || !response.headers.get('content-type')?.includes('text/event-stream')) {
       const result = await this.json(response, signal);
+      signal.throwIfAborted();
       if (result?.error) throw apiError(undefined, result);
       const output = this.anthropic ? result?.content?.filter(part => part.type === 'text').map(part => part.text).join('')
         : result?.choices?.[0]?.message?.content;
       if (typeof output !== 'string' || !output.trim()) throw new Error('The model returned no text.');
       onDelta?.(output);
+      onUsage?.(result.usage);
       return output;
     }
     let receivedText = false;
     let finished = false;
+    let usage;
     for await (const data of streamEvents(response.body)) {
+      signal.throwIfAborted();
       if (data === '[DONE]') { finished = true; break; }
       let event;
       try { event = JSON.parse(data); }
       catch { throw new Error('The server returned an invalid API response. Check the API address.'); }
       if (event.error || event.type === 'error') throw apiError(undefined, event);
+      if (onUsage) usage = this.anthropic ? anthropicStreamUsage(event, usage) : event.usage ?? usage;
       const choice = event.choices?.[0];
       const delta = this.anthropic ? event.delta?.text || event.content_block?.text : choice?.delta?.content;
       if (typeof delta === 'string' && delta) { receivedText = true; onDelta(delta); }
@@ -265,13 +298,21 @@ class DirectClient extends EventEmitter {
     }
     if (!finished) throw new Error('The connection ended before the answer finished. Try again.');
     if (!receivedText) throw new Error('The model returned no text.');
+    onUsage?.(usage);
   }
 
   async generateText(request) {
     const timeout = AbortSignal.timeout(GENERATION_TIMEOUT);
     const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
     const maxTokens = request.maxOutput ? Math.min(4096, request.maxOutput) : undefined;
-    return (await this.generate({ ...request, maxTokens }, signal)).slice(0, request.maxOutput);
+    let output = '';
+    const onDelta = request.onDelta && (delta => {
+      output = (output + delta).slice(0, request.maxOutput);
+      request.onDelta(delta);
+    });
+    const result = await this.generate({ ...request, maxTokens }, signal, onDelta);
+    signal.throwIfAborted();
+    return (result ?? output).slice(0, request.maxOutput);
   }
 
   refineKnowledgeQuery(request) { return this.generateText({ ...request, maxOutput: 2001 }); }
@@ -282,18 +323,21 @@ class DirectClient extends EventEmitter {
     this.turn = turn;
     const timeout = AbortSignal.timeout(GENERATION_TIMEOUT);
     const signal = AbortSignal.any([turn.signal, timeout]);
-    let interrupted = false;
+    let usage;
     try {
-      await this.generate(request, signal, delta => this.emit('delta', delta));
+      await this.generate(request, signal, delta => this.emit('delta', delta), value => {
+        usage = answerUsage(this.provider, value);
+      });
     } catch (error) {
       if (!turn.signal.aborted) {
         if (timeout.aborted) throw new Error('The model took too long to answer. Try again.');
         if (error instanceof TypeError) throw new Error('The connection ended before the answer finished. Try again.');
         throw error;
       }
-      interrupted = true;
     } finally { this.turn = null; }
-    this.emit('completed', { status: interrupted ? 'interrupted' : 'completed' });
+    // The listener may have stopped the turn on the last delta, after the response body closed.
+    const interrupted = turn.signal.aborted;
+    this.emit('completed', { status: interrupted ? 'interrupted' : 'completed', ...(!interrupted && usage && { usage }) });
     return { interrupted };
   }
 
