@@ -155,6 +155,7 @@ window.createArtemioChatPicker = function createChatPicker({ $, act, setOptions,
     filterChats();
   };
   search.onkeydown = event => {
+    if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key === 'Enter' && !selected) event.preventDefault();
     if (event.key !== 'ArrowDown' || !matches.length) return;
     event.preventDefault();
@@ -163,7 +164,23 @@ window.createArtemioChatPicker = function createChatPicker({ $, act, setOptions,
     choice.click();
   };
   reset.onclick = () => { resetFilters(); filterChats(); search.focus(); };
-  more.onclick = showNextPage;
+  more.onclick = event => {
+    const firstNew = shown;
+    showNextPage();
+    if (event?.detail === 0) rows.children[firstNew]?.querySelector('input').focus();
+  };
+  rows.onkeydown = event => {
+    if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      search.focus();
+    } else if (event.key === 'Enter' && event.target.type === 'radio') {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (!event.target.checked) event.target.click();
+      if (!submit.disabled) submit.click();
+    }
+  };
   refresh.onclick = () => load();
   list.onchange = event => {
     selected = event.target.value;

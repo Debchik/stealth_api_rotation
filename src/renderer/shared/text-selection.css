@@ -8,7 +8,15 @@ textarea {
   user-select: text;
 }
 
+@media (forced-colors: none) {
+  :root:is([data-palette], [data-accent])::selection {
+    background-color: var(--accent);
+    color: var(--accent-text);
+  }
+}
+
 /* Chromium can paint the placeholder during a selection across the page. */
 :placeholder-shown::selection {
   background-color: transparent;
+  color: var(--muted);
 }

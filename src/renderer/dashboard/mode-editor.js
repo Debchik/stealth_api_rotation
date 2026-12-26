@@ -1,13 +1,18 @@
-window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions, modeName, t, getState, getLocale, isVisible, onChange }) {
+window.createArtemioModeEditor = function createModeEditor({ $, act, autosave, setOptions, modeName, t, getState, getLocale, isVisible, onChange }) {
   let editingModeId = null;
   let modeActionPending = false;
-  let modeStatus = '', sharedPromptsStatus = '';
+  let modeStatus = '';
   let previewKey, previewTimer;
+  const modeFields = { 'mode-name': 'name', 'mode-instructions': 'instructions', 'mode-notes-template': 'notesTemplate' };
+  const sharedFields = { 'base-instructions': 'baseInstructions', 'transcribe-instructions': 'transcribeInstructions' };
+  const dirty = new Set();
 
   function renderEditorField(id, value, reset = false) {
     const input = $(id);
     value ??= '';
-    if ((reset || input.dataset.saved === undefined || input.value === input.dataset.saved) && input.value !== value) {
+    const untouched = !dirty.has(id) && document.activeElement !== input &&
+      (input.dataset.saved === undefined || input.value === input.dataset.saved);
+    if ((reset || untouched) && input.value !== value) {
       input.value = value;
     }
     input.dataset.saved = value;
@@ -32,14 +37,12 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     $('delete-mode').hidden = builtIn !== false;
     $('reset-mode').hidden = plain || !builtIn;
     $('mode-select').disabled = modeActionPending;
-    for (const id of ['save-mode', 'reset-mode', 'duplicate-mode', 'activate-mode', 'delete-mode', 'new-mode', 'save-base']) $(id).disabled = !!busy || modeActionPending;
-    for (const id of ['mode-name', 'mode-instructions', 'mode-notes-template', 'base-instructions', 'transcribe-instructions']) $(id).readOnly = modeActionPending;
+    for (const id of ['reset-mode', 'duplicate-mode', 'activate-mode', 'delete-mode', 'new-mode']) $(id).disabled = !!busy || modeActionPending;
+    for (const id of [...Object.keys(modeFields), ...Object.keys(sharedFields)]) $(id).readOnly = !!busy || modeActionPending;
     renderEditorField('base-instructions', s.preferences.baseInstructions);
     renderEditorField('transcribe-instructions', s.preferences.transcribeInstructions);
     $('mode-status').textContent = t(modeStatus);
     $('mode-status').hidden = !modeStatus;
-    $('shared-prompts-status').textContent = t(sharedPromptsStatus);
-    $('shared-prompts-status').hidden = !sharedPromptsStatus;
     updateModePreview();
   }
 
@@ -70,12 +73,56 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     }, 120);
   }
 
+  function bindEditor(key, fields, action) {
+    const ids = Object.keys(fields);
+    async function save() {
+      // Sending untouched localized defaults would pin them to the previous language.
+      const edited = ids.filter(id => dirty.has(id));
+      if (!edited.length) return true;
+      const payload = Object.fromEntries(edited.map(id => [fields[id], $(id).value]));
+      if (fields === modeFields) payload.id = editingModeId;
+      const result = await act(action, payload);
+      if (!result.ok) return false;
+      for (const id of edited) {
+        if ($(id).value !== payload[fields[id]]) continue;
+        dirty.delete(id);
+        delete $(id).dataset.saved;
+      }
+      onChange(result.value);
+      return true;
+    }
+    for (const id of ids) {
+      const input = $(id);
+      input.oninput = () => {
+        dirty.add(id);
+        autosave.schedule(key, save);
+        if (fields === modeFields) {
+          modeStatus = '';
+          $('mode-status').hidden = true;
+          updateModePreview();
+        }
+      };
+      // Apply trimmed text and restored defaults only once the caret has left.
+      input.onblur = () => {
+        if (!dirty.has(id) && input.value !== input.dataset.saved) input.value = input.dataset.saved;
+      };
+    }
+  }
+  bindEditor('mode', modeFields, 'save-mode');
+  bindEditor('shared-prompts', sharedFields, 'preferences');
+
   async function changeModeSettings(name, payload, onSuccess) {
     if (modeActionPending) return;
+    const active = document.activeElement;
     modeActionPending = true;
     render(getState());
     let next;
     try {
+      if (autosave.pending('mode') && !await autosave.flush('mode')) return;
+      if (!name) {
+        onSuccess();
+        return;
+      }
       const result = await act(name, payload);
       if (result.ok) {
         next = result.value;
@@ -84,19 +131,16 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     } finally {
       modeActionPending = false;
       onChange(next || getState());
+      if (isVisible() && active && $('page-modes').contains(active) && document.activeElement === document.body) {
+        (active.closest('[hidden]') || active.disabled ? $('mode-select') : active).focus();
+      }
     }
   }
   $('mode-select').onchange = () => {
-    editingModeId = $('mode-select').value;
-    modeStatus = '';
-    render(getState());
+    const id = $('mode-select').value;
+    return changeModeSettings(null, null, () => { editingModeId = id; modeStatus = ''; });
   };
   $('mode-preview').ontoggle = updateModePreview;
-  for (const id of ['mode-name', 'mode-instructions', 'mode-notes-template']) $(id).oninput = () => {
-    modeStatus = '';
-    $('mode-status').hidden = true;
-    updateModePreview();
-  };
   $('new-mode').onclick = async () => {
     await changeModeSettings('new-mode', undefined, s => { editingModeId = s.modeId; modeStatus = ''; });
     $('mode-name').focus();
@@ -108,10 +152,6 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
     });
     $('mode-name').focus();
   };
-  $('save-mode').onclick = () => changeModeSettings('save-mode', modeDraft(), () => {
-    delete $('mode-name').dataset.mode;
-    modeStatus = 'Saved';
-  });
   $('reset-mode').onclick = async () => {
     const mode = getState().modes.find(m => m.id === editingModeId);
     if (window.confirm(t('Restore defaults for “{name}”? Changes to the name, instructions and notes template will be lost.', { name: modeName(t, mode) }))) {
@@ -128,18 +168,6 @@ window.createArtemioModeEditor = function createModeEditor({ $, act, setOptions,
       await changeModeSettings('delete-mode', mode.id, () => { editingModeId = null; modeStatus = ''; });
     }
   };
-  for (const id of ['base-instructions', 'transcribe-instructions']) $(id).oninput = () => {
-    sharedPromptsStatus = '';
-    $('shared-prompts-status').hidden = true;
-  };
-  $('save-base').onclick = () => changeModeSettings('preferences', {
-    baseInstructions: $('base-instructions').value,
-    transcribeInstructions: $('transcribe-instructions').value,
-  }, () => {
-    delete $('base-instructions').dataset.saved;
-    delete $('transcribe-instructions').dataset.saved;
-    sharedPromptsStatus = 'Saved';
-  });
 
   return { render };
 };

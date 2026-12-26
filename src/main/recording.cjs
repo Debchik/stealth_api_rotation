@@ -13,8 +13,10 @@ const { suppressTranscriptEcho } = require('../conversation/transcript-echo.cjs'
 
 const { codexLaunches } = require('../providers/codex/profiles.cjs');
 const { AudioPipeline } = require('../speech/pipeline.cjs');
+const { SegmentJournal } = require('../speech/segment-journal.cjs');
 const { BrowserMicrophone, BROWSER_MICROPHONE_APPS } = require('../speech/browser-microphone.cjs');
 const { createDictation } = require('../providers/codex/dictation.cjs');
+const { createSpeechCompletion } = require('./speech-completion.cjs');
 
 function createRecording(environment, parts) {
   const { applicationAudio, appDataDir, captureBinary, captureLaunch, dataDir, linux, macOS, python, root, runFile, uiFixture, wayland, windows } = environment;
@@ -27,6 +29,7 @@ function createRecording(environment, parts) {
   const sessionsState = parts.sessions.state;
   const settingsState = parts.settings.state;
   const windowsState = parts.windows.state;
+  const speechCompletion = createSpeechCompletion(parts);
 
   Object.assign(recordingState, {
     permissionsOnboarding: false,
@@ -35,6 +38,7 @@ function createRecording(environment, parts) {
     speechModels: {},
     audioBusy: false,
     listening: false,
+    stoppingRecording: false,
     sessionRunning: false,
     microphone: '',
     audioPid: '',
@@ -109,7 +113,7 @@ function createRecording(environment, parts) {
   function recordSegment(item) {
     const text = item.text.trim();
     if (!text || isSpeechFiller(text, item.voicedDuration)) return;
-    const session = sessionsState.sessions.find(({ id }) => id === item.sessionId);
+    const session = parts.sessions.sessionById(item.sessionId);
     if (!session) return;
     const { source, speaker, at, duration, seconds } = item;
     const entry = { id: randomUUID(), source, speaker, text, at, duration, seconds, engine: item.engine || 'parakeet' };
@@ -123,16 +127,39 @@ function createRecording(environment, parts) {
     setText(entry, text);
     if (settingsState.preferences.echoSuppression && suppressTranscriptEcho(session, entry, setText)) return;
     const { transcript } = session;
+    if (session.id !== sessionsState.activeId) parts.persistence.historyStore.markChanged(session);
     transcript.push(entry);
     recordingState.audio.trackSpeaker?.(session.id, entry);
     // Keep ties in delivery order, including late arrivals from a previous Listen run.
     transcript.sort((left, right) => left.at - right.at);
-    parts.answers.queueTranscript(session.id, entry.id, item);
+    if (!item.recovered) {
+      speechCompletion.receive({ ...item, text: entry.text }, true);
+      parts.screenContext.record(session, entry, item);
+      parts.answers.queueTranscript(session.id, entry.id, item);
+    }
     parts.persistence.save();
     parts.presentation.update();
   }
 
+  let captureRevision = 0, lastRestart = -Infinity;
+
+  async function restartCapture(sessionId) {
+    const revision = captureRevision;
+    // Do not recover a WAV that an earlier recognition job could still commit.
+    await recordingState.audio.drain();
+    if (revision !== captureRevision || uiFixture || lifecycleState.quitting ||
+        !sessionId || sessionsState.activeId !== sessionId || !recordingState.sessionRunning ||
+        recordingState.audioBusy || recordingState.listening || recordingState.permissionsOnboarding ||
+        answersState.requesting || answersState.busy || parts.live.liveStatus() ||
+        Date.now() - lastRestart < 60_000) return;
+    lastRestart = Date.now();
+    void recoverPendingAudio();
+    await parts.actions.action('listen');
+  }
+
   function recordingChanged(listening) {
+    captureRevision++;
+    recordingState.stoppingRecording = false;
     if (listening) {
       recordingState.captureStartedAt ||= Date.now();
     } else {
@@ -142,11 +169,11 @@ function createRecording(environment, parts) {
         const session = parts.sessions.active();
         session.listenedMs = (session.listenedMs || 0) + Date.now() - recordingState.captureStartedAt;
         recordingState.captureStartedAt = null;
-        parts.persistence.save();
       }
     }
     recordingState.listening = listening;
     recordingState.audioStatus = listening ? recordingState.audio.engineLabel() : idleAudioStatus();
+    if (!lifecycleState.quitting) void parts.persistence.flush();
     parts.presentation.update();
   }
 
@@ -161,7 +188,17 @@ function createRecording(environment, parts) {
     recordingState.audio.on('microphone-status', parts.presentation.update);
     recordingState.audio.on('voice-problem', value => parts.presentation.report(value, 'Could not speak the answer. Check your audio output and try again.'));
     recordingState.audio.on('speech', parts.answers.onSpeech);
+    recordingState.audio.on('speech', speechCompletion.onSpeech);
+    recordingState.audio.on('speech-preview', speechCompletion.receive);
     recordingState.audio.on('listening', recordingChanged);
+    recordingState.audio.on('capture-crashed', sessionId => {
+      void restartCapture(sessionId).catch(parts.presentation.report);
+    });
+    recordingState.audio.on('stopping', () => {
+      // Disarm automatic microphone recovery before waiting for native shutdown.
+      recordingState.stoppingRecording = true;
+      if (!lifecycleState.quitting) void parts.persistence.flush();
+    });
     recordingState.audio.on('level', value => {
       if (!lifecycleState.quitting && windowsState.win && !windowsState.win.isDestroyed()) windowsState.win.webContents.send('level', value);
     });
@@ -173,7 +210,10 @@ function createRecording(environment, parts) {
     if (name === 'permissions' && attachmentsState.capturing) throw new Error('Wait until screen capture or sending finishes.');
     const check = capturePermissions.check(name === 'permissions' ? 'screen' : 'microphone');
     parts.presentation.update();
-    try { await check; }
+    try {
+      await check;
+      if (name === 'permissions' && parts.screenContext.enabled()) parts.screenContext.refresh();
+    }
     finally { parts.presentation.update(); }
     return parts.presentation.snapshot();
   }
@@ -212,7 +252,7 @@ function createRecording(environment, parts) {
       if(recordingState.listening || recordingState.sessionRunning) await parts.actions.action('end-session');
       else {
         await parts.actions.action('listen');
-        parts.panelLayout.setCompact(false);
+        if (!parts.panelLayout.state.mini) parts.panelLayout.setCompact(false);
         parts.windows.showWindow({focus:false});
       }
       return parts.presentation.snapshot();
@@ -227,6 +267,7 @@ function createRecording(environment, parts) {
         const session = parts.sessions.active();
         recordingState.sessionRunning = false;
         session.endedAt = Date.now();
+        if (!lifecycleState.quitting) await parts.persistence.flush();
         await recordingState.audio.finishRefinement?.(session.id, nextSpeaker(session.transcript));
         parts.persistence.save();
       }
@@ -235,7 +276,9 @@ function createRecording(environment, parts) {
       return parts.presentation.snapshot();
     },
     'start': async (payload) => {
-      if (payload?.newChat && !parts.sessions.isFreshChat()) {
+      if (payload?.incognito === true) {
+        await parts.actions.action('new-incognito');
+      } else if (payload?.newChat && !parts.sessions.isFreshChat()) {
         const profile = parts.materials.activeMaterialProfileId();
         await parts.actions.action('new');
         if (parts.materials.materialProfileExists(profile)) parts.sessions.active().materialProfileId = profile;
@@ -243,7 +286,9 @@ function createRecording(environment, parts) {
         parts.presentation.update();
       }
       if (parts.settings.supportsModes()) await parts.materials.refreshContext();
-      if (parts.panelLayout.state.compact) parts.panelLayout.setCompact(false);
+      const mini = payload?.mini === true;
+      if (parts.panelLayout.state.mini !== mini) parts.panelLayout.setMini(mini);
+      if (!mini && parts.panelLayout.state.compact) parts.panelLayout.setCompact(false);
       parts.windows.showWindow();
       if (payload?.transcriptEntry || payload?.notes) windowsState.win.webContents.send('state', parts.presentation.snapshot({ includeHistory:false }));
       if (typeof payload?.transcriptEntry === 'string') windowsState.win.webContents.send('navigate', { transcriptEntry: payload.transcriptEntry });
@@ -316,6 +361,7 @@ function createRecording(environment, parts) {
             diarization: !microphoneBrowser && settingsState.preferences.diarization, speaker,
             diarizationEngine: settingsState.preferences.diarizationEngine, refineSpeakers: settingsState.preferences.refineSpeakers });
           recordingState.sessionRunning=true;
+          if (!lifecycleState.quitting) await parts.persistence.flush();
         }
       } catch (error) {
         const notice = audioFailure(error);
@@ -366,6 +412,7 @@ function createRecording(environment, parts) {
     }
     const onnxSpeechWorker = { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' },
       args: [path.join(root, 'src', 'speech', 'workers', 'transcribe-onnx.cjs'), path.join(dataDir, 'models')] };
+    recordingState.onnxSpeechWorker = onnxSpeechWorker;
     const mlxSpeechWorker = {
       command: python,
       env: { TOKENIZERS_PARALLELISM: 'false', NUMBA_CACHE_DIR: path.join(dataDir, 'numba-cache') },
@@ -380,11 +427,14 @@ function createRecording(environment, parts) {
       const browser = settingsState.preferences.microphoneBrowser;
       if (browser) void recordingState.browserMicrophone.prepare(browser).catch(parts.presentation.report);
     }
-    recordingState.audio = new AudioPipeline({ helper: captureBinary, captureLaunch, directory: path.join(dataDir, 'audio-temp'),
+    const directory = path.join(dataDir, 'audio-temp');
+    recordingState.audio = new AudioPipeline({ helper: captureBinary, captureLaunch, directory,
+      hardwareAcceleration: settingsState.preferences.hardwareAcceleration,
+      journal: new SegmentJournal(directory, sessionsState, parts.persistence),
       browserMicrophone: recordingState.browserMicrophone,
       speechHint: sessionId => {
         if (!recordingState.speechModels.whisper?.useMlx) return;
-        const session = sessionsState.sessions.find(item => item.id === sessionId);
+        const session = parts.sessions.sessionById(sessionId);
         return parts.materials.vocabularyFor(session)?.hint;
       },
       workerLaunch: engine => recordingState.speechModels[engine].useMlx ? mlxSpeechWorker : onnxSpeechWorker,
@@ -407,13 +457,28 @@ function createRecording(environment, parts) {
     recordingState.audioStatus = idleAudioStatus();
   }
 
+  async function recoverPendingAudio() {
+    if (uiFixture || lifecycleState.quitting || parts.persistence.state.readOnly ||
+        !sessionsState.sessions.some(session => session.pendingAudio?.length)) return;
+    try { await recordingState.audio.recoverPending(); }
+    catch (error) {
+      if (!lifecycleState.quitting) parts.presentation.report(audioFailure(error));
+    }
+  }
+
+  async function discardPendingAudio(sessions) {
+    await recordingState.audio?.journal?.discard(sessions).catch(error => parts.presentation.report(audioFailure(error)));
+  }
+
   function preparePermissionOnboarding() {
     recordingState.permissionsOnboarding = !uiFixture && settingsState.preferences.permissionsOnboardingComplete !== true;
   }
 
   function closeRecording() {
-    recordingState.audio?.close();
+    speechCompletion.clear();
+    parts.teleprompter?.stop();
     return Promise.allSettled([
+      recordingState.audio?.close(),
       stopAudioCheck(),
       recordingState.browserMicrophone?.close(),
       ...Object.values(recordingState.speechModels).map(model => model.close()),
@@ -421,7 +486,7 @@ function createRecording(environment, parts) {
   }
 
   return {
-    initializeAudio, preparePermissionOnboarding, closeRecording,
+    initializeAudio, recoverPendingAudio, discardPendingAudio, preparePermissionOnboarding, closeRecording, speechCompletion,
     pendingAudio, capturePermissions, selectedSpeechModel, bindRecordingEvents, idleAudioStatus, speechEngine, setupBrowserMicrophone,
     stopAudioCheck, actions,
   };

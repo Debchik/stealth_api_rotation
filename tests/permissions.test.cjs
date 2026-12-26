@@ -73,22 +73,16 @@ test('Linux can recover from a missing microphone or a canceled Wayland picker',
   assert.equal(permissions.status().screen, 'checked');
 });
 
-test('the first-run screen can be skipped and stays open if completion cannot be saved', async () => {
-  let fail = true, saved;
-  const app = harness({ fileSystem: {
-    writeFile: async (_file, content) => {
-      if (fail) throw new Error('test disk error');
-      saved = JSON.parse(content);
-    },
-    readFile: async () => JSON.stringify(saved),
-  } });
+test('the first-run screen can be skipped and stays open if completion cannot be saved', async t => {
+  const app = harness();
+  const write = t.mock.method(app.historyStore, 'write', async () => { throw new Error('test disk error'); });
   app.electron.systemPreferences.getMediaAccessStatus = () => 'denied';
   app.run('permissionsOnboarding = true');
   const skip = () => app.run("action('finish-permissions-onboarding')");
   assert.equal((await skip()).permissionsOnboarding, true);
   assert.equal(app.run('preferences.permissionsOnboardingComplete'), false);
 
-  fail = false;
+  write.mock.restore();
   assert.equal((await skip()).permissionsOnboarding, false);
   const { preferences } = await app.run('historyStore.load({ applicationAudio })');
   assert.equal(preferences.permissionsOnboardingComplete, true);

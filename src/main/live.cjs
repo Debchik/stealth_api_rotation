@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { buildInstructions } = require('../conversation/prompts.cjs');
 const { ATTACHED_TEXT_LIMIT } = require('../conversation/session-request.cjs');
 const { prompt } = require('../prompts/registry.cjs');
+const { imageInput } = require('../providers/image-attachment.cjs');
 const { linkedChatProvider, routeState } = require('../providers/chat-routing.cjs');
 const { UiError } = require('../shared/errors.cjs');
 
@@ -16,7 +17,7 @@ function createLive(parts) {
   const settings = parts.settings.state;
   let call, voiceMenu, voiceSave;
 
-  const liveStatus = () => call && { id: call.id, phase: call.phase, sendingFiles: !!call.sendingFiles };
+  const liveStatus = () => call && { id: call.id, phase: call.phase, muted: !!call.muted, sendingFiles: !!call.sendingFiles };
 
   function voiceAvailable() {
     return providers.selectedProvider === 'codex' && providers.connected && !providers.connecting && !parts.lifecycle.state.quitting;
@@ -70,7 +71,7 @@ function createLive(parts) {
       if (!text.trim()) return;
       // An empty call may never get a persistent Codex rollout. Only bind a
       // new thread to history after receiving actual conversation content.
-      if (!current.route && current.threadId) {
+      if (!session.incognito && !current.route && current.threadId) {
         const route = current.route = routeState(session, 'codex');
         if (current.profile.changed) route.through = 0;
         route.threadId = session.threadId = current.threadId;
@@ -110,7 +111,7 @@ function createLive(parts) {
     call = undefined;
     answers.requesting = false;
     if (error || current.problem) presentation.report(current.problem || error, unavailable);
-    if (!parts.lifecycle.state.quitting) parts.persistence.save();
+    if (!parts.lifecycle.state.quitting) void parts.persistence.flush();
     presentation.update();
   }
 
@@ -119,11 +120,12 @@ function createLive(parts) {
     if (!current || current.id !== id) return false;
     if (current.phase !== 'stopping') {
       current.phase = 'stopping';
+      if (!parts.lifecycle.state.quitting) void parts.persistence.flush();
       current.problem = problem;
       clearTimeout(current.timer);
       current.controller.abort();
       const panel = parts.windows.state.win;
-      if (panel && !panel.isDestroyed() && !panel.webContents.isDestroyed?.()) {
+      if (panel && !panel.isDestroyed() && !panel.webContents.isDestroyed?.() && !panel.webContents.isCrashed?.()) {
         panel.webContents.send('command', { endLive: id });
       }
       presentation.update();
@@ -186,9 +188,10 @@ function createLive(parts) {
     const mode = parts.settings.currentMode();
     const instructions = [buildInstructions(mode, { ...settings.preferences, smart: false },
       mode.id === 'plain' ? [] : parts.materials.answerContext(session)), current.folderContext].filter(Boolean).join('\n\n');
-    const threadId = session.codexTarget?.id || (!profile.changed && routeState(session, 'codex').threadId) || null;
+    const threadId = session.incognito ? null : session.codexTarget?.id || (!profile.changed && routeState(session, 'codex').threadId) || null;
     const answer = current.answer = Promise.withResolvers();
     current.work = providers.codex.runLive({
+      ...(session.incognito && { ephemeral: true }),
       threadId, existingCodexChat: !!session.codexTarget, instructions, messages: session.messages,
       model: selectedModel || undefined, serviceTier: selectedServiceTier,
       voice: voiceMenu?.account && voiceMenu.connection === providers.codexConnection ? undefined : settings.preferences.liveVoice,
@@ -210,9 +213,10 @@ function createLive(parts) {
       const model = selectedModel || session.codexTarget?.model || undefined;
       const effort = parts.providers.reasoningEfforts(model).some(item => item.reasoningEffort === 'low') ? 'low' : undefined;
       const notes = await providers.codex.generateText({
+        incognito: session.incognito,
         baseInstructions: prompt('system/live-files'), model, effort, signal, maxOutput: 16000,
         text: JSON.stringify({ images: images.map(item => item.name), documents: summarize ? sources : [] }),
-        images: images.map(item => item.path),
+        images: images.map(imageInput),
       });
       if (!notes?.trim()) throw new Error('Empty attachment description');
       if (summarize) sources.length = 0;
@@ -265,12 +269,20 @@ function createLive(parts) {
     'live-begin': begin,
     'live-send-files': sendFiles,
     'live-offer': offer,
-    'live-connected': async id => {
+    'live-connected': async payload => {
+      const id = typeof payload === 'string' ? payload : payload?.id;
       if (call?.id !== id || !call?.answer || call.phase !== 'starting') return false;
       clearTimeout(call.timer);
       call.phase = 'connected';
+      call.muted = payload?.muted === true;
+      void parts.persistence.flush();
       presentation.update();
       return true;
+    },
+    'live-muted': async ({ id, muted } = {}) => {
+      if (call?.phase !== 'connected' || call.id !== id || typeof muted !== 'boolean') return false;
+      call.muted = muted;
+      return parts.persistence.flush();
     },
     'live-stop': async ({ id, reason } = {}) => {
       if (!id) return false;

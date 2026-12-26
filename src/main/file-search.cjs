@@ -189,4 +189,4 @@ async function searchFiles({ directory, query, excluded, signal, publish }) {
   emit(false);
 }
 
-module.exports = { searchFiles };
+module.exports = { searchFiles, textFile };

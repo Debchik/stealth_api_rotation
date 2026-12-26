@@ -6,7 +6,9 @@ const { createProviders } = require('./provider-connections.cjs');
 const { createSessions } = require('./sessions.cjs');
 const { createWindows } = require('./window-manager.cjs');
 const { createPanelLayout } = require('./windows/panel-layout.cjs');
+const { createTeleprompter } = require('./teleprompter.cjs');
 const { createAttachments } = require('./attachments.cjs');
+const { createScreenContext } = require('./screen-context.cjs');
 const { createAnswers } = require('./answers.cjs');
 const { createRecording } = require('./recording.cjs');
 const { createLive } = require('./live.cjs');
@@ -15,6 +17,7 @@ const { createActions } = require('./actions.cjs');
 const { createUpdates } = require('./updates.cjs');
 const { createTransfer } = require('./transfer.cjs');
 const { createLifecycle } = require('./lifecycle.cjs');
+const { createRecovery } = require('./recovery.cjs');
 
 const { createPersistence } = require('./persistence.cjs');
 const { createIpc } = require('./ipc.cjs');
@@ -54,9 +57,12 @@ function createApplication() {
     onChange: parts.presentation.update,
   });
   Object.assign(parts.attachments, createAttachments(environment, parts));
+  parts.screenContext = createScreenContext(environment, parts, require('electron'));
   Object.assign(parts.answers, createAnswers(environment, parts));
   Object.assign(parts.recording, createRecording(environment, parts));
+  parts.teleprompter = createTeleprompter(environment, parts);
   parts.live = createLive(parts);
+  parts.recovery = createRecovery(environment, parts);
   Object.assign(parts.shortcuts, createShortcuts(environment, parts));
   parts.updates = createUpdates(environment, parts, require('electron'));
   parts.transfer = createTransfer(environment, parts);

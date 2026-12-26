@@ -1,4 +1,5 @@
 const { prompt } = require('../prompts/registry.cjs');
+const { imageInput } = require('../providers/image-attachment.cjs');
 const { copyRecord } = require('../prompts/overrides.cjs');
 const { createCodexFiles } = require('./codex-files.cjs');
 const { createRequestPreview } = require('./request-preview.cjs');
@@ -18,11 +19,13 @@ const { textMessage } = require('../shared/i18n.js');
 const { answerSpeechText } = require('../shared/answer-voice.js');
 const { UiError, withNotice, errorNotice } = require('../shared/errors.cjs');
 const { retrieveKnowledge } = require('../knowledge/retrieval.cjs');
-const { estimateContext, isContextOverflow } = require('../conversation/context-budget.cjs');
+const { fitContext } = require('../conversation/fit-context.cjs');
+const { estimateInputTokens, isContextOverflow } = require('../conversation/context-budget.cjs');
+const { requestUsage } = require('../conversation/request-usage.cjs');
 const { ACTIONS, QUICK_REPLY_PROMPTS, quickReplyPrompts } = require('../conversation/answer-actions.cjs');
-const { carryAnswerVersions, finishAnswer, selectedAnswer, selectedAnswerIndex } = require('../conversation/answer-versions.cjs');
+const { carryAnswerVersions, finishAnswer, selectedAnswer, selectedAnswerIndex, showAnswerSources } = require('../conversation/answer-versions.cjs');
 const { responseLanguage } = require('../conversation/mode-presets.cjs');
-const { prepareSessionRequest, routeSessionRequest, retryForSession, needsScreen, selectSessionEntry } = require('../conversation/session-request.cjs');
+const { prepareSessionRequest, retryForSession, needsScreen, selectSessionEntry } = require('../conversation/session-request.cjs');
 
 function createAnswers(environment, parts) {
   const { dataDir, macOS } = environment;
@@ -35,10 +38,11 @@ function createAnswers(environment, parts) {
   const recordingState = parts.recording.state;
   const settingsState = parts.settings.state;
   const windowsState = parts.windows.state;
-  let activeAnswer, paintTarget;
+  let activeAnswer, paintTarget, pendingKnowledge;
   let requestingNotes = false;
   let nextPaintId = 0;
   const recentTurns = new WeakMap();
+  const smallerWindows = new WeakMap();
 
   Object.assign(answersState, {
     busy: false,
@@ -53,18 +57,77 @@ function createAnswers(environment, parts) {
   const codexFiles = createCodexFiles(parts, { dialog, BrowserWindow });
   const contextAdvice = 'Shorten the message, untick some materials or choose a model with a larger context window.';
 
-  function consumeAttachments(session, request) {
+  // Revoking permission applies to this turn even if the option is switched
+  // back on before a local search or a provider request finishes.
+  function knowledgeAccess(session, mode) {
+    const { knowledgeSearch, knowledgeAgent, previewRequests } = settingsState.preferences;
+    const profileId = parts.materials.activeMaterialProfileId(session);
+    const version = parts.materials.knowledgeVersion();
+    return {
+      profileId, includeMemory: !session.incognito,
+      refinement: knowledgeAgent && !previewRequests ? new AbortController() : null,
+      authorized: () => knowledgeSearch && mode.id !== 'plain' && settingsState.preferences.knowledgeSearch &&
+        version === parts.materials.knowledgeVersion() &&
+        !lifecycleState.quitting && session === parts.sessions.active() &&
+        profileId === parts.materials.activeMaterialProfileId(session),
+    };
+  }
+
+  function cancelKnowledgeRefinement() {
+    pendingKnowledge?.refinement?.abort();
+  }
+
+  function cancelKnowledgePreview() {
+    cancelKnowledgeRefinement();
+    if (pendingKnowledge?.reviewing) preview.cancel();
+  }
+
+  function consumeAttachments(session, request, pending) {
     // The composer may already contain new items by the time the reply arrives.
     const consumed = new Set(request.documentIds || []);
     const transcribed = request.transcribedImages || [];
     for (const image of request.images) consumed.add(image.id);
     for (const image of transcribed) consumed.add(image.id);
-    session.attachments = (session.attachments || []).filter(file => !consumed.has(file.id));
-
     const delivered = new Set(session.sentTranscriptKeys || []);
+    if (pending) {
+      // A CLI can acknowledge submission long before rejecting the turn.
+      // Undo only the items consumed by this submission, preserving new ones.
+      pending.delivery = {
+        files: (session.attachments || []).filter(file => consumed.has(file.id)),
+        keys: new Set(request.transcriptKeys.filter(key => !delivered.has(key))),
+        transcribed,
+      };
+    }
+    session.attachments = (session.attachments || []).filter(file => !consumed.has(file.id));
     for (const key of request.transcriptKeys) delivered.add(key);
     session.sentTranscriptKeys = Array.from(delivered);
-    return transcribed;
+    return pending ? [] : transcribed;
+  }
+
+  function resetThread(session, provider) {
+    const route = routeState(session, provider);
+    updateThread(session, route, null);
+    route.through = 0;
+    delete route.replay;
+  }
+
+  function rejectDelivery(target, error) {
+    target.rejected = true;
+    const { session, delivery, chatTurn, provider, estimate, model, hadThread } = target;
+    if (!chatTurn) return;
+    if (delivery) {
+      const queued = new Set(session.attachments.map(item => item.id));
+      session.attachments.unshift(...delivery.files.filter(item => !queued.has(item.id)));
+      session.sentTranscriptKeys = session.sentTranscriptKeys.filter(key => !delivery.keys.has(key));
+    }
+    if (!isContextOverflow(error) || linkedChatProvider(session)) return;
+    if (!isDirectProvider(provider) && !session.incognito) resetThread(session, provider);
+    // Learn from a rejected local replay, not an opaque, already full remote
+    // thread. Never retry a paid request without a new user action.
+    if (!hadThread && target.replayed) {
+      const limit = Math.max(1024, Math.floor(estimate.inputTokens * 0.75));
+      smallerWindows.set(session, { provider, model, limit });
+    }
   }
 
   function answerKind(retry, request) {
@@ -73,10 +136,12 @@ function createAnswers(environment, parts) {
     throw new Error('Unknown answer action.');
   }
 
-  function selectedModel(selection) {
+  function selectedModel(selection, session) {
     const { selectedProvider, models } = providersState;
-    const model = models.find(item => item.model === selection.selectedModel);
-    if (!model && isDirectProvider(selectedProvider)) {
+    // A linked chat inherits its model unless the user selected an override.
+    const id = selection.selectedModel || session.codexTarget?.model;
+    const model = models.find(item => item.model === id);
+    if (!model && (isDirectProvider(selectedProvider) || (selection.selectedModel && linkedChatProvider(session)))) {
       throw new Error('The selected model is unavailable. Reconnect to reload the model list.');
     }
     return model;
@@ -130,7 +195,7 @@ function createAnswers(environment, parts) {
     finally { timing.paused += performance.now() - start; }
   }
 
-  async function resolveCodexConflict(session, timing) {
+  async function resolveCodexConflict(session, timing, staleSources) {
     const { ui } = parts.presentation;
     const { response } = await waitForUser(timing, dialog.showMessageBox(parts.windows.dialogParent(), {
       type: 'warning',
@@ -139,7 +204,7 @@ function createAnswers(environment, parts) {
       buttons: [ui('Retry in original chat'), ui('Continue in a copy'), ui('Cancel')],
       defaultId: 0, cancelId: 2,
     }));
-    if (lifecycleState.quitting || session !== parts.sessions.active() || !providersState.connected) return;
+    if (lifecycleState.quitting || session !== parts.sessions.active() || !providersState.connected || staleSources()) return;
     if (response === 0) return 'retry';
     if (response === 1) return 'fork';
   }
@@ -227,7 +292,7 @@ function createAnswers(environment, parts) {
     const direct = isDirectProvider(providersState.selectedProvider);
     const antigravity = providersState.selectedProvider === 'antigravity';
     const selection=parts.providers.answerSettings(s);
-    const model = selectedModel(selection);
+    const model = selectedModel(selection, s);
     const acceptsImages = supportsImages(model);
     const home = parts.providers.connectedProfileHome();
     const boundHome = parts.providers.pinnedProfileHome(providersState.selectedProvider, s);
@@ -241,28 +306,41 @@ function createAnswers(environment, parts) {
     let restoredImage, target;
     try {
       const mode = parts.settings.currentMode();
+      const access = pendingKnowledge = knowledgeAccess(s, mode);
+      const manual = !retry && !automatic && chatTurn && !autoReply && kind === 'assist' && !request.screenText;
+      const personal = manual && mode.id !== 'plain' && !s.incognito;
+      const learn = personal ? parts.materials.prepareMemory(s, request.text) : undefined;
       const requestPreferences = (direct || antigravity || linkedProvider) && settingsState.preferences.smart ? copyRecord(settingsState.preferences, { smart: false }) : settingsState.preferences;
       let transcriptEntry;
-      let transcriptGroup;
+      let transcriptGroup, moment;
       if (!retry) {
         if(recordingState.audioBusy) throw new Error('Audio is starting. Wait for the Listening indicator.');
         // ASR may insert an older utterance while flushing. Resolve the selection before waiting.
         ({ transcriptEntry, transcriptGroup } = selectSessionEntry(s, request));
         if(kind !== 'auto-reply' && (recordingState.listening || parts.recording.pendingAudio())) {presentationState.status=['Finishing the transcript…'];parts.presentation.update();await recordingState.audio.flush();}
-        if (needsScreen(kind, request, s, settingsState.preferences.screenUse, !direct || acceptsImages)) {
+        if (acceptsImages && !parts.attachments.imagesForRequest(request, s).length) {
+          moment = await parts.screenContext.choose({ session:s, request, kind, transcriptEntry,
+            autoReplyEnd:autoReply?.end, submittedAt:timing.wall / 1000 });
+        }
+        const includeCurrent = settingsState.preferences.screenUse && !parts.screenContext.enabled();
+        if (needsScreen(kind, request, s, includeCurrent, acceptsImages)) {
           await parts.attachments.captureScreen(true);
         }
       }
       if (inlineImage) {
-        restoredImage = await parts.attachments.restoreMessageImage(inlineImage);
+        restoredImage = await parts.attachments.restoreMessageImage(inlineImage, s);
         retry.images = [restoredImage];
       }
-      const prepared = prepareSessionRequest({
-        session: s, request, kind, mode, modeDefaultName: parts.settings.modeDefaultName(mode), preferences: requestPreferences,
+      const documents = manual && s.attachments?.some(file => file.kind === 'document')
+        ? await parts.attachments.reviewDocuments(s) : undefined;
+      if (documents === false) return false;
+      const preparation = {
+        session: { ...s, transcript:s.transcript.slice(), attachments:documents?.attachments || s.attachments?.slice() },
+        request, kind, mode, modeDefaultName: parts.settings.modeDefaultName(mode), preferences: requestPreferences,
         context: mode.id === 'plain' ? [] : parts.materials.answerContext(s), linkedProvider, retry,
         transcriptEntry, transcriptGroup, quickReplies: attachmentsState.quickReplyAttachments, transcribedImages, autoReplyEnd: autoReply?.end,
-      });
-      if(linkedProvider && selection.selectedModel && !model) throw new Error('The selected model is unavailable. Reconnect to reload the model list.');
+      };
+      let prepared = prepareSessionRequest(preparation);
       if (!acceptsImages && prepared.images.some(image => !image.hasOcrText)) throw new Error(direct
         ? 'Choose a model that accepts images or send the question without the image.' : 'Select a model that accepts images.');
       if (chatTurn && !linkedProvider && home && boundHome && home !== boundHome) {
@@ -273,42 +351,77 @@ function createAnswers(environment, parts) {
         session: s, selection, model, prepared, text: request.text, preferences: requestPreferences,
         briefOnce: options.briefOnce, mode,
       });
-      const canSearchKnowledge = mode.id !== 'plain' && settingsState.preferences.knowledgeSearch;
-      const refine = settingsState.preferences.knowledgeAgent && !requestPreferences.previewRequests && !automatic && !brief
+      const windowText = personal ? await parts.screenContext.readWindow({ session:s, kind, request }) : undefined;
+      const review = requestPreferences.previewRequests || !!windowText || !!documents?.updated;
+      const refine = access.refinement && !automatic && !brief && !review
         ? async (text, instructions, signal) => {
+          if (!access.authorized() || !settingsState.preferences.knowledgeAgent || settingsState.preferences.previewRequests ||
+              access.refinement.signal.aborted) return;
           presentationState.status = ['Refining the search query with {provider}…', {provider:parts.providers.providerLabel(providersState.selectedProvider)}];
           parts.presentation.update();
           const effort = model?.supportedReasoningEfforts?.some(option => option.reasoningEffort === 'low') ? 'low' : undefined;
           try {
-            return await providersState.codex.refineKnowledgeQuery({ text, instructions, model:selection.selectedModel || undefined, effort, signal });
+            const combined = AbortSignal.any([signal, access.refinement.signal]);
+            const output = await providersState.codex.refineKnowledgeQuery({
+              text, instructions, model:selection.selectedModel || undefined, effort, signal: combined, incognito: s.incognito,
+            });
+            if (!combined.aborted && access.authorized() && settingsState.preferences.knowledgeAgent) return output;
           } finally { presentationState.status = null; parts.presentation.update(); }
         }
         : undefined;
       // Live replies use the keyword index without waiting for embeddings or a second model call.
-      const excerpts = canSearchKnowledge
-        ? await retrieveKnowledge(parts.materials.knowledgeBase, autoReply || brief ? null : materialsState.semanticIndex, prepared.knowledgeQuery, refine, parts.materials.activeMaterialProfileId(s))
+      const matches = access.authorized()
+        ? await retrieveKnowledge(parts.materials.knowledgeBase, autoReply || brief ? null : materialsState.semanticIndex,
+          prepared.knowledgeQuery, refine, access.profileId, access)
         : [];
-      const requestSession = chatTurn ? s : { messages: [] };
-      const { routed, history, context: requestContext } = routeSessionRequest(requestSession, providersState.selectedProvider, prepared, {
-        acceptsImages, excerpts, codePrompt: codeLanguagePrompt(s.codeLanguage),
-      });
-      if (notesOnly) routed.ephemeral = true;
+      const excerpts = access.authorized() ? matches : [];
+      const requestSession = chatTurn ? s : { messages: [], incognito: s.incognito };
+      // Capture the transient input once, outside reusable prompts and history.
+      if (moment && !parts.screenContext.current(moment)) return false;
+      if (windowText && !parts.screenContext.windowCurrent(windowText)) return false;
+      const extra = { text:windowText?.prompt || '', images:[] };
+      const previewImages = moment ? parts.screenContext.attach(moment, extra, review) : prepared.images;
       const projectFolders = fileOptions?.projectFolders;
+      const provider = providersState.selectedProvider;
+      const previousLimit = smallerWindows.get(s);
+      const fit = fitContext({
+        session:requestSession, provider, prepared, instructions, extra,
+        routeOptions:{ acceptsImages, excerpts, codePrompt:codeLanguagePrompt(s.codeLanguage) },
+        limit:previousLimit?.provider === provider && previousLimit.model === selection.selectedModel ? previousLimit.limit : undefined,
+        budgetFor:routed => providersState.codex.contextBudget({ ...routed, projectFolders, instructions, model:selection.selectedModel || s.codexTarget?.model }),
+        refitSpeech:retry ? undefined : leadInTokens => prepareSessionRequest({ ...preparation, leadInTokens }),
+      });
+      const { routed, context:requestContext, estimate } = fit;
+      prepared = fit.prepared;
+      if (notesOnly) routed.ephemeral = true;
       if (projectFolders?.length) requestContext.projectFolders = projectFolders;
       else delete requestContext.projectFolders;
-      const budget = providersState.codex.contextBudget({ ...routed, projectFolders, instructions, model: selection.selectedModel || s.codexTarget?.model });
-      const estimate = estimateContext({ ...routed, instructions, history, ...budget });
-      if (estimate?.exceeds) await waitForUser(timing, warnAboutContext(estimate, automatic));
+      if (estimate.exceeds) await waitForUser(timing, warnAboutContext(estimate, automatic));
+      const hasSources = !!requestContext.knowledgeSources?.length;
+      const staleSources = () => (hasSources && (!access.authorized() || access.current?.() === false)) ||
+        (windowText && !parts.screenContext.windowCurrent(windowText));
+      if (staleSources()) return false;
       if (!retry && chatTurn && !['recap', 'email'].includes(kind)) measureSpeech(timing, s, prepared, autoReply?.end);
       const outgoing = { ...routed, ...fileOptions, model: selection.selectedModel || undefined,
         serviceTier: selection.selectedServiceTier, effort, smart, instructions };
-      if (requestPreferences.previewRequests && !await waitForUser(timing, preview.confirm(outgoing, prepared.images))) {
+      if (provider === 'anthropic' && !estimate.assumed && !estimate.exceeds) {
+        outgoing.maxTokens = Math.min(4096, estimate.window - estimate.inputTokens);
+      }
+      access.reviewing = review && hasSources;
+      if (review && (!await waitForUser(timing, preview.confirm(outgoing, previewImages, !!moment || !!windowText,
+        windowText?.notice, requestContext)) || staleSources())) {
         if (autoReply) followups.consumeAutomaticReply(autoReply);
         return false;
       }
+      if (moment && !parts.screenContext.current(moment, { reviewed: review })) return false;
       if (autoReply && !followups.consumeAutomaticReply(autoReply)) return;
+      pendingKnowledge = undefined;
       if (linkedProvider === 'codex' && chatTurn && !automatic) {
-        outgoing.onThreadConflict = () => resolveCodexConflict(s, timing);
+        outgoing.onThreadConflict = () => resolveCodexConflict(s, timing, staleSources);
+      }
+      if (fit.replayTokens !== undefined && !direct && !s.incognito) {
+        resetThread(s, provider);
+        routeState(s, provider).replay = { through:prepared.historyEnd, tokens:fit.replayTokens };
       }
       const answerEntry = prepared.transcriptEntry ?? autoReply?.end ?? s.messages[retryIndex]?.transcriptEntry;
       const answer = { role: 'assistant', text: '', state: 'working', kind, provider: providersState.selectedProvider,
@@ -344,41 +457,48 @@ function createAnswers(environment, parts) {
           s.titleFromTranscript=!!prepared.transcriptLabel;
         }
         if (retryIndex >= 0) {
-          carryAnswerVersions(messages[retryIndex], answer);
-          messages[retryIndex] = answer;
           const question = messages[retryIndex - 1];
+          carryAnswerVersions(messages[retryIndex], answer, question, requestContext);
+          messages[retryIndex] = answer;
           if (question?.role === 'user' && !question.transcriptQuote) {
             question.context = requestContext;
             if (restoredImage) question.images = prepared.images;
           }
         } else {
           messages.push({role:'user',text:prepared.label,labelKey:prepared.labelKey,transcriptLabel:prepared.transcriptLabel,
-            images:prepared.images,context:requestContext,prompt:prepared.prompt,knowledgeQuery:prepared.knowledgeQuery}, answer);
+            images:prepared.images,context:moment ? { ...requestContext, screen:true } : requestContext,
+            prompt:prepared.prompt,knowledgeQuery:prepared.knowledgeQuery}, answer);
         }
         s.lastPreparedRequest = prepared;
       }
+      if (moment) parts.screenContext.show(moment, answer);
       const index = retryIndex >= 0 ? retryIndex : messages.length - 1;
       paintTarget = undefined;
-      target = activeAnswer = { messages, index, chatTurn, brief, timing, started: performance.now(),
+      target = activeAnswer = { messages, index, chatTurn, brief, timing, learn, started: performance.now(),
+        session:s, provider, model:selection.selectedModel, estimate, hadThread:!!routed.threadId,
+        replayed:!!routed.history?.length || fit.replayTokens !== undefined || prepared.historyEnd > 0,
         notesRequest: kind === 'notes' ? prepared : undefined,
         canRestart: available && !brief && chatTurn && conversational(kind) };
-      parts.presentation.update();parts.persistence.save();
+      parts.presentation.update();
+      if (!s.incognito && !notesOnly) void parts.persistence.flush();
       try {
         const result = await providersState.codex.ask(outgoing);
-        if (result?.interrupted && !target.restartReady) return false;
-        if (!result?.interrupted && chatTurn && !direct) recordDelivery(s, result);
+        if (target.rejected || (result?.interrupted && !target.restartReady)) return false;
+        if (!result?.interrupted && chatTurn && !direct && !s.incognito) recordDelivery(s, result);
         if (!result?.interrupted && chatTurn && !prepared.fromHistory) {
-          const transcribed = consumeAttachments(s, prepared);
+          const transcribed = consumeAttachments(s, prepared, activeAnswer === target ? target : undefined);
           for (const image of transcribed) await parts.attachments.deleteUnusedImage(image);
         }
       } catch(e) {
         answersState.busy = false;
         const error = answerError(e);
+        rejectDelivery(target, e);
         if (activeAnswer === target) activeAnswer = undefined;
         finishAnswer(messages, index, 'failed', error);
         throw withNotice(e, error);
       }
     } finally {
+      pendingKnowledge = undefined;
       if (restoredImage) await parts.attachments.deleteUnusedImage(restoredImage);
       requestingNotes = false;
       answersState.requesting=false;presentationState.status=null;parts.presentation.update();parts.persistence.save();
@@ -423,9 +543,11 @@ function createAnswers(environment, parts) {
       : errorNotice(error, answerFailure(provider));
   }
 
-  async function warnAboutContext({ inputTokens, reserve, window }, automatic) {
+  async function warnAboutContext({ inputTokens, reserve, window, assumed }, automatic) {
     const heading = textMessage('This request may exceed the model’s context window.');
-    const size = textMessage('Estimated input: {input} tokens. Available window: {window} tokens, including {reserve} reserved for the reply.', {
+    const size = textMessage(assumed
+      ? 'Estimated input: {input} tokens. Planning limit: {window} tokens with {reserve} reserved for the reply. The actual limit may differ.'
+      : 'Estimated input: {input} tokens. Available window: {window} tokens, including {reserve} reserved for the reply.', {
       input: inputTokens, window, reserve,
     });
     const advice = textMessage(contextAdvice);
@@ -460,8 +582,9 @@ function createAnswers(environment, parts) {
 
   async function readScreenshots(images, model, selection, timing) {
     const outgoing = {
-      threadId: null, text: prompt('actions/read-screen'), images: images.map(image => image.path),
-      model: selection.selectedModel, serviceTier: selection.selectedServiceTier,
+      ...(parts.sessions.active().incognito && { ephemeral: true, incognito: true }),
+      threadId: null, text: prompt('actions/read-screen'), images: images.map(imageInput),
+      model: model?.model || selection.selectedModel, serviceTier: selection.selectedServiceTier,
       effort: model?.supportedReasoningEfforts?.some(option => option.reasoningEffort === 'low') ? 'low' : selection.selectedEffort,
       smart: false, instructions: parts.settings.screenshotInstructions(),
     };
@@ -478,7 +601,13 @@ function createAnswers(environment, parts) {
       answersState.busy = false;
       throw error;
     }
-    return screenResult(await pending.promise);
+    const result = await pending.promise;
+    if (result.status === 'completed') {
+      const response = { text: result.text, provider: providersState.selectedProvider, model: outgoing.model,
+        completedAt: Date.now() / 1000 };
+      recordUsage(response, result.usage, () => estimateInputTokens(outgoing), false);
+    }
+    return screenResult(result);
   }
 
   async function transcribeAndSend(request) {
@@ -490,15 +619,16 @@ function createAnswers(environment, parts) {
     if (answersState.busy || answersState.requesting || attachmentsState.capturing || recordingState.audioBusy) {
       throw new Error('Stop the current answer or let screen capture finish before transcribing.');
     }
-    const selection = parts.providers.answerSettings();
-    const model = selectedModel(selection);
+    const session = parts.sessions.active();
+    const selection = parts.providers.answerSettings(session);
+    const model = selectedModel(selection, session);
     if (!supportsImages(model)) throw new Error('Select a model that accepts images.');
     answersState.requesting = true;
     presentationState.problem = '';
     parts.presentation.update();
     let images, screenText;
     try {
-      images = parts.attachments.imagesForRequest(request, parts.sessions.active());
+      images = parts.attachments.imagesForRequest(request, session);
       screenText = await readScreenshots(images, model, selection, timing);
       if (screenText === false) return false;
     } finally {
@@ -511,6 +641,7 @@ function createAnswers(environment, parts) {
   }
 
   function closeAnswerWork() {
+    cancelKnowledgeRefinement();
     preview.cancel();
     activeAnswer?.notesRepair?.abort();
     answersState.codeGeneration?.abort();
@@ -613,7 +744,7 @@ function createAnswers(environment, parts) {
       };
       if (settingsState.preferences.previewRequests && !await preview.confirm(outgoing)) return false;
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
-      const output = await providersState.codex.generateText({ ...outgoing, signal });
+      const output = await providersState.codex.generateText({ ...outgoing, signal, incognito: session.incognito });
       if (signal.aborted || lifecycleState.quitting || codeMessage(sessionId, messageIndex) !== message
           || typeof output !== 'string' || output.length > maxOutput) return false;
       const code = generatedCode(output, language, codeLanguageId);
@@ -657,7 +788,7 @@ function createAnswers(environment, parts) {
       }
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
       signal.throwIfAborted();
-      const output = await providersState.codex.generateText({ ...request, signal });
+      const output = await providersState.codex.generateText({ ...request, signal, incognito: session.incognito });
       signal.throwIfAborted();
       const corrected = replaceWords(checked.text, checked.words, output);
       if (corrected && parts.sessions.active() === session && activeAnswer === target) {
@@ -686,12 +817,26 @@ function createAnswers(environment, parts) {
         }
       }
     }
+    if (target && !transcription && !activeAnswer.notesRequest) parts.persistence.save();
     if (!transcription && (target || complete)) parts.presentation.update();
+  }
+
+  function recordUsage(answer, reported, estimateInput, chatTurn) {
+    if (typeof reported?.model === 'string' && reported.model.trim()) answer.model = reported.model;
+    const usage = requestUsage(answer, reported, estimateInput);
+    if (chatTurn) answer.usage = usage;
+    else {
+      // Notes, transcript explanations and screenshot transcriptions can be
+      // replaced or discarded. Retain only the measurements with their chat.
+      const { provider, model, completedAt } = answer;
+      (parts.sessions.active().additionalUsage ||= []).push({ provider, model, completedAt, usage });
+    }
   }
 
   function bindProviderEvents() {
     const client = providersState.codex;
     client.on('diagnostic', text => {
+      if (parts.sessions.active()?.incognito) return;
       const log = path.join(dataDir, 'connection-diagnostic.log');
       void fs.writeFile(log, text, { mode: 0o600 }).catch(() => {});
     });
@@ -703,6 +848,7 @@ function createAnswers(environment, parts) {
     client.on('thread', (id, forkedFromId) => {
       if (answersState.transcription || activeAnswer?.chatTurn === false) return;
       const session = parts.sessions.active();
+      if (session.incognito) return;
       if (forkedFromId && session.codexTarget?.id === forkedFromId) {
         const title = parts.presentation.ui('Copy of {title}', { title: session.title }).slice(0, 120);
         session.codexTarget = { ...session.codexTarget, id, title };
@@ -724,6 +870,7 @@ function createAnswers(environment, parts) {
     client.on('completed', async turn => {
       // Keep the notes private and the turn busy until the whole draft passes.
       const pending = activeAnswer;
+      const reported = turn?.usage;
       if (pending?.notesRepair) return;
       if (turn?.status === 'completed' && pending?.notesRequest && !pending.notesRequest.fromHistory) {
         const answer = workingAnswer();
@@ -736,7 +883,13 @@ function createAnswers(environment, parts) {
         }
       }
       answersState.busy = false;
-      if (answersState.transcription) { const t = answersState.transcription; answersState.transcription = null; t.resolve({ status: turn?.status || 'failed', error: turn?.error, text: t.text }); parts.presentation.update(); return; }
+      if (answersState.transcription) {
+        const t = answersState.transcription;
+        answersState.transcription = null;
+        t.resolve({ status: turn?.status || 'failed', error: turn?.error, text: t.text, usage: reported });
+        parts.presentation.update();
+        return;
+      }
       if (!activeAnswer) return;
       const target = activeAnswer;
       const { messages, index, chatTurn, notesRequest } = target;
@@ -745,10 +898,16 @@ function createAnswers(environment, parts) {
       const status = turn?.status || 'failed';
       const error = status === 'failed' || turn?.error ? answerError(turn?.error, messages[index]?.provider) : undefined;
       const a = finishAnswer(messages, index, status, error);
+      if (status === 'failed') rejectDelivery(target, turn?.error);
+      else for (const image of target.delivery?.transcribed || []) {
+        void parts.attachments.deleteUnusedImage(image).catch(parts.presentation.report);
+      }
       const finishedAnswer = a?.state === 'completed';
       if (finishedAnswer) {
+        void target.learn?.().catch(parts.presentation.report);
         a.completedAt = Date.now() / 1000;
         a.responseTiming = finishTiming(target);
+        recordUsage(a, reported, () => target.estimate.inputTokens, chatTurn);
       }
       if (a && conversational(a.kind) && chatTurn) {
         const slow = (target.firstTextMs ?? performance.now() - target.started) >= SLOW_START_MS;
@@ -775,7 +934,8 @@ function createAnswers(environment, parts) {
         if (text) speakAnswer(text);
       }
       if (status === 'failed') parts.presentation.report(error);
-      parts.presentation.update(); parts.persistence.save();
+      parts.presentation.update();
+      if (!s.incognito && !lifecycleState.quitting) void parts.persistence.flush();
       followups.sendPendingNotes();
     });
     client.on('disconnected', message => {
@@ -791,6 +951,7 @@ function createAnswers(environment, parts) {
         answersState.busy = false;
         if (activeAnswer) {
           const { messages, index, notesRequest } = activeAnswer;
+          rejectDelivery(activeAnswer, message);
           activeAnswer = undefined;
           const error = errorNotice(message, answerFailure());
           const answer = finishAnswer(messages, index, 'failed', error);
@@ -840,6 +1001,7 @@ function createAnswers(environment, parts) {
       return true;
     },
     'ask': async (payload) => {
+      if (payload?.sessionId && payload.sessionId !== parts.sessions.active()?.id) return false;
       if (shouldTranscribe(payload)) {
         if (await transcribeAndSend(payload) === false) return false;
         return parts.presentation.snapshot();
@@ -865,8 +1027,10 @@ function createAnswers(environment, parts) {
       const latest = message.answerVersions.length;
       const next = selectedAnswerIndex(message) + step;
       if (next < 0 || next > latest) return false;
+      const { messages } = parts.sessions.active();
       if (next === latest) delete message.selectedAnswerVersion;
       else message.selectedAnswerVersion = next;
+      showAnswerSources(messages, messageIndex);
       parts.persistence.save(); parts.presentation.update();
       return true;
     },
@@ -888,7 +1052,8 @@ function createAnswers(environment, parts) {
   };
 
   return {
-    pendingPaint, closeAnswerWork, codexFolderContext: codexFiles.context,
+    pendingPaint, closeAnswerWork, cancelKnowledgePreview, cancelKnowledgeRefinement,
+    cancelScreenPreview: preview.cancelScreen, codexFolderContext: codexFiles.context,
     canRestartBriefly, briefRestartAction, briefReplyActive: () => !!activeAnswer?.brief,
     generatingNotes: () => requestingNotes || !!(activeAnswer?.notesRequest && !activeAnswer.chatTurn),
     ask, replayAnswer, answerError, quickReplyPrompt, bindProviderEvents, actions,

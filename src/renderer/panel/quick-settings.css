@@ -3,7 +3,7 @@
   z-index: 11;
   right: 12px;
   top: 44px;
-  width: min(412px, calc(100% - 24px));
+  width: min(436px, calc(100% - 24px));
   max-height: calc(100% - 132px);
   overflow: auto;
   scroll-padding-block: 56px 10px;
@@ -41,8 +41,12 @@
   text-align: left;
 }
 .quick-action:not(:disabled):hover { background: rgb(var(--ink) / .105); }
-#quick-shortcuts svg { width: 10px; height: 10px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.5; }
-.quick-row:has(>select){display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);overflow-wrap:anywhere}
+.quick-action svg { width: 10px; height: 10px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.quick-row:has(> select) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
+  overflow-wrap: anywhere;
+}
 .quick-row select {
   width: 100%;
   height: 32px;
@@ -63,6 +67,9 @@
 #quick-display::picker-icon { display: none; }
 #quick-display::picker(select) {
   appearance: base-select;
+  max-width: min(420px, 90vw);
+  max-height: 65vh;
+  overflow-wrap: anywhere;
   color: inherit;
   background: var(--popover);
   border: 1px solid rgb(var(--ink) / .24);

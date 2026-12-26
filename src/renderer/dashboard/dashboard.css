@@ -7,6 +7,16 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
+:root[data-windows-backdrop] {
+  background: transparent;
+
+  body:has(.sidebar:not([hidden])) {
+    background: linear-gradient(to right, rgb(from var(--sidebar-bg) r g b / .66) var(--sidebar-width), var(--bg) 0);
+
+    .titlebar, .sidebar { background: transparent; }
+  }
+}
+
 body {
   --sidebar-width: clamp(168px, 21vw, 202px);
   --sidebar-bg: color-mix(in srgb, var(--accent) 5%, var(--bg));
@@ -38,13 +48,13 @@ button:disabled, input:disabled, select:disabled {
 }
 
 /* Window chrome and the fixed navigation rail. */
-.titlebar, .layout, .sidebar, .sidebar-status, .card-head, .links {
+.titlebar, .layout, .sidebar, .card-head, .links {
   display: flex;
 }
 
-.titlebar, .sidebar-status, .card-head { align-items: center; }
-.titlebar, .sidebar, #connection-dot { flex: none; }
-.titlebar, .sidebar button, .sidebar-status { color: var(--muted); }
+.titlebar, .card-head { align-items: center; }
+.titlebar, .sidebar { flex: none; }
+.titlebar, .sidebar button { color: var(--muted); }
 
 .titlebar {
   position: relative;
@@ -62,15 +72,30 @@ body:has(.sidebar:not([hidden])) .titlebar {
     var(--line) 0 var(--sidebar-width), transparent 0);
 }
 
-#dashboard-quit {
+#dashboard-menu, #hide-windows {
   -webkit-app-region: no-drag;
   position: absolute;
   inset-inline-end: 12px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
   color: var(--muted);
-  font-weight: 400;
-  font-size: 12px;
-  padding: 7px 10px;
 }
+#hide-windows { inset-inline-end: 50px; }
+#dashboard-commands {
+  position: absolute;
+  inset-inline-end: 88px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 22vw;
+  padding: 6px 9px;
+  color: var(--muted);
+  -webkit-app-region: no-drag;
+}
+#dashboard-commands svg { flex: none; }
+#dashboard-commands kbd { font: inherit; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .layout, main { flex: 1; }
 .layout { min-height: 0; }
@@ -104,7 +129,7 @@ body:has(.sidebar:not([hidden])) .titlebar {
 #start svg { width: 16px; height: 16px; }
 .sidebar button svg { width: 17px; height: 17px; }
 
-.sidebar button svg, #start svg {
+.sidebar button svg, #start svg, #hide-windows svg {
   flex: none;
   fill: none;
   stroke: currentColor;
@@ -113,37 +138,34 @@ body:has(.sidebar:not([hidden])) .titlebar {
   stroke-linejoin: round;
 }
 
-#dashboard-quit:hover, #close-chat:hover {
+#close-chat:hover {
   color: var(--danger);
   background: color-mix(in srgb, currentColor 8%, transparent);
   text-decoration: none;
 }
-.sidebar button:hover { color: var(--text); background: rgb(var(--ink) / .06); }
+.titlebar button:hover, .sidebar button:hover { color: var(--text); background: rgb(var(--ink) / .06); }
 
 .sidebar button.selected {
   font-weight: 600;
-  color: var(--accent);
+  color: var(--active-text, var(--accent));
   background: var(--selection);
 }
 
 .sidebar-status {
-  gap: 8px;
   margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+
+.sidebar #connection-button {
+  --dot-size: 8px;
+  width: 100%;
+  padding: 8px 9px;
   font-size: 12px;
+  font-weight: 400;
   line-height: 1.4;
   overflow-wrap: anywhere;
-  border-top: 1px solid var(--line);
-  padding: 14px 10px 2px;
 }
-
-#connection-dot {
-  background: rgb(var(--ink) / .25);
-  border-radius: 50%;
-  height: 7px;
-  width: 7px;
-}
-
-#connection-dot.ready { background: var(--connected); }
 
 /* Scroll only the page inside the shell. */
 main {
@@ -219,3 +241,12 @@ details.card[open]>summary { margin-bottom: 0; }
 .card-head { margin-bottom: 6px; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
 .card-head h2 { margin: 0; }
 .links { gap: 4px 16px; flex-wrap: wrap; }
+
+#autosave-status {
+  display: block;
+  padding: 4px 9px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#autosave-status.failed { color: var(--danger); }

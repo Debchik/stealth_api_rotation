@@ -1,0 +1,181 @@
+#connection-button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  anchor-name: --connection-button;
+}
+
+#connection-dot {
+  flex: 0 0 var(--dot-size, 6px);
+  height: var(--dot-size, 6px);
+  border-radius: 50%;
+  background: var(--connection, rgb(var(--ink) / .25));
+}
+
+#connection-dot.ready {
+  background: var(--connected);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--connected) 12%, transparent);
+}
+
+#connection-button::after {
+  content: '';
+  flex: 0 0 5px;
+  height: 5px;
+  margin: 3px 2px 0;
+  border-top: 1.4px solid;
+  border-left: 1.4px solid;
+  transform: rotate(45deg);
+}
+
+body:has(#connection-info:popover-open) #connection-button {
+  color: var(--text, var(--answer-text));
+  background: rgb(var(--ink) / .08);
+}
+
+body:has(#connection-info:popover-open) #connection-button::after {
+  margin-block: 0 3px;
+  transform: rotate(225deg);
+}
+
+#connection-info {
+  position: fixed;
+  position-anchor: --connection-button;
+  position-area: top span-right;
+  inset: auto;
+  place-self: end start;
+  margin: 8px 0 5px;
+  width: min(312px, 100% - 12px);
+  max-height: calc(100% - 13px);
+  padding: 0;
+  border: 1px solid rgb(var(--ink) / .15);
+  border-radius: 13px;
+  background: var(--popover, var(--panel));
+  color: var(--text, var(--answer-text));
+  box-shadow: 0 8px 26px #0002, 0 2px 6px #0001;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-app-region: no-drag;
+}
+
+#connection-info:popover-open {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.connection-body {
+  position: relative;
+  padding: 14px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.connection-heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-right: 24px;
+  font-size: 15px;
+}
+
+.connection-heading span {
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  padding: 1px 7px;
+  border-radius: 6px;
+  text-transform: capitalize;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.connection-identity { margin-top: 3px; color: var(--muted); user-select: text; }
+#connection-info dl { margin: 12px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; }
+#connection-info dt, .connection-limit small { color: var(--muted); }
+#connection-info dd { margin: 0; text-align: right; font-weight: 500; user-select: text; }
+
+#connection-limits {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+#connection-limits strong { color: var(--text, var(--answer-text)); font-size: 13px; }
+.connection-limit { margin-top: 9px; font-variant-numeric: tabular-nums; }
+.connection-limit > div { display: flex; justify-content: space-between; gap: 8px; color: var(--text, var(--answer-text)); }
+.connection-limit b { font-weight: 550; white-space: nowrap; }
+.connection-limit small { font-size: 11px; }
+.connection-limit progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin: 5px 0 3px;
+}
+.connection-limit progress::-webkit-progress-bar { border-radius: 5px; background: rgb(var(--ink) / .1); }
+.connection-limit progress::-webkit-progress-value { border-radius: 5px; background: var(--accent); }
+
+#connection-close {
+  position: absolute;
+  top: 10px;
+  right: 9px;
+  width: 26px;
+  height: 26px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--popover, var(--panel));
+}
+
+#connection-settings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 8px;
+  padding: 11px 16px;
+  color: var(--accent);
+  font-weight: 550;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+#connection-settings svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#connection-info button:hover { background: color-mix(in srgb, var(--accent) 10%, var(--popover, var(--panel))); }
+#connection-info button:focus-visible { outline-offset: -3px; }
+
+/* Use the space beside the button when the chat is collapsed. */
+@media (max-height: 390px) {
+  #connection-info {
+    position-area: right;
+    align-self: anchor-center;
+    margin: 8px;
+    max-height: calc(100vh - 16px);
+  }
+
+  #connection-info:has(#connection-limits:not([hidden])) { width: min(474px, 100% - 16px); }
+  .connection-body:has(#connection-limits:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 12px;
+    padding: 8px 14px;
+    line-height: 1.35;
+  }
+  .connection-body:has(#connection-limits:not([hidden])) .connection-heading { padding-right: 0; }
+  #connection-info dl { margin-top: 8px; gap: 4px 8px; }
+  #connection-limits { margin: 0; padding: 0 0 0 12px; border-top: 0; border-left: 1px solid var(--line); }
+  #connection-limits:not(:has(.connection-limit)) { padding-right: 18px; }
+  .connection-limit { margin-top: 4px; }
+  .connection-limit progress { margin: 3px 0 1px; }
+  #connection-settings { padding-block: 8px; }
+  #connection-close { top: 4px; right: 4px; }
+}

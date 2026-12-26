@@ -1,0 +1,251 @@
+:root[data-palette] body { --muted: inherit; }
+
+.appearance-controls .links button:disabled { opacity: 1; color: var(--text); }
+.appearance-controls .links button:disabled::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 4px;
+  vertical-align: -2px;
+  background: currentColor;
+  mask: url("../shared/checkbox-check.svg") center / contain no-repeat;
+}
+
+.accent-controls, #accent-presets, .custom-accent, #theme-filters {
+  display: flex;
+  align-items: center;
+}
+.accent-controls { justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#accent-presets { gap: clamp(8px, 1.4vw, 14px); }
+#accent-presets input {
+  cursor: pointer;
+  width: 25px;
+  height: 25px;
+  margin: 0;
+  border-radius: 50%;
+  accent-color: var(--swatch);
+}
+@media (forced-colors: none) {
+  #accent-presets input {
+    appearance: none;
+    background: var(--swatch);
+    box-shadow: inset 0 0 0 1px #0001;
+  }
+  #accent-presets input:checked::after {
+    content: "";
+    display: block;
+    height: 100%;
+    background: #101623;
+    mask: url("../shared/checkbox-check.svg") center / 15px 15px no-repeat;
+  }
+  #accent-presets input:hover, #accent-presets input:checked {
+    box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--swatch);
+  }
+  #accent-presets input:focus-visible { outline-offset: 4px; }
+}
+.custom-accent {
+  border-radius: 9px;
+  background: var(--field-bg);
+  border: 1px solid var(--field-line);
+  padding: 4px 6px;
+  gap: 6px;
+}
+.custom-accent:focus-within { border-color: var(--focus); }
+.custom-accent input[type] { margin: 0; padding: 0; border: 0; background: none; }
+.custom-accent input[type=color] { width: 24px; height: 24px; cursor: pointer; }
+.custom-accent input::-webkit-color-swatch-wrapper { padding: 0; }
+.custom-accent input::-webkit-color-swatch { border-radius: 6px; border: 1px solid #80808050; }
+.custom-accent input[type=text] { width: 8ch; font: 12px/1.6 ui-monospace, monospace; }
+.custom-accent input[aria-invalid], .appearance-controls:has([aria-invalid]) #accent-hint { color: var(--danger); }
+
+.appearance-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+  margin-top: 14px;
+}
+.appearance-sliders > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px;
+}
+.appearance-sliders output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.appearance-sliders input[type="range"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.gallery-heading {
+  position: sticky;
+  top: 54px;
+  z-index: 1;
+  background: var(--bg);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 16px;
+  padding: 2px 0 6px;
+}
+.gallery-current { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.gallery-current h2 { margin: 0; flex: none; white-space: nowrap; }
+#current-theme { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.theme-tools { grid-column: 1 / -1; display: flex; gap: 8px; container-type: inline-size; }
+#theme-search { min-width: 0; }
+.theme-tools button { flex: none; }
+.theme-file { display: flex; align-items: center; gap: 6px; font-size: 12px; padding-inline: 8px; }
+@container (width < 640px) {
+  .theme-file span { display: none; }
+}
+/* The longer labels leave no room for search alongside the edit action. */
+:root:is([lang="de"], [lang="fr"]) .theme-tools:has(#edit-theme:not([hidden])) .theme-file span { display: none; }
+#theme-transfer-status { grid-column: 1 / -1; margin: 2px 0 0; overflow-wrap: anywhere; }
+#theme-transfer-status.failed { color: var(--danger); }
+#theme-transfer-options { min-height: 0; }
+#theme-transfer-options label { padding: 11px 12px; gap: 12px; }
+#theme-transfer-options label:has(:checked) { background: var(--selection); }
+#theme-transfer-options label:has(:disabled) { color: var(--muted); cursor: default; }
+.theme-file-info { display: grid; flex: 1; min-width: 0; gap: 3px; overflow-wrap: anywhere; }
+.theme-file-info strong { font-weight: 600; }
+.theme-file-info small { font-size: 12px; color: var(--muted); }
+.theme-file-colors {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--field-line);
+  border-radius: 7px;
+}
+.theme-file-colors span { width: 28px; height: 26px; }
+#create-theme span:first-child { font-size: 16px; line-height: 1; margin-right: 2px; }
+#no-themes { padding: 24px 0; text-align: center; }
+main:has([data-settings-page="appearance"]:not([hidden])) { scroll-padding-block-start: 150px; }
+#theme-filters { gap: 4px; }
+#theme-filters button { color: var(--muted); font-size: 12px; padding: 6px 10px; }
+#theme-filters button:hover { background: rgb(var(--ink) / .06); }
+#theme-filters button[aria-pressed="true"] { color: var(--active-text, var(--accent)); background: var(--selection); font-weight: 600; }
+
+#theme-gallery {
+  padding-top: 6px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.theme-choice {
+  display: grid;
+  position: relative;
+  grid-template-rows: 64px auto;
+  cursor: pointer;
+  border-radius: 11px;
+  border: 1px solid var(--field-line);
+  background: var(--panel);
+  scroll-margin-block: 10px;
+}
+.theme-choice:hover { border-color: var(--accent); }
+.theme-choice:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.theme-choice:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+.theme-choice input {
+  position: absolute;
+  bottom: 9px;
+  right: 10px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.theme-choice input:focus-visible { outline: 0; }
+.theme-name {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  padding: 8px 29px 8px 10px;
+  text-wrap: balance;
+}
+.theme-choice:has(:checked) .theme-name { color: var(--accent); font-weight: 600; }
+@media (forced-colors: none) {
+  .theme-choice input { appearance: none; width: 16px; height: 16px; bottom: 8px; }
+  .theme-choice input:checked {
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .theme-choice input:checked::after {
+    content: "";
+    display: block;
+    height: 100%;
+    background: var(--accent-text);
+    mask: url("../shared/checkbox-check.svg") center / 12px no-repeat;
+  }
+}
+.theme-preview {
+  grid-area: 1 / 1;
+  display: flex;
+  background: var(--sample-bg);
+  border-radius: 10px 10px 0 0;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+.theme-preview + .theme-preview { clip-path: polygon(0 0, 56% 0, 44% 100%, 0 100%); }
+.sample-nav {
+  width: 26%;
+  background: var(--sample-panel);
+  padding: 13px 7px;
+}
+.sample-nav::before, .sample-nav::after, .sample-answer::before, .sample-answer::after {
+  content: "";
+  display: block;
+  border-radius: 3px;
+}
+.sample-nav::before {
+  background: var(--sample-accent);
+  height: 6px;
+}
+.sample-nav::after {
+  width: 75%;
+  margin: 7px 0 0 2px;
+  height: 3px;
+  background: var(--sample-ink);
+  color: var(--sample-ink);
+  opacity: .36;
+  box-shadow: 0 8px, 0 16px;
+}
+.sample-answer {
+  flex: 1;
+  position: relative;
+  margin: 12px 8%;
+  background:
+    linear-gradient(var(--sample-keyword), var(--sample-keyword)) 0 21px / 23% 3px,
+    linear-gradient(var(--sample-string), var(--sample-string)) 44% 21px / 37% 3px,
+    linear-gradient(var(--sample-string), var(--sample-string)) 20% 29px / 28% 3px,
+    linear-gradient(var(--sample-keyword), var(--sample-keyword)) 61% 29px / 23% 3px;
+  background-repeat: no-repeat;
+}
+.sample-answer::before {
+  height: 4px;
+  width: 46%;
+  background: var(--sample-accent);
+  box-shadow: 0 11px var(--sample-ink), 29px 11px var(--sample-ink);
+}
+.sample-answer::after {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  height: 9px;
+  width: 9px;
+  border-radius: 50%;
+  background: var(--sample-accent);
+}
+@media (width < 840px) {
+  #theme-gallery { gap: 9px; }
+  .theme-name { font-size: 11px; }
+  .settings-tabs button { padding-inline: 5px; }
+}

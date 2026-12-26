@@ -1,7 +1,8 @@
 const { copyRecord, markEdit, hasEdit } = require('../prompts/overrides.cjs');
-const { screen, nativeTheme } = require('electron');
+const { historySeconds } = require('./screen-buffer.cjs');
+const { isTheme, isAccent, normalizeCustomThemes, themeNameTaken } = require('../shared/themes.js');
 const { randomUUID } = require('node:crypto');
-const { defaultPreferences, THEMES, DIARIZATION_ENGINES, mergeShortcuts } = require('./preferences.cjs');
+const { defaultPreferences, DIARIZATION_ENGINES, WINDOWS_BACKDROPS, mergeShortcuts } = require('./preferences.cjs');
 const { isDirectProvider } = require('../providers/catalog.cjs');
 const { linkedChatProvider } = require('../providers/chat-routing.cjs');
 const { hasLocale, modeName } = require('../shared/i18n.js');
@@ -13,9 +14,9 @@ const { QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { REPLY_PACES } = require('../conversation/reply-pace.cjs');
 const { buildInstructions } = require('../conversation/prompts.cjs');
 
-const WIDGET_FLAGS = ['autoReply', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
+const WIDGET_FLAGS = ['autoReply', 'speechCompletion', 'speechCompletionRepair', 'speechCompletionQuestion', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
 const SETTINGS_FLAGS = [
-  'autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes', 'contentProtection', 'noFocusWhenPrivate', 'showRequestDetails',
+  'autoUpdates', 'hardwareAcceleration', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes', 'contentProtection', 'noFocusWhenPrivate', 'showRequestDetails',
 ];
 
 function copyFlags(target, input, allowed) {
@@ -114,6 +115,46 @@ function createSettings(environment, parts) {
     return commitModes();
   }
 
+  function setAppearance(changes) {
+    const { preferences } = settingsState;
+    if (Object.keys(changes).some(key => preferences[key] !== changes[key])) {
+      Object.assign(preferences, changes);
+      parts.windows.applyTheme();
+      parts.persistence.save();
+      parts.presentation.update();
+    }
+    return parts.presentation.snapshot();
+  }
+
+  function saveCustomTheme(input) {
+    const { customThemes } = settingsState.preferences;
+    if (typeof input?.name !== 'string') throw new UiError('Invalid theme.');
+    const index = customThemes.findIndex(theme => theme.id === input.id);
+    if (input.id !== undefined && index < 0) throw new UiError('Invalid theme.');
+    if (themeNameTaken(input.name.trim(), customThemes, input.id)) {
+      throw new UiError('A theme with this name already exists.');
+    }
+    // Copies should remain usable even after deleting the theme they came from.
+    const base = customThemes.find(theme => theme.id === input.base)?.base ?? input.base;
+    const id = input.id ?? 'custom-' + randomUUID();
+    const [theme] = normalizeCustomThemes([{ ...input, id, base }]);
+    if (!theme) throw new UiError('Invalid theme.');
+    const next = [...customThemes];
+    if (index < 0) next.push(theme);
+    else next[index] = theme;
+    return setAppearance({ customThemes: next, theme: id, accentColor: '' });
+  }
+
+  function deleteCustomTheme(id) {
+    const { customThemes, theme } = settingsState.preferences;
+    const removed = customThemes.find(item => item.id === id);
+    if (!removed) throw new UiError('Invalid theme.');
+    return setAppearance({
+      customThemes: customThemes.filter(item => item.id !== id),
+      theme: theme === id ? removed.base : theme,
+    });
+  }
+
   const actions = {
     'ui-locale': async (payload) => {
       if (hasLocale(payload) && settingsState.preferences.uiLocale !== payload) {
@@ -125,17 +166,33 @@ function createSettings(environment, parts) {
       }
       return parts.presentation.snapshot();
     },
-    'theme': async (payload) => {
-      if (THEMES.includes(payload) && settingsState.preferences.theme !== payload) {
-        nativeTheme.themeSource = payload;
-        settingsState.preferences.theme = payload;
-        parts.persistence.save();
-        parts.presentation.update();
-      }
-      return parts.presentation.snapshot();
-    },
+    'theme': theme => isTheme(theme, settingsState.preferences.customThemes) ? setAppearance({ theme }) : parts.presentation.snapshot(),
+    'save-custom-theme': saveCustomTheme,
+    'delete-custom-theme': deleteCustomTheme,
+    'accent-color': accentColor => isAccent(accentColor) ? setAppearance({ accentColor }) : parts.presentation.snapshot(),
+    'windows-backdrop': windowsBackdrop => windowsState.supportsBackdrop && WINDOWS_BACKDROPS.includes(windowsBackdrop)
+      ? setAppearance({ windowsBackdrop }) : parts.presentation.snapshot(),
     'widget-preferences': async (payload) => {
+      if (settingsState.preferences.knowledgeSearch && payload.knowledgeSearch === false) parts.materials.invalidateKnowledge();
+      if (settingsState.preferences.knowledgeAgent && payload.knowledgeAgent === false) parts.answers.cancelKnowledgeRefinement();
       copyFlags(settingsState.preferences, payload, WIDGET_FLAGS);
+      if (Number.isFinite(payload.screenHistorySeconds)) {
+        const seconds = historySeconds(payload.screenHistorySeconds);
+        if (seconds !== settingsState.preferences.screenHistorySeconds) {
+          settingsState.preferences.screenHistorySeconds = seconds;
+          parts.screenContext.resize(seconds);
+        }
+      }
+      if (Array.isArray(payload.contextDisplays)) {
+        parts.attachments.cancelCapturePicker('context');
+        const previous = settingsState.preferences.contextDisplays;
+        const ids = payload.contextDisplays.filter(id => typeof id === 'string' && id &&
+          (previous.includes(id) || parts.attachments.screenshotDisplay(id)));
+        settingsState.preferences.contextDisplays = [...new Set(ids)];
+        settingsState.preferences.contextTarget = null;
+        parts.screenContext.refresh();
+        parts.windows.updateTray();
+      }
       if (REPLY_PACES.includes(payload.replyPace)) settingsState.preferences.replyPace = payload.replyPace;
       if (typeof payload.liveVoice === 'string' && /^[a-z]{0,40}$/.test(payload.liveVoice)) settingsState.preferences.liveVoice = payload.liveVoice;
       if (!settingsState.preferences.autoReply) parts.answers.clearAutoReply();
@@ -150,8 +207,10 @@ function createSettings(environment, parts) {
           if (recordingState.audio.voiceActive) recordingState.audio.stopVoice();
         }
       }
-      if (typeof payload.displayId==='string' && (!payload.displayId || screen.getAllDisplays().some(d=>String(d.id)===payload.displayId))) {
+      if (typeof payload.displayId==='string' && (!payload.displayId || parts.attachments.screenshotDisplay(payload.displayId))) {
+        parts.attachments.cancelCapturePicker('screenshot');
         settingsState.preferences.displayId=payload.displayId;
+        settingsState.preferences.screenshotTarget=null;
       }
       for (const [key,min,max] of [['panelOpacity',35,100],['answerFontSize',12,24]]) {
         if (Number.isFinite(payload[key])) settingsState.preferences[key]=Math.max(min,Math.min(max,Math.round(payload[key])));

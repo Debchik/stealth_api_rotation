@@ -19,6 +19,12 @@ window.createArtemioWave = function createAssistantWave({ $ }) {
 
   function render(snapshot) {
     if (!snapshot.session) return;
+    if (snapshot.preferences?.theme === 'artemio-oled' || window.document?.documentElement?.dataset.palette === 'artemio-oled') {
+      clearTimeout(finishTimer);
+      finishTimer = undefined;
+      listening = false;
+      return setPhase('off');
+    }
     const { session } = snapshot;
     const changed = sessionId !== session.id;
     const active = snapshot.listening || snapshot.live?.phase === 'connected';
@@ -130,6 +136,7 @@ window.createArtemioWave = function createAssistantWave({ $ }) {
     const fragment = `
       precision highp float;
       uniform vec2 size;
+      uniform vec4 accent;
       uniform float time, travel, amplitude;
       uniform bool large, listening, thinking, answering, dark;
 
@@ -187,6 +194,7 @@ window.createArtemioWave = function createAssistantWave({ $ }) {
         float mixAt = .5 + .43 * sin(uv.x * 4. - 2. + sin(time) * .65);
         vec3 tint = mix(vec3(.32,.54,1.), vec3(.68,.39,.99), mixAt);
         if (dark) tint = mix(tint, vec3(.78,.76,1.), .27);
+        tint = mix(tint, accent.rgb, accent.a * .82);
         if (answering) tint = mix(tint, vec3(.18,.84,1.), beam);
         float alpha = large ? folds(uv, (23. + time) * .29, energy) : ribbon(uv, answering ? travel * 14. : time, energy);
         gl_FragColor = vec4(tint, clamp(alpha, 0., 1.));
@@ -212,11 +220,18 @@ window.createArtemioWave = function createAssistantWave({ $ }) {
     const position = gl.getAttribLocation(program, 'position');
     gl.enableVertexAttribArray(position);
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-    const uniforms = Object.fromEntries(['size', 'time', 'travel', 'amplitude', 'large', 'listening', 'thinking', 'answering', 'dark']
+    const uniforms = Object.fromEntries(['size', 'accent', 'time', 'travel', 'amplitude', 'large', 'listening', 'thinking', 'answering', 'dark']
       .map(name => [name, gl.getUniformLocation(program, name)]));
     surface.classList.add('painted');
-    let previousSize;
+    let previousSize, previousAccent;
     return (hero, time, travel, amplitude, mode, isDark) => {
+      // Only customized themes supply an inline hex accent. Keep the original gradient otherwise.
+      const accent = document.documentElement.style.getPropertyValue('--accent');
+      if (previousAccent !== accent) {
+        previousAccent = accent;
+        const rgb = Number.parseInt(accent.slice(1), 16) || 0;
+        gl.uniform4f(uniforms.accent, (rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255, accent ? 1 : 0);
+      }
       if (previousSize !== hero) {
         previousSize = hero;
         surface.width = hero ? 848 : 1104;

@@ -39,6 +39,7 @@ function openView(name, respond = () => ({ ok: true })) {
   const ctx = vm.createContext({
     window, document, console, setTimeout, clearTimeout, marked: { parse: value => value },
     DOMPurify: { sanitize: value => value }, ArtemioI18n: require('../src/shared/i18n.js'),
+    ArtemioThemes: require('../src/shared/themes.js'),
     ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
   });
   // Resolve the scripts in document order, with the same shared modules as the app.
@@ -51,6 +52,144 @@ function openView(name, respond = () => ({ ok: true })) {
   receive(snapshot);
   return { window, document, commands, drafts, snapshot, receive, meter, get: id => document.getElementById(id) };
 }
+
+test('Home opens incognito separately from a regular meeting, and History hides TXT export', async () => {
+  const { get, snapshot, receive, commands } = openView('dashboard');
+  snapshot.preferences.uiLocale = 'ru';
+  receive(snapshot);
+  const button = get('start-incognito');
+  assert.equal(button.getAttribute('aria-label'), 'Новый чат инкогнито');
+  await button.onclick();
+  assert.deepEqual(commands.at(-1), ['start', { incognito: true }]);
+  snapshot.session = { ...snapshot.session, id: 'temporary', incognito: true };
+  receive(snapshot);
+  assert.equal(button.hidden, true);
+  assert.equal(get('start-incognito-info').hidden, false);
+  assert.equal(get('start').querySelector('span').textContent, 'Продолжить чат инкогнито');
+  assert.equal(get('close-chat').hidden, false);
+  assert.equal(get('export').hidden, true);
+  await get('close-chat').onclick();
+  assert.deepEqual(commands.at(-1), ['close-chat', 'temporary']);
+});
+
+test('the incognito panel marks private drafts, hides persistent actions and resets on leaving', () => {
+  const { get, window, snapshot, receive, drafts } = openView('panel');
+  const session = { ...snapshot.session, id: 'temporary', incognito: true, messages: [] };
+  receive({ ...snapshot, session });
+  assert.equal(get('incognito-badge').hidden, false);
+  assert.equal(get('incognito-info').hidden, false);
+  get('question').value = 'private text';
+  get('question').dispatchEvent(new window.Event('input'));
+  assert.deepEqual({ ...drafts.at(-1) }, { sessionId: session.id, text: 'private text' });
+  session.messages.push({ role: 'user', text: 'private question' }, { role: 'assistant', state: 'completed', text: 'private reply' });
+  receive({ ...snapshot, session });
+  assert.equal(get('messages').querySelector('[data-branch], [data-remember]'), null);
+  assert.match(get('messages').textContent, /private reply/);
+  receive(snapshot);
+  assert.equal(get('incognito-badge').hidden, true);
+  assert.equal(get('incognito-info').hidden, true);
+  assert.equal(get('question').value, '');
+  assert.equal(get('messages').textContent, '');
+});
+
+// LinkeDOM doesn't implement the Popover API.
+function toggleConnection({ window, get }, newState) {
+  const popup = get('connection-info');
+  popup.dispatchEvent(Object.assign(new window.Event('beforetoggle'), { newState }));
+  popup.hidePopover = () => toggleConnection({ window, get }, 'closed');
+}
+
+for (const page of ['dashboard', 'panel']) {
+  test(`${page} hides Artёmio from the header and shows the configured shortcut`, async () => {
+    const { get, snapshot, receive, commands } = openView(page);
+    snapshot.preferences.uiLocale = 'ru';
+    receive(snapshot);
+    const button = get('hide-windows');
+    assert.ok(button.closest('header'));
+    assert.equal(button.getAttribute('aria-label'), 'Скрыть Artёmio');
+    assert.equal(button.title, 'Скрыть Artёmio · Cmd+Shift+H');
+    await button.onclick();
+    assert.deepEqual(commands.at(-1), ['hide-windows', null]);
+
+    snapshot.preferences.uiLocale = 'en';
+    snapshot.preferences.shortcuts.hideWindows = 'Control+Alt+J';
+    receive(snapshot);
+    assert.equal(button.title, 'Hide Artёmio · Ctrl+Option+J');
+    snapshot.preferences.shortcuts.hideWindows = '';
+    receive(snapshot);
+    assert.equal(button.title, 'Hide Artёmio');
+  });
+
+  test(`${page} opens account details on demand, updates the locale and navigates to connection settings`, async () => {
+    const app = openView(page, command => command === 'usage-limits' ? { ok: true, value: [
+      { minutes: 300, usedPercent: 18, resetsAt: Date.parse('2026-12-20T13:00:00Z') },
+      { minutes: 10080, usedPercent: 100, name: '<model>' },
+    ] } : { ok: true });
+    const { get, document, snapshot, receive, commands } = app;
+    snapshot.preferences.uiLocale = 'ru';
+    Object.assign(snapshot, {
+      status: 'Codex подключён', account: { type: 'chatgpt', email: 'alex@example.org', planType: 'plus' },
+      connectedCodexProfile: '/work', codexProfileChoice: '',
+      codexProfiles: [{ home: '/work', name: 'Work <profile>', available: true }],
+    });
+    receive(snapshot);
+    const button = get('connection-button');
+    assert.equal(button.localName, 'button');
+    assert.equal(button.getAttribute('popovertarget'), 'connection-info');
+    assert.equal(get('connection-info').getAttribute('popover'), 'auto');
+    assert.equal(get('connection').textContent, snapshot.status);
+    assert.equal(commands.length, 0);
+    toggleConnection(app, 'open');
+    await new Promise(setImmediate);
+    const info = get('connection-info');
+    assert.match(info.textContent, /alex@example.org/);
+    assert.match(info.textContent, /plus/);
+    assert.match(info.textContent, /Work <profile>/);
+    assert.equal(info.querySelector('profile, model'), null);
+    assert.match(info.textContent, /5 часов/);
+    assert.match(info.textContent, /Осталось 82\s%/);
+    assert.match(info.textContent, /Сброс 20 дек/);
+    assert.deepEqual(Array.from(info.querySelectorAll('progress'), p => p.getAttribute('value')), ['82', '0']);
+    snapshot.preferences.uiLocale = 'en';
+    receive(snapshot);
+    assert.match(info.textContent, /7 days/);
+    assert.match(info.textContent, /82% left/);
+    assert.equal(commands.filter(([name]) => name === 'usage-limits').length, 1);
+    await get('connection-settings').onclick();
+    if (page === 'panel') assert.deepEqual(commands.at(-1), ['open-dashboard', 'account']);
+    else {
+      assert.equal(get('page-settings').hidden, false);
+      assert.equal(document.querySelector('[data-settings-page="account"]').hidden, false);
+    }
+  });
+}
+
+test('late usage replies cannot overwrite a new account or a disconnected state', async () => {
+  const pending = Promise.withResolvers();
+  const app = openView('panel', () => pending.promise);
+  const { get, receive, snapshot, commands } = app;
+  snapshot.preferences.uiLocale = 'en';
+  snapshot.account = { type: 'chatgpt', email: 'old@example.org' };
+  receive(snapshot);
+  toggleConnection(app, 'open');
+  assert.match(get('connection-limits').textContent, /Loading limits/);
+  Object.assign(snapshot, {
+    selectedProvider: 'antigravity', account: undefined, connectionAuth: 'google',
+    connectedAntigravityProfile: '/default', defaultAntigravityHome: '/default',
+    antigravityProfiles: [{ home: '/default', name: 'Main', available: true }],
+  });
+  receive(snapshot);
+  pending.resolve({ ok: true, value: [{ minutes: 300, usedPercent: 50 }] });
+  await new Promise(setImmediate);
+  assert.doesNotMatch(get('connection-info').textContent, /old@example.org|50%/);
+  assert.match(get('connection-info').textContent, /Google account/);
+  assert.match(get('connection-info').textContent, /Default profile/);
+  assert.equal(get('connection-limits').textContent, 'No limit data available.');
+  receive({ ...snapshot, connected: false });
+  assert.match(get('connection-info').textContent, /Antigravity disconnected/);
+  assert.equal(get('connection-limits').hidden, true);
+  assert.equal(commands.length, 1);
+});
 
 test('provider buttons show each answer’s display time separately from the time Artёmio received it', async () => {
   const { get, document, snapshot, receive, commands } = openView('panel');
@@ -150,7 +289,7 @@ test('GPT Live keeps attachment controls available and sends files alone into th
   assert.deepEqual(commands.at(-1), ['live-send-files', 'voice']);
   get('question').value = 'Check it';
   await submit();
-  assert.deepEqual(commands.at(-1), ['ask', { kind: 'assist', text: 'Check it' }]);
+  assert.deepEqual(commands.at(-1), ['ask', { kind: 'assist', text: 'Check it', sessionId: snapshot.session.id }]);
   for (const phase of ['starting', 'stopping', undefined]) {
     snapshot.live = phase ? { id: 'voice', phase } : undefined;
     receive(snapshot);
@@ -188,6 +327,136 @@ test('the panel accepts screenshot drags over the question field', async () => {
   get('question').dispatchEvent(image);
   assert.equal(image.defaultPrevented, true);
   assert.deepEqual(imports.at(-1), [snapshot.session.id, files[0]]);
+});
+
+test('the teleprompter keeps a plain-text script visible through chat updates and separate from the composer', async () => {
+  const { get, snapshot, receive, commands, drafts } = openView('panel');
+  const toggle = get('prompter-toggle');
+  const input = get('prompter-input');
+  const text = get('prompter-text');
+  assert.equal(get('teleprompter').hidden, true);
+  toggle.onclick();
+  get('question').value = 'My question';
+  input.value = 'Вступление\n<b>План</b>';
+  input.oninput();
+  assert.deepEqual(commands.at(-1), ['save-teleprompter', { sessionId: snapshot.session.id, text: input.value, open: true }]);
+  assert.deepEqual(drafts, []);
+  get('prompter-done').onclick();
+  text.scrollTop = 42;
+  snapshot.preferences.uiLocale = 'ru';
+  snapshot.session.messages.push({ role: 'assistant', state: 'working', text: 'Ответ' });
+  receive(snapshot);
+  assert.match(toggle.textContent, /Суфлёр/);
+  assert.equal(text.textContent, 'Вступление\n<b>План</b>');
+  assert.equal(text.children.length, 0);
+  assert.equal(text.scrollTop, 42);
+  assert.equal(get('chat').hidden, false);
+  assert.equal(get('teleprompter').hidden, false);
+  await get('ask-form').onsubmit({ preventDefault() {} });
+  assert.deepEqual(commands.at(-1), ['ask', { kind: 'assist', text: 'My question', sessionId: snapshot.session.id }]);
+  assert.equal(input.value, text.textContent);
+  get('show-session').onclick();
+  assert.equal(get('teleprompter').hidden, true);
+  get('show-chat').onclick();
+  assert.equal(get('teleprompter').hidden, false);
+  toggle.onclick();
+  assert.equal(commands.at(-1)[1].open, false);
+  assert.equal(get('teleprompter').hidden, true);
+});
+
+test('word navigation moves the voice marker on a page without taking over normal scrolling', async t => {
+  const { get, window, snapshot, receive } = openView('panel', name => ({
+    ok: true, value: name === 'teleprompter-page' ? [{ width: 200, height: 100, words: [
+      { start: 0, length: 3, x: .1, y: .2, w: .1, h: .1 },
+      { start: 9, length: 3, x: .8, y: .2, w: .1, h: .1 },
+    ] }] : undefined,
+  }));
+  window.IntersectionObserver = class { observe() {} disconnect() {} };
+  t.after(() => { delete window.IntersectionObserver; });
+  snapshot.session = { ...snapshot.session, id: 'script', teleprompter: {
+    open: true, text: 'one skip two', documents: [{ id: 'page', start: 0, end: 12 }],
+  } };
+  receive(snapshot);
+  await new Promise(setImmediate);
+  const text = get('prompter-text');
+  text.getBoundingClientRect = () => ({ top: 0, left: 0, width: 100, height: 100 });
+  text.querySelector('.prompter-page').getBoundingClientRect = () =>
+    ({ top: 0, left: -text.scrollLeft, width: 200, height: 100 });
+  const marker = () => text.querySelector('.prompter-marker')?.style.left;
+  const press = (key, flags) => {
+    const event = new window.Event('keydown', { bubbles: true, cancelable: true });
+    text.dispatchEvent(Object.assign(event, { key }, flags));
+    return event.defaultPrevented;
+  };
+  for (const platform of ['macOS', 'windows', 'linux']) {
+    snapshot.windows = platform === 'windows';
+    snapshot.linux = platform === 'linux';
+    receive(snapshot);
+    const modifier = platform === 'macOS' ? { altKey: true } : { ctrlKey: true };
+    assert.equal(press('ArrowRight', modifier), false);
+    get('prompter-follow').onclick();
+    assert.equal(press('ArrowRight'), false);
+    assert.equal(press('ArrowRight', { ...modifier, shiftKey: true }), false);
+    assert.equal(press('ArrowRight', { ctrlKey: true, altKey: true }), false);
+    assert.equal(press('ArrowRight', { ...modifier, isComposing: true }), false);
+    assert.equal(press('ArrowRight', modifier), true);
+    assert.equal(marker(), '10%');
+    assert.equal(press('ArrowRight', modifier), true);
+    assert.equal(marker(), '80%');
+    assert.ok(text.scrollLeft > 0);
+    press('ArrowRight', modifier);
+    assert.equal(marker(), '80%');
+    get('prompter-highlight').onclick();
+    assert.equal(marker(), undefined);
+    press('ArrowLeft', modifier);
+    assert.equal(marker(), '10%');
+    text.onblur();
+    assert.equal(marker(), undefined);
+    get('prompter-highlight').onclick();
+    get('prompter-follow').onclick();
+    assert.equal(marker(), undefined);
+  }
+});
+
+test('a document dropped on the teleprompter never attaches to the chat or overwrites a different script', async () => {
+  const { get, window, snapshot, receive, commands } = openView('panel');
+  const input = get('prompter-input');
+  const attachments = [];
+  window.artemio.attachFiles = (...args) => attachments.push(args);
+  get('prompter-toggle').onclick();
+  snapshot.requesting = true;
+  receive(snapshot);
+  assert.equal(get('image').disabled, true);
+  const drop = () => {
+    const event = new window.Event('drop', { bubbles: true, cancelable: true });
+    event.dataTransfer = { types: ['Files'], files: [{ name: 'outline.pdf' }] };
+    input.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+  };
+  window.artemio.readTeleprompterFile = async () => ({ text: 'From PDF' });
+  drop();
+  input.value = 'Typed during import';
+  input.oninput();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(input.value, 'Typed during import\n\nFrom PDF');
+  window.artemio.readTeleprompterFile = async () => ({ notice: { key: 'No readable text found.' } });
+  drop();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(input.value, 'Typed during import\n\nFrom PDF');
+  assert.equal(get('prompter-status').textContent, 'No readable text found.');
+
+  const pending = Promise.withResolvers();
+  window.artemio.readTeleprompterFile = () => pending.promise;
+  drop();
+  const count = commands.length;
+  snapshot.session = { ...snapshot.session, id: 'other', teleprompter: { open: true, text: 'Other plan' } };
+  receive(snapshot);
+  pending.resolve({ text: 'Late file' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get('prompter-text').textContent, 'Other plan');
+  assert.equal(input.value, 'Other plan');
+  assert.equal(commands.length, count);
+  assert.deepEqual(attachments, []);
 });
 
 test('the Codex folder dropdown controls this chat and displays its paths safely in both languages', async () => {
@@ -275,12 +544,16 @@ test('changing a setting sends only the selected typed field on its own channel'
   const { commands, get } = openView('dashboard');
   for (const [id, field, value, channel = 'preferences'] of [
     ['auto-notes', 'autoNotes', false], ['smart', 'smart', true], ['screen-use', 'screenUse', false],
+    ['hardware-acceleration', 'hardwareAcceleration', false],
     ['request-details', 'showRequestDetails', true], ['echo-suppression', 'echoSuppression', true],
     ['diarization', 'diarization', false], ['diarization-engine', 'diarizationEngine', 'sherpa'],
     ['refine-speakers', 'refineSpeakers', true], ['speech-to-text', 'speechToText', 'whisper'],
     ['whisper-language', 'whisperLanguage', 'ru'], ['language', 'language', 'Russian'],
     ['voice-output', 'voiceOutput', 'speaker', 'widget-preferences'],
     ['voice-enabled', 'speakAnswers', true, 'widget-preferences'], ['auto-reply', 'autoReply', false, 'widget-preferences'],
+    ['speech-completion', 'speechCompletion', true, 'widget-preferences'],
+    ['speech-completion-repair', 'speechCompletionRepair', false, 'widget-preferences'],
+    ['speech-completion-question', 'speechCompletionQuestion', true, 'widget-preferences'],
   ]) {
     const input = get(id);
     if (typeof value === 'boolean') input.checked = value;
@@ -300,12 +573,21 @@ test('speaker engines follow platform support, browser capture and pending trans
   assert.equal(get('diarization-options').hidden, false);
   assert.match(get('diarization-engine').textContent, /FluidAudio/);
   assert.match(get('diarization-engine-help').textContent, /34 МБ/);
+  assert.doesNotMatch(get('diarization-engine-help').textContent, /Core ML|CPU/);
+  snapshot.speakerProvider = 'coreml';
+  receive(snapshot);
+  assert.match(get('diarization-engine-help').textContent, /Core ML/);
+  snapshot.speakerProvider = 'cpu';
+  receive(snapshot);
+  assert.match(get('diarization-engine-help').textContent, /CPU/);
+  snapshot.speakerProvider = 'coreml';
   snapshot.diarizationEngines.pop();
   snapshot.preferences.diarizationEngine = 'sherpa';
   snapshot.pendingAudio = 1;
   receive(snapshot);
   assert.doesNotMatch(get('diarization-engine').textContent, /FluidAudio/);
   assert.match(get('diarization-engine-help').textContent, /33 МБ/);
+  assert.doesNotMatch(get('diarization-engine-help').textContent, /Core ML/);
   assert.equal(get('diarization-engine').disabled, true);
   assert.equal(get('refine-speakers').disabled, true);
   snapshot.preferences.microphoneBrowser = 'com.google.Chrome';
@@ -392,6 +674,40 @@ test('history distinguishes loading and failure and ignores old matches after re
   assert.doesNotMatch(get('history-list').textContent, /old results/);
 });
 
+test('the panel follows palette switches, removes stale overrides and links to appearance settings', async () => {
+  const { get, document, snapshot, receive, commands } = openView('panel', name => ({ ok: true, value: name === 'quick-settings' ? 500 : {} }));
+  const root = document.documentElement;
+  Object.assign(snapshot.preferences, { theme: 'nord', accentColor: '#f0d7ba' });
+  receive(snapshot);
+  assert.equal(root.dataset.palette, 'nord');
+  assert.equal(root.style.getPropertyValue('--accent'), '#f0d7ba');
+  assert.equal(root.style.getPropertyValue('--code-bg'), '#3b4252');
+  Object.assign(snapshot.preferences, { theme: 'system', accentColor: '' });
+  receive(snapshot);
+  assert.ok(!root.style.getPropertyValue('--code-bg'));
+  assert.ok(!root.hasAttribute('data-accent'));
+  assert.ok(!root.hasAttribute('data-palette'));
+  await get('quick-toggle').onclick();
+  await get('quick-appearance').onclick();
+  assert.deepEqual(commands.at(-1), ['open-dashboard', 'appearance']);
+});
+
+test('the floating panel refreshes a custom palette after edits to the same theme ID', () => {
+  const { document, snapshot, receive } = openView('panel');
+  const root = document.documentElement;
+  const saved = { id: 'custom-ice', name: 'Ice', base: 'nord',
+    bg: '#101523', panel: '#151935', ink: '#f0f3ff', accent: '#cdaaff' };
+  Object.assign(snapshot.preferences, { theme: saved.id, customThemes: [saved] });
+  receive(snapshot);
+  assert.equal(root.style.getPropertyValue('--bg'), saved.bg);
+  assert.equal(root.style.getPropertyValue('--code-bg'), saved.panel);
+  snapshot.preferences.customThemes = [{ ...saved, base: 'artemio-oled', bg: '#000000', accent: '#ecffaa' }];
+  receive(snapshot);
+  assert.equal(root.dataset.palette, 'artemio-oled');
+  assert.equal(root.style.getPropertyValue('--bg'), '#000000');
+  assert.equal(root.style.getPropertyValue('--accent'), '#ecffaa');
+});
+
 test('quick settings close when focus moves outside but stay open for the audio dialog', async () => {
   const { window, get, commands } = openView('panel', name => ({ ok: true, value: name === 'quick-settings' ? 500 : {} }));
   await get('quick-toggle').onclick();
@@ -403,6 +719,60 @@ test('quick settings close when focus moves outside but stay open for the audio 
   assert.equal(get('quick-settings').hidden, true);
   assert.equal(get('quick-toggle').getAttribute('aria-expanded'), 'false');
   assert.deepEqual(commands.filter(([name]) => name === 'quick-settings').map(([, value]) => value), ['open', 'close']);
+});
+
+test('speech autocomplete is opt-in in quick settings, renders plain text in compact mode and respects preview', async () => {
+  const { get, snapshot, receive, commands } = openView('panel', name => ({ ok: true, value: name === 'quick-settings' ? 500 : {} }));
+  await get('quick-toggle').onclick();
+  const checkbox = get('quick-completion');
+  const repair = get('quick-completion-repair');
+  assert.equal(repair.parentElement.hidden, true);
+  assert.equal(get('quick-completion-repair-help').hidden, true);
+  assert.equal(repair.checked, true);
+  const question = get('quick-completion-question');
+  assert.equal(question.parentElement.hidden, true);
+  assert.equal(checkbox.checked, false);
+  checkbox.checked = true;
+  await checkbox.onchange();
+  assert.deepEqual(commands.at(-1), ['widget-preferences', { speechCompletion: true }]);
+  snapshot.preferences.speechCompletion = true;
+  snapshot.preferences.uiLocale = 'ru';
+  snapshot.preferences.previewRequests = true;
+  snapshot.listening = true;
+  receive(snapshot);
+  assert.equal(get('quick-completion-paused').hidden, false);
+  assert.equal(repair.parentElement.hidden, false);
+  assert.equal(get('quick-completion-repair-help').hidden, false);
+  assert.equal(repair.disabled, true);
+  assert.equal(question.parentElement.hidden, false);
+  assert.equal(question.disabled, true);
+  assert.match(checkbox.parentElement.textContent, /Автодополнение речи/);
+  assert.equal(get('speech-completion').hidden, true);
+  snapshot.preferences.previewRequests = false;
+  snapshot.speechCompletion = 'удобно работать с <div>.';
+  snapshot.compact = true;
+  receive(snapshot);
+  assert.equal(get('speech-completion').hidden, false);
+  assert.equal(repair.disabled, false);
+  assert.match(repair.parentElement.textContent, /Спасение незаконченного ответа/);
+  assert.match(get('quick-completion-repair-help').textContent, /Расшифровка/);
+  repair.checked = false;
+  await repair.onchange();
+  assert.deepEqual(commands.at(-1), ['widget-preferences', { speechCompletionRepair: false }]);
+  snapshot.preferences.speechCompletionRepair = false;
+  receive(snapshot);
+  assert.equal(repair.checked, false);
+  assert.equal(question.disabled, false);
+  assert.match(question.parentElement.textContent, /Учитывать вопрос собеседника/);
+  question.checked = true;
+  await question.onchange();
+  assert.deepEqual(commands.at(-1), ['widget-preferences', { speechCompletionQuestion: true }]);
+  assert.equal(get('speech-continuation').textContent, '…удобно работать с <div>.');
+  assert.equal(get('speech-continuation').querySelector('div'), null);
+  snapshot.listening = false;
+  receive(snapshot);
+  assert.equal(get('speech-completion').hidden, true);
+  assert.equal(get('speech-continuation').textContent, '');
 });
 
 test('a session update preserves option elements, changing the display list preserves its picker', async () => {
@@ -425,7 +795,7 @@ test('a session update preserves option elements, changing the display list pres
 
 test('a delayed answer clears the submitted draft only if the user has left it unchanged', async () => {
   const pending = Promise.withResolvers();
-  const { get, commands, drafts } = openView('panel', name => name === 'ask' ? pending.promise : { ok: true });
+  const { get, commands, drafts, snapshot } = openView('panel', name => name === 'ask' ? pending.promise : { ok: true });
   const input = get('question');
   input.value = '  first  ';
   const submitted = get('ask-form').onsubmit({ preventDefault() {} });
@@ -436,7 +806,19 @@ test('a delayed answer clears the submitted draft only if the user has left it u
   assert.equal(input.value, 'second');
   await get('ask-form').onsubmit({ preventDefault() {} });
   assert.equal(input.value, '');
-  assert.equal(drafts.at(-1), '');
+  assert.deepEqual({ ...drafts.at(-1) }, { sessionId: snapshot.session.id, text: '' });
+});
+
+test('a late submission cannot erase the same draft in another branch', async () => {
+  const pending = Promise.withResolvers();
+  const { get, snapshot, receive, drafts } = openView('panel', name => name === 'ask' ? pending.promise : { ok: true });
+  get('question').value = 'Same text';
+  const submitted = get('ask-form').onsubmit({ preventDefault() {} });
+  receive({ ...snapshot, session: { ...snapshot.session, id: 'alternative', draft: 'Same text' } });
+  pending.resolve({ ok: true });
+  await submitted;
+  assert.equal(get('question').value, 'Same text');
+  assert.deepEqual(drafts, []);
 });
 
 test('a declined request keeps the draft and Enter ignores composition and line breaks', async () => {
@@ -554,7 +936,7 @@ test('the toolbar and composer switch from sending to stopping together', async 
   assert.equal(commandSend.disabled, false);
   assert.equal(get('stop-icon').hasAttribute('hidden'), true);
   await submit();
-  assert.deepEqual(commands.at(-1), ['ask', { kind: 'assist', text: 'Следующий вопрос' }]);
+  assert.deepEqual(commands.at(-1), ['ask', { kind: 'assist', text: 'Следующий вопрос', sessionId: snapshot.session.id }]);
 
   snapshot.voiceActive = true;
   receive(snapshot);
@@ -778,7 +1160,7 @@ test('chat rendering retains escaped sources and only replaces controls for a co
   assert.equal(response.querySelector('[data-retry]').dataset.retry, '1');
 });
 
-test('the bookmark opens an editable draft for this profile without silently saving a reply', async () => {
+test('a bookmark over the memory limit waits for a valid edit before saving', async () => {
   const { snapshot, get, receive, commands } = openView('panel');
   snapshot.preferences.uiLocale = 'ru';
   snapshot.session.messages = [{ role: 'assistant', state: 'completed', text: 'a'.repeat(1300) }];
@@ -793,7 +1175,7 @@ test('the bookmark opens an editable draft for this profile without silently sav
   assert.match(get('memory-title').textContent, /Work <b>/);
   assert.equal(get('memory-title').querySelector('b'), null);
   assert.equal(get('memory-body').value.length, 1300);
-  assert.equal(get('memory-save').disabled, true);
+  assert.equal(get('memory-done').disabled, true);
   assert.equal(commands.length, 0);
   get('memory-name').value = 'Decision';
   get('memory-body').value = 'Use SQLite.';
@@ -802,4 +1184,200 @@ test('the bookmark opens an editable draft for this profile without silently sav
   assert.deepEqual(commands.at(-1), ['save-memory', { sessionId: snapshot.session.id, profileId: 'team', name: 'Decision', text: 'Use SQLite.' }]);
   assert.equal(dialog.open, false);
   assert.equal(get('memory-body').value, '');
+});
+
+test('only a selected context window offers text capture in the panel and settings', async () => {
+  for (const view of ['panel', 'dashboard']) {
+    const { get, commands, receive, snapshot } = openView(view, name => ({ ok:true, value:name === 'quick-settings' ? 500 : {} }));
+    const id = 'window:518:0';
+    const window = {kind:'window', id, name:'Editor'};
+    snapshot.preferences.screenshotTarget = window;
+    receive(snapshot);
+    if (view === 'panel') await get('quick-toggle').onclick();
+    assert.equal(get('window-text-options').hidden, true);
+    snapshot.preferences.contextTarget = window;
+    receive(snapshot);
+    assert.equal(get('window-text-options').hidden, false);
+    const selection = get('window-selection');
+    assert.equal(selection.checked, false);
+    assert.equal(get('window-document').checked, false);
+    selection.checked = true;
+    await selection.onchange();
+    assert.deepEqual(commands.at(-1), ['window-text',{id,field:'selection',enabled:true}]);
+    window.text = {selection:true};
+    snapshot.modeId = 'plain';
+    receive(snapshot);
+    assert.equal(get('window-document').disabled, true);
+    assert.equal(get('window-text-paused').hidden, false);
+    snapshot.preferences.contextTarget = {kind:'window'};
+    receive(snapshot);
+    assert.equal(get('window-text-options').hidden, true);
+    assert.equal(selection.checked, false);
+  }
+});
+
+test('window context review shows the untrusted payload as plain text and clears it on dismissal', () => {
+  const { get, receive, snapshot } = openView('panel');
+  const dialog = get('request-preview');
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  snapshot.requestPreview = {
+    id:'window', provider:'fixture', windowNotice:'Document captured.', text:'<img> Private',
+    history:[], images:[], folders:[],
+  };
+  receive(snapshot);
+  const content = get('outgoing-content');
+  assert.equal(dialog.open, true);
+  assert.match(content.textContent, /Document captured.*<img> Private/);
+  assert.equal(content.querySelector('img'), null);
+  delete snapshot.requestPreview;
+  receive(snapshot);
+  assert.equal(dialog.open, false);
+  assert.equal(content.textContent, '');
+});
+
+test('screen context keeps display selections separate from manual screenshots and labels temporary views', async () => {
+  const { get, commands, receive, snapshot } = openView('panel', name => ({ ok:true, value:name === 'quick-settings' ? 500 : {} }));
+  snapshot.preferences.uiLocale = 'ru';
+  snapshot.displays = [{id:'d1',index:1,label:'<test>'},{id:'d2',index:2,label:'USB'}];
+  snapshot.preferences.contextDisplays = ['d1'];
+  snapshot.screenContext = {active:1};
+  receive(snapshot);
+  await get('quick-toggle').onclick();
+  const group = get('context-displays');
+  const duration = get('screen-history');
+  assert.equal(get('screen-history-value').textContent,'30 с');
+  duration.value='90';
+  duration.oninput();
+  assert.equal(get('screen-history-value').textContent,'90 с');
+  await duration.onchange();
+  assert.deepEqual(commands.at(-1),['widget-preferences',{screenHistorySeconds:90}]);
+  snapshot.preferences.screenHistorySeconds=90;
+  const [first,second] = group.querySelectorAll('input[type="checkbox"]');
+  assert.equal(first.checked,true);
+  assert.equal(second.checked,false);
+  assert.equal(group.querySelector('test'),null);
+  second.focus();
+  assert.deepEqual(commands.at(-1), ['preview-display', 'd2']);
+  second.blur();
+  assert.deepEqual(commands.at(-1), ['preview-display', null]);
+  assert.equal(second.checked, false);
+  second.checked = true;
+  await second.onchange();
+  assert.deepEqual(commands.at(-1), ['widget-preferences',{contextDisplays:['d1','d2']}]);
+  snapshot.preferences.contextDisplays = ['d1','d2'];
+  snapshot.session.messages = [{role:'user',text:'Question'},{role:'assistant',state:'working',text:''}];
+  snapshot.session.transcriptGroups = [{at:5,text:'Где ошибка?',source:'Computer',keys:['speech']}];
+  const answer = {entry:'speech',estimated:true,images:[{id:'one',at:5,name:'Монитор 2',preview:'data:image/jpeg;base64,/9g=',pointer:[23,44]}]};
+  snapshot.screenContext = {active:2,answerIndex:1,answer,spoken:answer};
+  receive(snapshot);
+  assert.equal(get('screen-context-indicator').textContent.trim(),'2/2');
+  const screen = get('messages').querySelector('.screen-moment');
+  assert.match(screen.textContent,/Монитор 2/);
+  assert.match(screen.textContent,/Время приблизительное/);
+  assert.ok(screen.querySelector('circle'));
+  assert.ok(get('transcript-lines').querySelector('.screen-moment'));
+  snapshot.session.messages[1].text = 'Reply';
+  receive(snapshot);
+  assert.ok(get('messages').querySelector('.screen-moment') === screen);
+  answer.history = true;
+  answer.images[0].id = 'found';
+  receive(snapshot);
+  assert.match(get('messages').querySelector('.screen-moment').textContent,/Из истории/);
+  assert.equal(get('screen-history').value,'90');
+  await group.querySelector('button').onclick();
+  assert.deepEqual(commands.at(-1),['widget-preferences',{contextDisplays:[]}]);
+  delete snapshot.screenContext;
+  snapshot.preferences.contextDisplays = [];
+  receive(snapshot);
+  assert.ok(!get('messages').querySelector('.screen-moment'));
+  assert.ok(get('screen-context-indicator').hidden);
+});
+
+test('the reply shows usage for the visible version, explains cache and estimates and keeps the response timing', async () => {
+  const { get, document, snapshot, receive } = openView('panel');
+  snapshot.preferences.uiLocale = 'ru';
+  const message = {
+    role: 'assistant', state: 'completed', provider: 'codex', text: 'Example', model: 'gpt-5.4',
+    responseTiming: { firstMs: 200, totalMs: 400 },
+    usage: { inputTokens: 1000, cachedInputTokens: 400, outputTokens: 22, totalTokens: 1022, costUsd: 0.000002, costEstimated: true },
+  };
+  snapshot.session.messages = [message];
+  const open = async () => {
+    receive(snapshot);
+    const button = document.querySelector('button.response-provider');
+    await get('messages').onclick({ target: button.querySelector('span') });
+    return { button, popup: get(button.getAttribute('popovertarget')) };
+  };
+  const { button, popup } = await open();
+  assert.match(button.textContent, /1\s022 токена · <0,0001/);
+  assert.match(button.getAttribute('aria-label'), /Токены и стоимость/);
+  assert.match(popup.textContent, /Время ответа/);
+  assert.match(popup.textContent, /уже учтены в запросе/);
+  assert.match(popup.textContent, /по стандартным тарифам API/);
+  assert.deepEqual(Array.from(popup.querySelectorAll('.response-usage dl:last-of-type dd'),
+    node => node.textContent.replace(/\s/g, '')), ['1000', '400', '22']);
+  snapshot.preferences.uiLocale = 'en';
+  message.usage = { totalTokens: 320 };
+  const other = await open();
+  assert.match(other.button.textContent, /320 tokens/);
+  assert.doesNotMatch(other.button.textContent, /\$/);
+  assert.match(other.popup.textContent, /No price available/);
+  assert.match(other.popup.textContent, /only the total token count/);
+  assert.doesNotMatch(other.popup.textContent, /Input tokens|NaN|undefined/);
+});
+
+test('usage statistics follow the history filters and period and reject stale responses', async () => {
+  const { usageStatistics } = require('../src/conversation/request-usage.cjs');
+  const pending = Promise.withResolvers();
+  const data = [
+    { id: 'one', title: 'Test', createdAt: 1, hasNotes: true, messages: [
+      { role: 'assistant', state: 'completed', provider: 'codex', model: '<example>', completedAt: Date.now() / 1000,
+        usage: { inputTokens: 15, outputTokens: 6, totalTokens: 21, costUsd: 0.008, costEstimated: true } },
+    ] },
+    { id: 'two', title: 'Test two', createdAt: 1, messages: [
+      { role: 'assistant', state: 'completed', provider: 'custom', model: 'local', completedAt: 1,
+        usage: { totalTokens: 100, estimated: true } },
+    ] },
+  ];
+  const { get, snapshot, receive, document, commands } = openView('dashboard', (name, value) => {
+    if (name !== 'usage-statistics') return { ok: true };
+    if (value.days === 7) return pending.promise;
+    return { ok: true, value: usageStatistics(data.filter(chat => value.ids.includes(chat.id)), value.days) };
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  snapshot.preferences.uiLocale = 'en';
+  snapshot.sessions = data;
+  receive(snapshot);
+  document.querySelector('[data-page=history]').click();
+  await settle();
+  const usage = get('usage-data');
+  assert.match(usage.textContent, /Partial cost/);
+  assert.match(usage.textContent, /Cost available for 1 of 2 requests/);
+  assert.match(usage.textContent, /<example>/);
+  assert.equal(usage.querySelector('example'), null);
+  assert.equal(get('usage-summary').textContent, '≈121 tokens');
+  assert.match(get('history-list').textContent, /21 tokens · ≈\$0.008/);
+  const period = get('usage-period');
+  Object.defineProperty(period, 'value', { value: '7', writable: true });
+  const first = period.onchange();
+  period.value = '1';
+  await period.onchange();
+  pending.resolve({ ok: true, value: usageStatistics(data) });
+  await first;
+  assert.equal(get('usage-summary').textContent, 'Today · 21 tokens · ≈$0.008');
+  assert.doesNotMatch(usage.textContent, /Partial cost|local/);
+  const filter = get('history-with-transcript-or-notes');
+  filter.checked = true;
+  filter.onchange();
+  await settle();
+  assert.deepEqual(commands.at(-1), ['usage-statistics', { ids: ['one'], days: 1 }]);
+  snapshot.preferences.uiLocale = 'ru';
+  receive(snapshot);
+  await settle();
+  assert.match(get('usage-summary').textContent, /Сегодня · 21 токен/);
+  snapshot.sessions = [];
+  receive(snapshot);
+  await settle();
+  assert.match(usage.textContent, /За этот период данных нет/);
 });

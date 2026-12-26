@@ -52,7 +52,7 @@ main:has(> #page-settings:not([hidden])) { scroll-padding-block-start: 60px; }
 .settings-tabs button:hover { color: var(--text); background: rgb(var(--ink) / .04); }
 .settings-tabs button.selected {
   background: var(--panel);
-  color: var(--accent);
+  color: var(--active-text, var(--accent));
   font-weight: 600;
   box-shadow: 0 1px 3px #10162b1c, 0 0 0 1px var(--line);
 }
@@ -67,7 +67,7 @@ main:has(> #page-settings:not([hidden])) { scroll-padding-block-start: 60px; }
 .setup-steps { display: flex; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
 .setup-steps button { padding: 8px 12px; color: var(--muted); }
 .setup-steps button:hover { background: rgb(var(--ink) / .05); }
-.setup-steps [aria-current="step"] { color: var(--accent); font-weight: 600; background: var(--selection); }
+.setup-steps [aria-current="step"] { color: var(--active-text, var(--accent)); font-weight: 600; background: var(--selection); }
 #vocabulary-output { overflow-wrap:anywhere; color:var(--accent); user-select:text; }
 .onboarding h1{font-size:30px}
 .permissions-settings-link{margin-bottom:0}

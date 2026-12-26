@@ -36,7 +36,7 @@ window.createArtemioProjectFolders = function createProjectFolders({ $, act, t, 
   };
 
   function render(s, view) {
-    button.hidden = view !== 'chat' || s.selectedProvider !== 'codex' || !!s.live;
+    button.hidden = view === 'transcript' || s.selectedProvider !== 'codex' || !!s.live;
     button.disabled = !!(s.busy || s.requesting || s.capturing);
     if (button.hidden || button.disabled || s.compact || sessionId !== s.session?.id) close();
     if (button.hidden || !s.session) return;
@@ -89,7 +89,7 @@ window.createArtemioProjectFolders = function createProjectFolders({ $, act, t, 
   }
 
   document.addEventListener('keydown', event => {
-    if (!menu.hidden && event.key === 'Escape') {
+    if (!menu.hidden && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !document.querySelector('dialog[open]')) {
       event.preventDefault();
       event.stopImmediatePropagation();
       close(true);

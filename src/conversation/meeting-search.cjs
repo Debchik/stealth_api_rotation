@@ -3,10 +3,11 @@ const { selectedAnswer } = require('./answer-versions.cjs');
 const { sessionTitle, chatMessageText } = require('../shared/i18n.js');
 
 const fold = text => text.toLowerCase().replace(/ё/g, 'е');
+const visibleNotes = text => text.replace(/[ \t]*\[\[T\d+\]\]/g, '');
 
 function* fields(session, ui) {
   for (const entry of session.transcript || []) yield ['speech', entry.text, entry];
-  if (session.notes) yield ['notes', session.notes.replace(/[ \t]*\[\[T\d+\]\]/g, '')];
+  if (session.notes) yield ['notes', visibleNotes(session.notes)];
   for (const message of session.messages) yield ['chat', chatMessageText(ui, selectedAnswer(message))];
   yield ['title', sessionTitle(ui, session)];
 }
@@ -43,4 +44,4 @@ function searchMeetings(sessions, query, ui) {
   return result;
 }
 
-module.exports = { searchMeetings };
+module.exports = { searchMeetings, fold, visibleNotes };

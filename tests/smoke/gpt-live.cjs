@@ -8,6 +8,7 @@ const { execFileSync } = require('node:child_process');
 const { setTimeout: pause } = require('node:timers/promises');
 const { app } = require('electron');
 const { createApplication } = require('../../src/main/application.cjs');
+const { readHistory } = require('../../src/main/history-database.cjs');
 const { configuredCodexHome } = require('../../src/providers/codex/profiles.cjs');
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'artemio-live-'));
@@ -85,7 +86,7 @@ async function verify() {
   assert.equal(await ui('peer.connectionState'), 'closed');
   assert.match(chat.messages.at(-1).text, /pineapple/i);
   assert.equal(await parts.persistence.flush(), true);
-  const saved = JSON.parse(fs.readFileSync(path.join(folder, 'history.json'), 'utf8'));
+  const saved = readHistory(folder);
   const messages = saved.sessions.find(s => s.id === chat.id).messages;
   assert.deepEqual(messages.filter(m => m.live).map(m => m.role), ['user', 'assistant']);
   console.log('PASS: text → GPT Live audio → text in one thread, mute, shutdown and saved captions.');

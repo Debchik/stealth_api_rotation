@@ -34,7 +34,7 @@ function createShortcuts(environment, parts) {
   ]);
 
   function focusedShortcut(name, key) {
-    if (name === 'findChat') return true;
+    if (name === 'findChat' || name === 'commandPalette') return true;
     const [modifier, button, extra] = key.split('+');
     if (extra || modifier !== (macOS ? 'command' : 'control')) return false;
     return (name.startsWith('quickReply') && /^[1-9]$/.test(button))
@@ -64,17 +64,21 @@ function createShortcuts(environment, parts) {
     }
   }
 
-  function runPanelShortcut(event, input) {
+  function runPanelShortcut(event, input, dashboard = false) {
     if (input.type !== 'keyDown' || input.isComposing) return;
     const key=shortcutKey([input.meta&&'Command',input.alt&&'Alt',input.control&&'Control',input.shift&&'Shift',shortcutBaseKey(input.code) || input.key].filter(Boolean).join('+'));
     if (!key) return;
     const name=Object.keys(settingsState.preferences.shortcuts).find(name=>focusedShortcut(name,key) && shortcutKey(settingsState.preferences.shortcuts[name])===key);
-    if (!name) return;
+    if (!name || (dashboard && name !== 'commandPalette')) return;
     event.preventDefault();
-    if (name === 'findChat') {
+    if (name === 'commandPalette') {
+      const target = dashboard ? windowsState.dashboard : windowsState.win;
+      if (!input.isAutoRepeat && !recordingState.permissionsOnboarding) target.webContents.send('command', 'command-palette');
+    } else if (name === 'findChat') {
       if (!input.isAutoRepeat) windowsState.win.webContents.send('command','find-chat');
-    } else if(name.startsWith('quickReply')) {
-      if(!input.isAutoRepeat) void parts.actions.action('quick-reply',Number(name.slice('quickReply'.length))-1).catch(e=>parts.presentation.report(e));
+    } else if (name.startsWith('quickReply')) {
+      // Only the renderer knows whether the palette or another modal owns the keyboard.
+      if (!input.isAutoRepeat) windowsState.win.webContents.send('command', { quickReply: Number(name.slice('quickReply'.length)) - 1 });
     } else windowsState.win.webContents.send('scroll',name==='scrollUp'?-240:240);
   }
 
@@ -125,7 +129,7 @@ function createShortcuts(environment, parts) {
 
   function handleShortcutRecording(event, input) {
     const recording = shortcutsState.shortcutRecording;
-    if (!recording) return;
+    if (!recording) return runPanelShortcut(event, input, true);
     if (input.key === 'Tab' && !input.meta && !input.control && !input.alt && !recording.stroke) {
       finishShortcutRecording();
       return;
@@ -176,7 +180,7 @@ function createShortcuts(environment, parts) {
     };
     for (const [name, command] of Object.entries(commands)) handlers[name] = send('command', command);
     QUICK_REPLY_PROMPTS.forEach((_, index) => {
-      handlers['quickReply' + (index + 1)] = invoke('quick-reply', index);
+      handlers['quickReply' + (index + 1)] = send('command', { quickReply: index });
     });
     return handlers;
   }

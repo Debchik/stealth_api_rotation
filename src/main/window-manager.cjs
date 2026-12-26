@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain, screen, dialog, nativeTheme, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, dialog, nativeTheme, shell, systemPreferences } = require('electron');
 const path = require('node:path');
 const { URL } = require('node:url');
 const { APP_NAME, APP_VERSION } = require('../shared/branding.cjs');
+const { getTheme, stock, themeSource, themeVariables } = require('../shared/themes.js');
 const { createWindowMenus } = require('./window-menus.cjs');
 const { bindAbout } = require('./about.cjs');
 const { DisplayHighlight } = require('./windows/display-highlight.cjs');
@@ -9,6 +10,7 @@ const { DisplayHighlight } = require('./windows/display-highlight.cjs');
 const { WindowPrivacy } = require('./windows/privacy.cjs');
 const { WindowHealthMonitor } = require('./windows/window-health.cjs');
 const { PanelMovement } = require('./windows/panel-movement.cjs');
+const { fitToDisplay, navigation, validBounds, watchRenderer } = require('./windows/workspace.cjs');
 
 function createWindows(environment, parts) {
   const { captureBinary, dataDir, linux, macOS, rendererDir, wayland, webPreferences } = environment;
@@ -28,10 +30,16 @@ function createWindows(environment, parts) {
     privacy: undefined,
     windowHealth: undefined,
     movement: undefined,
-    windowsHiddenByShortcut: [],
+    supportsBackdrop: environment.supportsBackdrop,
+    backdrop: 'none',
+    systemAccentColor: '',
   });
 
-  const displayHighlight = new DisplayHighlight(BrowserWindow, path.join(rendererDir, 'display-highlight', 'index.html'));
+  let hiddenWindows = [];
+  let dashboardDuringCapture;
+  const views = {};
+  const dialogs = new Set();
+  const displayHighlight = new DisplayHighlight(BrowserWindow, path.join(rendererDir, 'display-highlight', 'index.html'), process.platform);
   const menus = createWindowMenus(environment, parts, { showAbout, openDashboard, toggleWindow });
   const { updateApplicationMenu, updateTray } = menus;
 
@@ -40,6 +48,26 @@ function createWindows(environment, parts) {
     hideDashboard();
     if (windowsState.privacy) windowsState.privacy.show(options);
     else {windowsState.win.show();if(options?.focus!==false)windowsState.win.focus();}
+  }
+
+  function openInitialWindow(page) {
+    const saved = settingsState.preferences.widgetPlacement;
+    const placed = parts.panelLayout.restoreWidgetPosition(saved);
+    if (!placed || saved.open !== true || page || recordingState.permissionsOnboarding) {
+      return openDashboard(page);
+    }
+    parts.panelLayout.setMini(true);
+    showWindow({ focus: false });
+  }
+
+  function rememberWidget() {
+    const { win } = windowsState;
+    if (environment.uiFixture || !win || win.isDestroyed()) return;
+    const position = parts.panelLayout.widgetPosition();
+    if (!position) return;
+    const open = parts.panelLayout.state.mini && !parts.sessions.active()?.incognito &&
+      (win.isVisible() || attachmentsState.restorePanelAfterCapture) && !win.isMinimized?.();
+    settingsState.preferences.widgetPlacement = { ...position, open };
   }
 
   function navigateToChat() {
@@ -52,27 +80,35 @@ function createWindows(environment, parts) {
     if(!windowsState.win.isVisible())hideDashboard();if(windowsState.privacy)windowsState.privacy.toggle();else showWindow();
   }
 
-  function toggleAllWindows() {
-    const visibleWindows = [windowsState.win, windowsState.dashboard, windowsState.about].filter(window => window && !window.isDestroyed() && window.isVisible());
+  function hideAllWindows() {
+    parts.attachments.cancelCapturePicker();
+    const windows = new Set([windowsState.win, windowsState.dashboard, windowsState.about, ...dialogs]);
+    const visibleWindows = [...windows].filter(window => window && !window.isDestroyed() && window.isVisible());
+    if (dashboardDuringCapture && !visibleWindows.includes(dashboardDuringCapture)) visibleWindows.push(dashboardDuringCapture);
+    dashboardDuringCapture = undefined;
     if (attachmentsState.restorePanelAfterCapture && !visibleWindows.includes(windowsState.win) && !visibleWindows.includes(windowsState.dashboard)) {
       visibleWindows.unshift(windowsState.win);
     }
-    if (visibleWindows.length) {
-      windowsState.windowsHiddenByShortcut = visibleWindows;
-      attachmentsState.restorePanelAfterCapture = false;
-      displayHighlight.hide();
-      for (const window of visibleWindows.toReversed()) window.hide();
-      return;
-    }
+    if (!visibleWindows.length) return false;
+    hiddenWindows = visibleWindows;
+    attachmentsState.restorePanelAfterCapture = false;
+    displayHighlight.hide();
+    for (const window of visibleWindows.toReversed()) window.hide();
+    return true;
+  }
 
-    const windowsToShow = windowsState.windowsHiddenByShortcut.filter(window => !window.isDestroyed());
-    windowsState.windowsHiddenByShortcut = [];
+  function toggleAllWindows() {
+    if (hideAllWindows()) return;
+    const windowsToShow = hiddenWindows.filter(window => !window.isDestroyed());
+    hiddenWindows = [];
     if (windowsToShow.includes(windowsState.dashboard)) openDashboard();
     else if (windowsToShow.includes(windowsState.win) || !windowsToShow.length) {
       if (attachmentsState.capturing && !recordingState.permissionsOnboarding) attachmentsState.restorePanelAfterCapture = true;
       else showWindow();
     }
-    if (windowsToShow.includes(windowsState.about)) windowsState.about.show();
+    for (const window of windowsToShow) {
+      if (window !== windowsState.win && window !== windowsState.dashboard) window.show();
+    }
   }
 
   function applyWindowPrivacy(window) {
@@ -82,6 +118,7 @@ function createWindows(environment, parts) {
   }
 
   function applyPrivacy() {
+    if (settingsState.preferences.contentProtection) parts.materials.closePreview();
     windowsState.privacy?.apply(settingsState.preferences);
     applyWindowPrivacy(windowsState.dashboard);
     applyWindowPrivacy(windowsState.about);
@@ -92,12 +129,77 @@ function createWindows(environment, parts) {
     if (!linux && window && !window.isDestroyed()) window.setOpacity(Math.max(35, Math.min(100, opacity)) / 100);
   }
 
-  const windowBackground = () => nativeTheme.shouldUseDarkColors ? '#090c0d' : '#f6f7f8';
+  function windowBackground() {
+    const { theme, customThemes } = settingsState.preferences;
+    return getTheme(theme, customThemes)?.bg || stock[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'].bg;
+  }
+  const dashboardBackground = () => windowsState.backdrop !== 'none'
+    ? '#00000000' : windowBackground();
+
+  function updateDashboardBackground(window) {
+    const material = allowsBackdrop() ? settingsState.preferences.windowsBackdrop : 'none';
+    if (windowsState.supportsBackdrop && windowsState.backdrop !== material) {
+      try {
+        window.setBackgroundMaterial(material);
+        windowsState.backdrop = material;
+      } catch {
+        windowsState.supportsBackdrop = false;
+        windowsState.backdrop = 'none';
+      }
+    }
+    window.setBackgroundColor(dashboardBackground());
+  }
+
+  function readSystemAccent() {
+    try {
+      // Electron provides RGBA without a leading '#'. An unset accent can be transparent.
+      const rgba = systemPreferences.getAccentColor?.();
+      if (typeof rgba === 'string' && /^[a-f\d]{8}$/i.test(rgba) && !rgba.endsWith('00')) {
+        return '#' + rgba.slice(0, 6).toLowerCase();
+      }
+    } catch {
+      // Some desktops have no system accent provider.
+    }
+    return '';
+  }
+
+  function allowsBackdrop() {
+    const { theme, customThemes } = settingsState.preferences;
+    const base = customThemes.find(item => item.id === theme)?.base ?? theme;
+    return !base.startsWith('high-contrast-') &&
+      !nativeTheme.prefersReducedTransparency && !nativeTheme.shouldUseHighContrastColors && !nativeTheme.inForcedColorsMode;
+  }
+
+  // About and file review have isolated preloads and never receive the app snapshot.
+  function updateDialogTheme(window) {
+    window.setBackgroundColor(windowBackground());
+    const { theme, customThemes, accentColor } = settingsState.preferences;
+    window.webContents.send('appearance', themeVariables({
+      theme, customThemes, accentColor, systemAccentColor: windowsState.systemAccentColor,
+    }, nativeTheme.shouldUseDarkColors));
+  }
+
+  function bindDialogTheme(window) {
+    window.webContents.on('dom-ready', () => {
+      dialogs.add(window);
+      updateDialogTheme(window);
+    });
+    window.once('closed', () => dialogs.delete(window));
+  }
 
   function updateWindowBackground() {
-    for (const window of [windowsState.dashboard, windowsState.about]) {
-      if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
-    }
+    windowsState.systemAccentColor = readSystemAccent();
+    const { dashboard } = windowsState;
+    if (dashboard && !dashboard.isDestroyed()) updateDashboardBackground(dashboard);
+    for (const window of dialogs) if (!window.isDestroyed()) updateDialogTheme(window);
+  }
+
+  function applyTheme() {
+    const { theme, customThemes } = settingsState.preferences;
+    const source = themeSource(theme, customThemes);
+    if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
+    // Two presets can share a native scheme, so Electron may not emit "updated".
+    updateWindowBackground();
   }
 
   async function openWebLink(url) {
@@ -123,11 +225,12 @@ function createWindows(environment, parts) {
 
   function createDashboard() {
     const window = new BrowserWindow({
-      show: false, title: APP_NAME, fullscreenable: false, backgroundColor: windowBackground(),
+      show: false, title: APP_NAME, fullscreenable: false, backgroundColor: dashboardBackground(),
       width: 920, height: 670, minWidth: 760, minHeight: 560,
-      titleBarStyle: linux ? 'default' : 'hiddenInset', trafficLightPosition: { x: 16, y: 14 },
+      ...(macOS ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } } : { titleBarStyle: 'default' }),
       webPreferences,
     });
+    if (windowsState.supportsBackdrop) updateDashboardBackground(window);
     window.on('close', event => {
       if (lifecycleState.quitting) return;
       event.preventDefault();
@@ -138,6 +241,10 @@ function createWindows(environment, parts) {
     window.on('hide', () => parts.shortcuts.finishShortcutRecording());
     window.webContents.on('did-start-loading', () => parts.shortcuts.finishShortcutRecording());
     window.webContents.on('render-process-gone', () => parts.shortcuts.finishShortcutRecording());
+    if (macOS) {
+      for (const event of ['hide', 'minimize', 'closed']) window.on(event, parts.materials.closePreview);
+      for (const event of ['did-start-loading', 'render-process-gone']) window.webContents.on(event, parts.materials.closePreview);
+    }
     window.webContents.on('before-input-event', parts.shortcuts.handleShortcutRecording);
     bindNavigation(window.webContents);
     return window;
@@ -154,6 +261,105 @@ function createWindows(environment, parts) {
   }
 
   function hideDashboard() { if (windowsState.dashboard && !windowsState.dashboard.isDestroyed() && windowsState.dashboard.isVisible()) windowsState.dashboard.hide(); }
+
+  // A global shortcut can run while the dashboard shows window previews.
+  // X11 also leaves the native dashboard background visible under transparent HTML.
+  function hideDashboardForCapture() {
+    const { dashboard } = windowsState;
+    if (!dashboard || dashboard.isDestroyed() || !dashboard.isVisible() || dashboard.isMinimized?.()) return;
+    const focus = dashboard.isFocused();
+    dashboardDuringCapture = dashboard;
+    dashboard.hide();
+    return () => {
+      if (dashboardDuringCapture !== dashboard) return;
+      dashboardDuringCapture = undefined;
+      if (lifecycleState.quitting || dashboard.isDestroyed() || windowsState.win.isVisible()) return;
+      if (focus) dashboard.show();
+      else dashboard.showInactive();
+    };
+  }
+
+  function rememberWorkspace(kind, value) {
+    if (lifecycleState.quitting || parts.sessions.active()?.incognito) return;
+    const view = navigation(kind, value);
+    if (!view || JSON.stringify(view) === JSON.stringify(views[kind])) return;
+    views[kind] = view;
+    parts.persistence.save();
+  }
+
+  function recoverySnapshot() {
+    const { win, dashboard } = windowsState;
+    if (!win || win.isDestroyed() || !dashboard?.getBounds || dashboard.isDestroyed()) return;
+    const opened = window => window.isVisible() || window.isMinimized?.();
+    const visible = opened(dashboard) || dashboardDuringCapture ? 'dashboard' :
+      opened(win) || attachmentsState.restorePanelAfterCapture ? 'panel' : 'hidden';
+    return {
+      visible, hiddenDashboard: hiddenWindows.includes(dashboard),
+      minimized: (visible === 'dashboard' ? dashboard : win).isMinimized?.() === true,
+      layout: parts.panelLayout.savedLayout(), panel: views.panel, dashboard: views.dashboard,
+      dashboardBounds: dashboard.getNormalBounds?.() ?? dashboard.getBounds(),
+      maximized: dashboard.isMaximized?.() === true,
+    };
+  }
+
+  function restoreView(window, kind) {
+    const snapshot = parts.presentation.snapshot({ includeHistory: kind === 'dashboard' });
+    if (kind === 'panel' && answersState.requestPreview) snapshot.requestPreview = answersState.requestPreview;
+    window.webContents.send('state', snapshot);
+    if (views[kind]) window.webContents.send('navigate', { workspace: views[kind] });
+  }
+
+  let movementTimer;
+  function watchWorkspace(window, kind) {
+    const save = () => {
+      if (!lifecycleState.quitting) parts.persistence.save();
+    };
+    for (const event of ['show', 'hide', 'minimize', 'restore', 'maximize', 'unmaximize']) window.on(event, save);
+    for (const event of ['move', 'resize']) window.on(event, () => {
+      if (lifecycleState.quitting) return;
+      movementTimer ??= setTimeout(() => { movementTimer = undefined; save(); }, 150);
+    });
+    watchRenderer(window, path.join(rendererDir, kind, 'index.html'), {
+      quitting: () => lifecycleState.quitting,
+      onGone() { if (kind === 'panel') parts.recovery.rendererGone(); },
+      onReady() {
+        restoreView(window, kind);
+        if (kind === 'panel') parts.recovery.rendererReady();
+      },
+      onFailure(error) {
+        if (kind === 'panel') parts.recovery.cancelLiveResume();
+        parts.presentation.report(error, 'Could not reach Artёmio. Try again.');
+        if (!window.isVisible()) return;
+        if (kind === 'panel') openDashboard();
+        else if (!recordingState.permissionsOnboarding) showWindow();
+      },
+    });
+  }
+
+  function restoreWorkspace(saved) {
+    if (!['panel', 'dashboard', 'hidden'].includes(saved?.visible) || recordingState.permissionsOnboarding ||
+        lifecycleState.quitting || !parts.panelLayout.restoreLayout(saved.layout)) return false;
+    const { win, dashboard } = windowsState;
+    if (validBounds(saved.dashboardBounds)) {
+      const bounds = fitToDisplay(dashboard, saved.dashboardBounds, screen.getDisplayMatching(saved.dashboardBounds).workArea);
+      if (wayland) dashboard.setSize(bounds.width, bounds.height);
+      else dashboard.setBounds(bounds);
+    }
+    views.panel = navigation('panel', saved.panel);
+    views.dashboard = navigation('dashboard', saved.dashboard);
+    restoreView(win, 'panel');
+    restoreView(dashboard, 'dashboard');
+    if (saved.visible === 'hidden') {
+      hiddenWindows = [saved.hiddenDashboard === true ? dashboard : win];
+    } else {
+      if (saved.visible === 'dashboard') {
+        openDashboard();
+        if (saved.maximized === true) dashboard.maximize();
+      } else showWindow({ focus: false });
+      if (saved.minimized === true) (saved.visible === 'dashboard' ? dashboard : win).minimize();
+    }
+    return true;
+  }
 
   const dialogParent = () => windowsState.dashboard && !windowsState.dashboard.isDestroyed() && windowsState.dashboard.isVisible() ? windowsState.dashboard : windowsState.win;
 
@@ -191,6 +397,7 @@ function createWindows(environment, parts) {
     if (!macOS) window.removeMenu();
     applyWindowPrivacy(window);
     bindNavigation(window.webContents);
+    bindDialogTheme(window);
     bindAbout(window.webContents, environment.root, app.isPackaged, shell);
     window.on('closed', () => { windowsState.about = null; });
     window.once('ready-to-show', () => window.show());
@@ -225,13 +432,15 @@ function createWindows(environment, parts) {
 
   const actions = {
     ...menus.actions,
-    'compact': async (payload) => { parts.panelLayout.setCompact(Boolean(payload)); return parts.presentation.snapshot(); },
+    'resize-widget': payload => parts.panelLayout.resizeWidget(payload),
+    'mini': async (payload) => { parts.panelLayout.setMini(payload === true); return parts.presentation.snapshot(); },
+    'compact': async (payload) => { parts.panelLayout.setCompact(Boolean(payload), true); return parts.presentation.snapshot(); },
     'quick-settings': async (payload) => { return parts.panelLayout.setQuickSettings(payload); },
     'preview-panel-opacity': async (opacity) => {
       if (Number.isFinite(opacity)) applyAppearance(Math.round(opacity));
     },
     'toggle-window': async () => { toggleWindow(); return parts.presentation.snapshot(); },
-    'hide-windows': async () => { toggleAllWindows(); return parts.presentation.snapshot(); },
+    'hide-windows': async () => { hideAllWindows(); return parts.presentation.snapshot(); },
     'quit': async () => { app.quit(); return; },
     'toggle-privacy': async () => {
       settingsState.preferences.contentProtection = !settingsState.preferences.contentProtection;
@@ -241,14 +450,23 @@ function createWindows(environment, parts) {
       settingsState.preferences.noFocusWhenPrivate=false;applyPrivacy();updateTray();parts.persistence.save();parts.presentation.update();showWindow();
       windowsState.win.webContents.send('command','focus-question');return parts.presentation.snapshot();
     },
+    'focus-teleprompter': editing => {
+      const { privacy, win } = windowsState;
+      if (!privacy?.noFocus || win.isDestroyed()) return;
+      // Borrow keyboard focus for an explicit edit without changing the saved privacy preference.
+      privacy.updateFocus(editing === true);
+      if (editing === true && win.isVisible()) win.focus();
+    },
     'open-settings': async () => { openDashboard('settings'); return parts.presentation.snapshot(); },
     'open-dashboard': async (payload) => { openDashboard(typeof payload==='string'?payload:undefined); return parts.presentation.snapshot(); },
     'open-about': async () => { showAbout(); return parts.presentation.snapshot(); },
     'preview-display': async (payload) => {
-      if (payload === null) displayHighlight.hide();
-      else if (!wayland && !lifecycleState.quitting && !attachmentsState.capturing && windowsState.win.isVisible() && typeof payload === 'string') {
-        const display = parts.attachments.screenshotDisplay(payload);
-        if (display) displayHighlight.show(display);
+      const hovering = typeof payload?.hover === 'string';
+      const id = hovering ? payload.hover : payload;
+      if (id === null) displayHighlight.hide();
+      else if (!wayland && !lifecycleState.quitting && !attachmentsState.capturing && windowsState.win.isVisible() && typeof id === 'string') {
+        const display = parts.attachments.screenshotDisplay(id);
+        if (display) displayHighlight.show(display, hovering);
         else displayHighlight.hide();
       }
       return;
@@ -259,11 +477,15 @@ function createWindows(environment, parts) {
 
   async function initializeWindows() {
     const dimensions = parts.panelLayout.initialSize();
-    windowsState.win = new BrowserWindow({ show:false, ...(macOS?{type:'panel'}:{}), acceptFirstMouse:true, fullscreenable:false, hiddenInMissionControl:settingsState.preferences.contentProtection, skipTaskbar:settingsState.preferences.contentProtection, ...dimensions, title: APP_NAME, backgroundColor: '#00000000', transparent: true, frame: false, roundedCorners: true, hasShadow: false, alwaysOnTop: true, webPreferences });
+    windowsState.win = new BrowserWindow({ show:false, ...(macOS?{type:'panel'}:{}), acceptFirstMouse:true, fullscreenable:false, hiddenInMissionControl:settingsState.preferences.contentProtection, skipTaskbar:settingsState.preferences.contentProtection, ...dimensions, resizable: true, title: APP_NAME, backgroundColor: '#00000000', transparent: true, frame: false, roundedCorners: true, hasShadow: false, alwaysOnTop: true, webPreferences });
     for (const event of ['blur', 'hide', 'closed']) windowsState.win.on(event, () => displayHighlight.hide());
+    for (const event of ['did-start-loading', 'render-process-gone']) windowsState.win.webContents.on(event, () => displayHighlight.hide());
     windowsState.win.on('hide', parts.attachments.clearFileMentionSearch);
     const stopLive = () => void parts.live.endLive();
-    for (const event of ['hide', 'minimize', 'closed']) windowsState.win.on(event, stopLive);
+    for (const event of ['hide', 'minimize', 'closed']) windowsState.win.on(event, () => {
+      parts.recovery.cancelLiveResume();
+      stopLive();
+    });
     for (const event of ['did-start-loading', 'render-process-gone']) windowsState.win.webContents.on(event, stopLive);
     for (const event of ['hide', 'closed']) windowsState.win.on(event, () => void parts.recording.stopAudioCheck());
     for (const event of ['did-start-loading', 'render-process-gone']) windowsState.win.webContents.on(event, () => void parts.recording.stopAudioCheck());
@@ -285,6 +507,14 @@ function createWindows(environment, parts) {
       if(windowsState.movement?.handleInput(input))event.preventDefault();
       else parts.shortcuts.runPanelShortcut(event,input);
     });
+    for (const event of ['display-added','display-removed','display-metrics-changed']) screen.on(event, async () => {
+      displayHighlight.hide();
+      parts.screenContext.reset();
+      if (event !== 'display-metrics-changed') await parts.attachments.refreshDisplayIds();
+      parts.screenContext.refresh();
+      if (!lifecycleState.quitting) parts.presentation.update();
+    });
+    await parts.attachments.refreshDisplayIds();
     bindNavigation(windowsState.win.webContents);
     await windowsState.win.loadFile(path.join(rendererDir, 'panel', 'index.html'));
     menus.initialize();
@@ -296,19 +526,34 @@ function createWindows(environment, parts) {
       parts.updates.onFocus();
       if (!lifecycleState.quitting) parts.providers.refreshOnDashboardFocus();
     });
-    for (const event of ['display-added','display-removed','display-metrics-changed']) screen.on(event, () => {
-      displayHighlight.hide();
-      parts.presentation.update();
-    });
     windowsState.win.setAlwaysOnTop(true,'modal-panel');
+    watchWorkspace(windowsState.win, 'panel');
+    watchWorkspace(windowsState.dashboard, 'dashboard');
+  }
+
+  let colorSubscription;
+  function onSystemAppearanceChanged() {
+    const { backdrop, systemAccentColor } = windowsState;
+    updateWindowBackground();
+    if (backdrop !== windowsState.backdrop || systemAccentColor !== windowsState.systemAccentColor) parts.presentation.update();
   }
 
   function initializeTheme() {
-    nativeTheme.themeSource = settingsState.preferences.theme;
-    nativeTheme.on('updated', updateWindowBackground);
+    applyTheme();
+    nativeTheme.on('updated', onSystemAppearanceChanged);
+    if (macOS) {
+      colorSubscription = systemPreferences.subscribeLocalNotification?.('NSSystemColorsDidChangeNotification', onSystemAppearanceChanged);
+    } else systemPreferences.on?.('accent-color-changed', onSystemAppearanceChanged);
   }
 
   function closeWindowResources() {
+    // Capture the last drag before clearing temporary settings geometry and flushing preferences.
+    rememberWidget();
+    clearTimeout(movementTimer);
+    parts.attachments.cancelCapturePicker();
+    nativeTheme.off?.('updated', onSystemAppearanceChanged);
+    if (colorSubscription !== undefined) systemPreferences.unsubscribeLocalNotification?.(colorSubscription);
+    if (!macOS) systemPreferences.off?.('accent-color-changed', onSystemAppearanceChanged);
     parts.panelLayout.clearQuickSettingsResize();
     displayHighlight.hide();
     void windowsState.movement?.dispose();
@@ -318,11 +563,12 @@ function createWindows(environment, parts) {
   }
 
   return {
-    initializeWindows, initializeTheme, closeWindowResources,
+    initializeWindows, initializeTheme, openInitialWindow, closeWindowResources,
+    recoverySnapshot, rememberWorkspace, restoreWorkspace,
     showWindow, navigateToChat, openDashboard, move,
-    chooseFiles, dialogParent, displayHighlight, toggleWindow,
+    chooseFiles, dialogParent, displayHighlight, toggleWindow, hideDashboardForCapture,
     toggleAllWindows, updateApplicationMenu, updateTray, loadAbout, applyAppearance,
-    applyPrivacy, updateWindowBackground,
+    applyPrivacy, applyTheme, bindDialogTheme,
     createDashboard, actions,
   };
 }

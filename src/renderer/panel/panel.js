@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const { resolveLocale, renderMessage, translator, localizeDocument, modeName, transcriptSpeaker, transcriptLine, renderModelDownload, formatShortcut, reasoningEffortLabel } = ArtemioI18n;
 let locale = 'en', t = translator(locale);
 const { bindActions, escapeHtml, labelButton, setOptions, setPressed } = window.ArtemioControls;
+const applyAppearance = window.createArtemioAppearance();
 const question = $('question');
 const panelText = text => text || '';
 const escape = value => escapeHtml(panelText(value));
@@ -13,7 +14,8 @@ const explanationDialog = $('transcript-explanation');
 let explanationEntry, pendingExplanation;
 
 function saveDraft() {
-  window.artemio.saveDraft?.(question.value);
+  const session = state?.session;
+  window.artemio.saveDraft?.(session?.id ? { sessionId: session.id, text: question.value } : question.value);
 }
 
 function markdown(text, working = false) {
@@ -34,6 +36,10 @@ async function act(name, value) {
 }
 
 const chatSearch = window.createArtemioChatSearch({ $, t: (key, values) => t(key, values) });
+const connectionInfo = window.createArtemioConnectionInfo({
+  $, act, t: (key, values) => t(key, values), providerName, openSettings: () => act('open-dashboard', 'account'),
+});
+const teleprompter = window.createArtemioTeleprompter({ $, act, t: (key, values) => t(key, values), getState: () => state });
 const imagePreview = window.createArtemioImagePreview({ $, act, imageName, isCompact: () => !!state?.compact });
 const quickSettings = window.createArtemioQuickSettings({ $, act, t: (key, values) => t(key, values), updateOptions, getState: () => state });
 const audioCheck = window.createArtemioAudioCheckView({ $, act, t: (key, values) => t(key, values), getState: () => state });
@@ -43,15 +49,11 @@ const recordingView = window.createArtemioRecordingView({
 const assistantWave = window.createArtemioWave({ $ });
 const liveView = window.createArtemioLive({
   $, act, t: key => t(key), getState: () => state, onLevel: assistantWave.onLevel, report: renderProblem,
-  onStart() { quickSettings.close(false); closeFileMentions(); showView('chat'); },
+  onStart(resuming) { quickSettings.close(false); closeFileMentions(); if (!resuming) showChat(); },
 });
 const chatViewport = window.createArtemioChatViewport({
-  $, isCompact: () => !!state?.compact, isCurrentView: () => currentView === 'chat',
-  hasSession: () => !!state, ensureChatView: () => { if (currentView !== 'chat') showView('chat'); },
-  expand: async () => {
-    const result = await act('compact', false);
-    if (result.ok && result.value?.session) render(result.value);
-  },
+  $, isCompact: () => !!state?.compact, isCurrentView: () => currentView !== 'transcript',
+  hasSession: () => !!state, ensureChatView: showChat, expand: expandPanel,
 });
 
 function renderProblem(value) {
@@ -66,20 +68,67 @@ async function copyText(text) {
 function providerName(id) {
   return t(state?.providers?.find(provider => provider.id === id)?.name || ({ codex: 'Codex', claude: 'Claude Code' })[id] || id || 'Codex');
 }
+function showChat() {
+  if (currentView === 'transcript') showView('chat');
+}
+
+let restoringWorkspace = false;
+let workspaceTimer;
+function saveWorkspace() {
+  if (!state?.session || state.session.incognito || restoringWorkspace) return;
+  window.artemio.saveWorkspace?.({
+    page: currentView, top: $('content').scrollTop, transcriptTop: $('transcript').scrollTop,
+    zen: document.body.classList.contains('zen'), notes: $('transcript').classList.contains('notes-expanded'),
+    restoreSplit, script: teleprompter.readingPosition(),
+  });
+}
+function saveReadingPosition() {
+  if (!window.artemio.saveWorkspace || workspaceTimer) return;
+  workspaceTimer = setTimeout(() => { workspaceTimer = undefined; saveWorkspace(); }, 100);
+}
+for (const id of ['content', 'transcript', 'prompter-text', 'prompter-input']) $(id).addEventListener('scroll', saveReadingPosition);
+$('teleprompter').addEventListener('click', saveReadingPosition);
+$('prompter-speed').addEventListener('input', saveReadingPosition);
+
+function restoreWorkspace(view) {
+  if (!state?.session || !['chat', 'transcript', 'split'].includes(view.page)) return;
+  restoringWorkspace = true;
+  try {
+    restoreSplit = !!view.restoreSplit;
+    showView(view.page);
+    setNotesExpanded(!!view.notes);
+    setFocusMode(!state.mini && !state.compact && !!view.zen);
+    // The initial message render normally moves to the newest answer.
+    chatViewport.cancelFollow();
+    $('content').scrollTop = view.top;
+    $('transcript').scrollTop = view.transcriptTop;
+    teleprompter.restorePosition(view.script);
+    chatViewport.updateMessageScroll();
+  } finally { restoringWorkspace = false; }
+}
+
 function showView(view) {
   const name = view === 'notes' ? 'transcript' : view;
-  if (name !== 'transcript' && explanationDialog.open) explanationDialog.close();
-  if (name !== 'chat') {
+  const split = name === 'split';
+  const chatVisible = name !== 'transcript';
+  const wasReadingSession = currentView === 'transcript';
+  if (name === 'chat' && explanationDialog.open) explanationDialog.close();
+  if (!chatVisible) {
     chatSearch.close();
     chatMessages.closeTiming();
   }
-  if(currentView!==name) $('content').scrollTop=0;
+  const revealTranscript = currentView === 'chat' && split;
   currentView = name;
-  const panels = document.querySelectorAll('.view');
-  for (const panel of panels) panel.hidden = panel.id !== currentView;
+  $('panel-conversation').classList.toggle('split', split);
+  $('content').hidden = $('chat').hidden = !chatVisible;
+  $('transcript').hidden = name === 'chat';
+  if (split) setNotesExpanded(false);
+  if (!chatVisible && !wasReadingSession) $('transcript').scrollTop = 0;
+  if (revealTranscript) $('transcript').scrollTop = $('transcript').scrollHeight;
   if (state) {
     assistantWave.render(state);
     projectFolders.render(state, currentView);
+    teleprompter.render(state, currentView);
   }
   for (const tab of document.querySelectorAll('[data-view]')) {
     const pressed = currentView === tab.dataset.view;
@@ -88,10 +137,84 @@ function showView(view) {
   }
   imagePreview.close(false);
   codeBlocks.close();
-  if(name==='chat') chatViewport.followLatestMessage(); else chatViewport.updateMessageScroll();
+  if (chatVisible && wasReadingSession) chatViewport.followLatestMessage();
+  else {
+    chatViewport.updateMessageScroll();
+    chatViewport.renderAnswerNav();
+  }
   if (view === 'notes') $('session-notes-title').scrollIntoView?.({ block: 'nearest' });
-  chatViewport.renderAnswerNav();
+  saveWorkspace();
 }
+function setFocusMode(enabled) {
+  const changed = document.body.classList.contains('zen') !== enabled;
+  document.body.classList.toggle('zen', enabled);
+  const button = $('zen-toggle');
+  button.setAttribute('aria-pressed', String(enabled));
+  labelButton(button, t(enabled ? 'Exit focus mode' : 'Focus mode'));
+  if (changed) saveWorkspace();
+}
+$('zen-toggle').onclick = () => setFocusMode(!document.body.classList.contains('zen'));
+const miniLabel = mini => mini ? 'Return to full panel' : 'Open widget';
+let restoreSplit = false;
+function renderMini(s, provider, target) {
+  const mini = !!s.mini;
+  const toggle = $('mini-toggle');
+  labelButton(toggle, t(miniLabel(mini)));
+  setPressed(toggle, mini, $('mini-enter'), $('mini-exit'));
+  if (mini !== document.body.classList.contains('mini')) {
+    document.body.classList.toggle('mini', mini);
+    quickSettings.close();
+    if (mini) {
+      restoreSplit = currentView === 'split';
+      if (restoreSplit) showView('chat');
+    } else if (restoreSplit) showView('split');
+  }
+  if (!mini) return;
+
+  $('mini-heading').querySelector('strong').textContent = s.session.incognito ? t('Incognito') : 'Artёmio';
+  $('mini-private').toggleAttribute('hidden', !s.preferences.contentProtection);
+  const status = $('mini-status');
+  const destination = [provider, target?.title || (s.selectedModel && $('model-label').textContent)].filter(Boolean).join(' · ');
+  const activity = s.live ? 'GPT Live' : s.audioBusy ? t('Starting…')
+    : s.listening ? t('Listening…') : s.sessionRunning ? t('Recording paused') : '';
+  const text = activity || $('answer-progress').textContent || (s.connected ? destination : s.status);
+  if (text !== status.textContent) status.textContent = text;
+  status.classList.toggle('recording', !!(s.listening || s.live));
+  status.classList.toggle('offline', !s.connected);
+  $('mini-heading').title = [destination, s.status, activity, s.preferences.contentProtection && t('Privacy mode')].filter(Boolean).join('\n');
+}
+$('mini-toggle').onclick = () => act('mini', !state?.mini);
+
+const resizeGrip = $('widget-resize');
+resizeGrip.onpointerdown = event => {
+  if (event.button !== 0 || !event.isPrimary) return;
+  event.preventDefault();
+  resizeGrip.setPointerCapture(event.pointerId);
+  const start = { x: event.screenX, y: event.screenY, width: innerWidth, height: innerHeight };
+  let frame;
+  resizeGrip.onpointermove = move => {
+    if (move.pointerId !== event.pointerId) return;
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => act('resize-widget', {
+      drag: event.timeStamp,
+      width: Math.round(start.width + move.screenX - start.x),
+      height: Math.round(start.height + move.screenY - start.y),
+    }));
+  };
+  resizeGrip.onlostpointercapture = () => { resizeGrip.onpointermove = null; };
+};
+resizeGrip.onclick = event => {
+  if (event.detail === 0 || event.detail === 2) void act('resize-widget', 'reset');
+};
+resizeGrip.onkeydown = event => {
+  const step = event.shiftKey ? 1 : 10;
+  const dx = (event.key === 'ArrowRight') - (event.key === 'ArrowLeft');
+  const dy = (event.key === 'ArrowDown') - (event.key === 'ArrowUp');
+  if ((!dx && !dy) || event.altKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void act('resize-widget', { width: innerWidth + dx * step, height: innerHeight + dy * step });
+};
 const projectFolders = window.createArtemioProjectFolders({
   $, act, t: (key, values) => t(key, values), getState: () => state,
 });
@@ -213,6 +336,8 @@ function renderRequestPreview(s) {
     body.textContent = value;
     content.append(title, body);
   };
+  section('Window text', data.windowNotice);
+  section('Context', ArtemioI18n.contextChanges(t, data.adjustments));
   if (data.folders.length) section(data.writeAccess ? 'Folders with write access' : 'Project folders', data.folders.join('\n'));
   for (const image of data.images) {
     section('Image', image.name);
@@ -233,6 +358,13 @@ function renderRequestPreview(s) {
 
 function renderComposer(s) {
   renderRequestPreview(s);
+  const completion = $('speech-completion');
+  completion.hidden = !s.listening || !s.preferences.speechCompletion || !!s.preferences.previewRequests;
+  const hintText = $('speech-continuation');
+  const continuation = completion.hidden ? '' : s.speechCompletion ? (s.speechRepair ? '' : '…') + s.speechCompletion
+    : t(s.connected ? 'Your sentence suggestion will appear here.' : 'Connect a provider to get speech suggestions.');
+  completion.classList.toggle('idle', !s.speechCompletion);
+  if (hintText.textContent !== continuation) hintText.textContent = continuation;
   const send = $('send');
   const commandSend = $('command-send');
   const commandStop = $('command-stop');
@@ -265,6 +397,9 @@ function renderComposer(s) {
   if (!stopLabel) send.title = commandSend.title;
   const canadian = !s.windows && !s.linux && screenshot === "Control+Alt+'";
   $('screen').title = withShortcut('Attach screenshot', screenshot) + (canadian ? ' ' + t('(è on Canadian–CSA)') : '');
+  if (!s.wayland && s.preferences.screenshotTarget) {
+    $('screen').title += ' · ' + window.ArtemioCaptureSources.describe(s.preferences.screenshotTarget, s.displays, t);
+  }
   setShortcutBadge('send-key', assist);
   setShortcutBadge('screen-key', screenshot);
 }
@@ -278,11 +413,15 @@ function restoreDraft(session) {
 }
 
 function render(s) {
+  const focused = document.activeElement;
+  const enteringMini = s.mini && !state?.mini;
+  applyAppearance(s.preferences);
   const nextLocale = resolveLocale(s.preferences.uiLocale);
   const languageChanged = locale !== nextLocale;
   locale = nextLocale;
   t = translator(locale);
   localizeDocument(document, locale);
+  window.ArtemioControls.renderHideWindowsButton(s);
   const expanding = state?.compact && !s.compact;
   const collapsing = state?.compact === false && s.compact;
   if (state?.session?.id !== s.session?.id) {
@@ -294,10 +433,16 @@ function render(s) {
   }
   restoreDraft(s.session);
   state = s;
+  const incognito = !!s.session.incognito;
+  $('incognito-badge').hidden = !incognito;
+  $('incognito-info').hidden = !incognito;
+  $('welcome-info').hidden = incognito;
+  $('welcome-title').textContent = t(incognito ? 'Incognito' : 'Ready for your next question');
   if (languageChanged && fileMention) renderFileMentions();
   renderPrivacyToggle(!!s.preferences.contentProtection);
   renderReplyPace(s);
   projectFolders.render(s, currentView);
+  teleprompter.render(s, currentView);
   if (s.compact) {
     chatSearch.close();
     chatMessages.closeTiming();
@@ -305,15 +450,15 @@ function render(s) {
     if (explanationDialog.open) explanationDialog.close();
   }
   document.body.classList.toggle('compact', s.compact);
+  if (collapsing || languageChanged || (s.mini && document.body.classList.contains('zen'))) {
+    setFocusMode(!s.mini && !s.compact && document.body.classList.contains('zen'));
+  }
   $('panel-conversation').toggleAttribute('inert', s.compact);
   const compactToggle = $('compact-toggle');
   compactToggle.title = t(s.compact ? 'Expand chat' : 'Collapse chat');
   compactToggle.setAttribute('aria-label', compactToggle.title);
   compactToggle.setAttribute('aria-expanded', String(!s.compact));
-  const indicator = $('connection-dot');
-  indicator.classList.toggle('ready', s.connected);
-  $('connection').textContent = s.status;
-  $('connection').title = s.status;
+  connectionInfo.render(s);
   const provider=providerName(s.selectedProvider);
   const target=s.session.codexTarget || s.session.claudeTarget || s.session.antigravityTarget;
   renderProviderControls(s, provider, target);
@@ -335,18 +480,25 @@ function render(s) {
   audioCheck.render(s);
   recordingView.render(s);
   liveView.render(s);
+  renderMini(s, provider, target);
   const sending = s.busy || s.requesting;
   for (const action of document.querySelectorAll('[data-action]')) {
     action.disabled = sending || !s.connected;
   }
   $('mode-toggle').disabled = sending;
+  const restoreConversationFocus = chatViewport.preserveFocus(s.session);
   renderNotes(s);
   renderAttachments(s.attachments || []);
   chatMessages.render(s);
   assistantWave.render(s);
   renderTranscript(s);
+  renderScreenMoments(s);
+  restoreConversationFocus();
   codeBlocks.renderDialog(languageChanged);
   quickSettings.render(s, collapsing);
+  if ((collapsing || enteringMini) && focused && focused !== document.body && !document.querySelector('dialog[open]') &&
+      (document.activeElement === document.body ||
+        (document.activeElement === focused && !window.ArtemioKeyboard.available(focused)))) question.focus();
   if (expanding) chatViewport.followLatestMessage();
   chatViewport.updateMessageScroll();
   if (s.paint) observeAnswerPaint(s.paint, s.session.id);
@@ -359,7 +511,7 @@ function observeAnswerPaint(paint, sessionId) {
   const message = state.session.messages[paint.index];
   if (!message || document.hidden || state.compact || outgoingDialog.open) return;
   let body;
-  if (view === 'chat') body = $('messages').children[paint.index]?.querySelector('.markdown');
+  if (view !== 'transcript') body = $('messages').children[paint.index]?.querySelector('.markdown');
   else if (view === 'transcript' && message.transcriptEntry) {
     const index = state.session.transcriptGroups.findIndex(line => line.keys.includes(message.transcriptEntry));
     body = $('transcript-lines').children[index]?.querySelector('.transcript-reply .markdown');
@@ -369,16 +521,76 @@ function observeAnswerPaint(paint, sessionId) {
     if (!body.isConnected || state.session.id !== sessionId || view !== currentView || document.hidden || state.compact ||
         outgoingDialog.open || !body.textContent.trim()) return;
     const bounds = body.getBoundingClientRect();
-    const area = $('content').getBoundingClientRect();
+    const area = $(view === 'transcript' ? 'transcript' : 'content').getBoundingClientRect();
     if (bounds.height && bounds.top < area.bottom && bounds.bottom > area.top) void act('answer-painted', paint);
   }));
 }
+function renderScreenMoments(s) {
+  const context = s.screenContext;
+  const badge = $('screen-context-indicator');
+  badge.hidden = !context;
+  if (context) {
+    const target = s.preferences.contextTarget;
+    const total = target ? 1 : s.preferences.contextDisplays.length;
+    badge.querySelector('span').textContent = context.active + '/' + total;
+    badge.classList.toggle('waiting', context.active < total);
+    labelButton(badge, t('Always use screen context') + ' · ' +
+      t(target ? 'Active sources: {active} of {total}' : 'Active monitors: {active} of {total}', {active:context.active, total}));
+  }
+  const slots = new Map();
+  if (context?.answerIndex >= 0) slots.set($('messages').children[context.answerIndex], context.answer);
+  for (const moment of [context?.spoken, context?.answer]) {
+    if (!moment?.entry) continue;
+    const index = s.session.transcriptGroups.findIndex(line => line.keys.includes(moment.entry));
+    if (index >= 0) slots.set($('transcript-lines').children[index], moment);
+  }
+  for (const strip of document.querySelectorAll('.screen-moment')) {
+    if (!slots.has(strip.parentElement)) strip.remove();
+  }
+  imagePreview.retainScreenPreview([...slots.values()].flatMap(moment => moment.images));
+  for (const [row,moment] of slots) {
+    if (!row) continue;
+    const key = locale + moment.images[0].id;
+    const existing = row.querySelector('.screen-moment');
+    if (existing?.dataset.key === key) continue;
+    const strip = document.createElement('div');
+    strip.className = 'screen-moment';
+    strip.dataset.key = key;
+    const label = document.createElement('div');
+    label.textContent = [t(moment.history ? 'Screen history and question' : moment.previous ? 'Previous view' : 'Screen at the question'),
+      moment.cue && '«' + moment.cue + '»', moment.estimated && t('Approximate time')].filter(Boolean).join(' · ');
+    strip.append(label);
+    for (const [index, image] of moment.images.entries()) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('aria-haspopup','dialog');
+      const time = new Date(image.at*1000).toLocaleTimeString(locale, {
+        hour:'2-digit', minute:'2-digit', second:'2-digit', fractionalSecondDigits:1, hour12:false,
+      });
+      const name = image.name + ' · ' + time;
+      button.title = t('Preview {name}', {name});
+      const pointer = image.pointer;
+      const selection = image.selection;
+      const marks = (pointer ? '<circle cx="' + pointer[0] + '%" cy="' + pointer[1] + '%" r="8"/>' : '') +
+        (selection ? '<line x1="2%" x2="8%" y1="' + selection[1] + '%" y2="' + selection[1] + '%"/>' : '');
+      if (marks) button.classList.add('located');
+      button.innerHTML = '<span><img alt="" src="' + escape(image.preview) + '">' +
+        (marks ? '<svg aria-hidden="true" width="100%" height="100%">' + marks + '</svg>' : '') +
+        '</span>' + escape(name);
+      button.onclick = () => imagePreview.show({...image, name, temporary:true}, index);
+      strip.append(button);
+    }
+    if (existing) existing.replaceWith(strip);
+    else row.insertBefore(strip, row.querySelector('.transcript-reply, .markdown'));
+  }
+}
+
 function renderTranscriptRows(session, lines) {
   const identity = JSON.stringify([locale, session, lines]);
   if (transcriptKey === identity) return;
-  const content = $('content');
+  const content = $('transcript');
   const remaining = content.scrollHeight - content.clientHeight - content.scrollTop;
-  const follow = currentView === 'transcript' && remaining < 100;
+  const follow = currentView !== 'chat' && remaining < 100 && !content.contains(document.activeElement);
   const explain = escape(t('Explain this utterance'));
   const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
   const html = lines.map((line, index) => {
@@ -423,7 +635,7 @@ function showTranscriptEntry(key, noteLink) {
     list.children[index].append(back);
   }
   setNotesExpanded(false);
-  if (currentView !== 'transcript') showView('transcript');
+  if (currentView === 'chat') showView('transcript');
   currentTranscriptEntry = key;
   list.querySelector('[aria-current="true"]')?.removeAttribute('aria-current');
   text.setAttribute('aria-current', 'true');
@@ -613,16 +825,21 @@ function imageThumbnail(image, index, attributes) {
   const icon = image.source === 'screen' ? '' : window.ArtemioFileIcon(image.name, 'image');
   return `<button class="image-thumbnail" type="button" ${attributes} aria-haspopup="dialog" aria-label="${escape(label)}" title="${escape(name)}"><img src="${escape(image.preview)}" alt=""><span>${icon}${escape(name)}</span></button>`;
 }
-async function openChatControl(open) {
+async function expandPanel() {
+  const result = await act('compact', false);
+  if (result.ok && result.value?.session) render(result.value);
+}
+async function openPanelControl(open) {
   if (!state || imagePreview.active || codeBlocks.open || explanationDialog.open) return;
   quickSettings.close(false);
   if (state.compact) {
-    const result = await act('compact', false);
-    if (result.ok && result.value?.session) render(result.value);
+    await expandPanel();
     if (state.compact) return;
   }
-  if (currentView !== 'chat') showView('chat');
   open();
+}
+function openChatControl(open) {
+  return openPanelControl(() => { showChat(); open(); });
 }
 
 function clipboardIcon(shape) {
@@ -638,6 +855,10 @@ const codeBlocks = window.createArtemioCodeBlockControls({
 const chatMessages = window.createArtemioChatMessages({
   $, act, getLocale: () => locale, getState: () => state, t: (key, values) => t(key, values),
   escape, markdown, providerName, imageThumbnail, imagePreview, codeBlocks, copyWithFeedback, copyIcon,
+  onBranchChange(snapshot) {
+    render(snapshot);
+    question.focus({ preventScroll: true });
+  },
   onRender: session => {
     chatViewport.renderTurn(session);
     chatSearch.update();
@@ -672,6 +893,7 @@ bindActions(act, {
   'provider-toggle': 'choose-provider',
   'session-toggle': 'toggle-session',
   'privacy-toggle': 'toggle-privacy',
+  'hide-windows': 'hide-windows',
   image: 'image',
   screen: 'screen',
   listen: 'listen',
@@ -696,16 +918,22 @@ function isFileDrag(transfer) {
 function showFileDrop(event) {
   if (!isFileDrag(event.dataTransfer)) return;
   event.preventDefault();
-  const allowed = !!state?.session && !$('image').disabled;
+  const script = $('teleprompter').contains(event.target);
+  const allowed = !!state?.session && !(script ? teleprompter.importing : $('image').disabled);
   event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
-  document.body.classList.toggle('file-drop', allowed);
+  document.body.classList.toggle('file-drop', allowed && !script);
+  $('teleprompter').classList.toggle('file-drop', allowed && script);
 }
-function clearFileDrop() { document.body.classList.remove('file-drop'); }
+function clearFileDrop() {
+  document.body.classList.remove('file-drop');
+  $('teleprompter').classList.remove('file-drop');
+}
 
 async function importFiles(event, transfer) {
   if (!isFileDrag(transfer)) return;
   event.preventDefault();
-  if (!state?.session || $('image').disabled) return;
+  const script = $('teleprompter').contains(event.target);
+  if (!state?.session || (!script && $('image').disabled)) return;
   // The drop data store is only accessible during this event.
   const files = Array.from(transfer.files || []);
   if (!files.length) {
@@ -715,6 +943,7 @@ async function importFiles(event, transfer) {
     }
   }
   if (!files.length) return renderProblem(t('Could not read the file. Check that it is readable and try again.'));
+  if (script) return teleprompter.addFiles(files);
   const sessionId = state.session.id;
   importingFiles = true;
   renderComposer(state);
@@ -738,6 +967,7 @@ document.addEventListener('drop', event => {
   void importFiles(event, event.dataTransfer);
 });
 question.addEventListener('paste', event => void importFiles(event, event.clipboardData));
+$('teleprompter').addEventListener('paste', event => void importFiles(event, event.clipboardData));
 
 composer.onsubmit = event => {
   event.preventDefault();
@@ -925,15 +1155,28 @@ $('file-mention-folder').onclick = async () => {
   const sessionId = state.session.id;
   closeFileMentions();
   const result = await act('choose-file-search-directory', sessionId);
-  if (result.ok && state.session.id === sessionId) {
+  if (state.session.id === sessionId) {
     question.focus();
-    updateFileMentions();
+    if (result.ok) updateFileMentions();
+  }
+};
+$('file-mention-folder').onkeydown = event => {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === 'Escape' || (event.shiftKey && event.key === 'Tab')) {
+    event.preventDefault();
+    question.focus();
+    if (event.key === 'Escape') closeFileMentions(true);
   }
 };
 question.onkeydown = event => {
-  if (event.isComposing) return;
+  if (event.defaultPrevented || event.isComposing) return;
   if (fileMention) {
     const options = mentionOptions();
+    if (fileMention.visible && event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      $('file-mention-folder').focus();
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -950,25 +1193,66 @@ question.onkeydown = event => {
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (fileMention.selected) void chooseFileMention(fileMention.selected);
+      if (!event.repeat && fileMention.selected) void chooseFileMention(fileMention.selected);
       return;
     }
   }
   if (event.shiftKey || event.key !== 'Enter') return;
   event.preventDefault();
-  composer.requestSubmit();
+  if (!event.repeat) composer.requestSubmit();
 };
 window.addEventListener('blur', () => closeFileMentions());
+window.ArtemioKeyboard.install({
+  t: (key, values) => t(key, values), getState: () => state,
+  areas: [
+    ['.composer', '#question'], ['#view-nav', '[data-view][aria-pressed="true"]'],
+    ['#chat-search'], ['#teleprompter', '#prompter-input, #prompter-text'],
+    ['#content', '#messages > article[tabindex="0"]'],
+    ['.session-transcript', '#transcript-lines > article[tabindex="0"]'],
+    ['#notes'], ['footer'], ['.toolbar'], ['.commandbar'],
+  ],
+  horizontal: '.commandbar, #view-nav, .toolbar, footer, .prompter-tools',
+  hints: s => [
+    ['Insert a line break', 'Shift+Enter'],
+    ['Message actions', '↑ / ↓, Enter'],
+    ['Remove selected attachment', 'Delete / Backspace'],
+    ['Choose a file search folder', '@, Tab'],
+    ['Move by one word while following speech', formatShortcut(s.windows || s.linux ? 'Control+← / →' : 'Alt+← / →', s)],
+    ['Open Dashboard', formatShortcut('CommandOrControl+,', s)],
+  ],
+  prepareHelp(show) {
+    if (!$('project-menu').hidden) projectFolders.close(true);
+    const help = show();
+    if (help && state.compact) {
+      // Borrow the temporary settings height. Normal window resizes and
+      // incoming replies cancel restoration in the panel layout manager.
+      void act('quick-settings', 'open');
+      help.addEventListener('close', () => act('quick-settings', 'close'), { once: true });
+    }
+  },
+});
+// Native dialogs normally restore their opener. Live updates can replace it.
+document.addEventListener('close', event => {
+  if (event.target.localName !== 'dialog' || document.activeElement !== document.body || document.querySelector('dialog[open]')) return;
+  const row = event.target === explanationDialog ? $('transcript-lines').querySelector('article[tabindex="0"]') : null;
+  (row && window.ArtemioKeyboard.available(row) ? row : question).focus();
+}, true);
 document.addEventListener('keydown', event => {
-  if (outgoingDialog.open || event.isComposing || imagePreview.active || codeBlocks.open || $('audio-check-dialog').open || explanationDialog.open) return;
-  if (event.key === 'Escape' && chatMessages.timingOpen) return;
-  if (event.key === 'Escape' && quickSettings.cancelDisplayPreview()) return;
+  if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+  if (event.key === 'Escape' && (chatMessages.timingOpen || connectionInfo.open)) return;
   if (event.key === 'Escape' && !$('quick-settings').hidden) {
+    if (quickSettings.cancelDisplayPreview()) return;
     event.preventDefault();
     quickSettings.close();
     return;
   }
-  if (!chatSearch.handleKey(event) && event.key === 'Escape') quickSettings.close();
+  if (chatSearch.handleKey(event) || event.key !== 'Escape') return;
+  if (event.target.closest?.('#teleprompter') && !$('teleprompter').hidden) {
+    $('prompter-toggle').click();
+    $('prompter-toggle').focus();
+  } else if (state?.mini && !state.compact) void act('compact', true);
+  else if (document.body.classList.contains('zen')) setFocusMode(false);
+  else if (!event.target.matches?.('input, textarea, select, [contenteditable]')) question.focus();
 });
 const draftActions = new Set(['assist', 'screen', 'screen-transcript']);
 async function submit(kind = 'assist') {
@@ -978,12 +1262,13 @@ async function submit(kind = 'assist') {
   closeFileMentions();
   quickSettings.close(false);
   const draft = draftActions.has(kind) ? question.value.trim() : null;
-  showView(kind === 'notes' ? 'notes' : 'chat');
+  if (kind === 'notes') showView('notes');
+  else showChat();
   if (state?.live && !draft) return act('live-send-files', state.live.id);
-  const payload = { kind, text: draft ?? '' };
-  const { ok, value } = await act('ask', payload);
-  // Only clear the text that was actually submitted.
-  if (ok && value !== false && draft !== null && draft === question.value.trim()) {
+  const sessionId = state?.session?.id;
+  const { ok, value } = await act('ask', { kind, text: draft ?? '', sessionId });
+  // Another branch may have an identical draft by the time the request returns.
+  if (ok && value !== false && sessionId === state?.session?.id && draft !== null && draft === question.value.trim()) {
     question.value = '';
     saveDraft();
   }
@@ -1027,6 +1312,7 @@ function setNotesExpanded(expanded) {
 $('expand-notes').onclick = () => {
   setNotesExpanded(!$('transcript').classList.contains('notes-expanded'));
   $('session-notes-title').scrollIntoView?.({block:'start'});
+  saveWorkspace();
 };
 let notesKey;
 function renderNotes(s) {
@@ -1048,7 +1334,105 @@ function renderNotes(s) {
 }
 $('copy-notes').onclick = () => copyWithFeedback($('copy-notes'),
   state.session.notes.replace(/[ \t]*\[\[T\d+\]\]/g, ''), 'Copy notes');
+function focusView(view) {
+  if (view === 'transcript') setNotesExpanded(false);
+  showView(view);
+  if (view === 'notes') return $('session-notes-title').focus();
+  const transcript = view === 'transcript';
+  const log = $(transcript ? 'transcript-lines' : 'messages');
+  const row = log.querySelector('article[tabindex="0"]');
+  (row || $(transcript ? 'transcript' : 'content')).focus();
+}
+
+function paletteCommands() {
+  const shortcut = name => formatShortcut(state.preferences.shortcuts?.[name], state);
+  const view = name => () => openPanelControl(() => focusView(name));
+  const entries = [
+    ['Find in chat', () => panelCommands.get('find-chat')(), shortcut('findChat')],
+    ['Type a question', () => question.focus(), shortcut('focus')],
+    ['Chat', view('chat')], ['Transcript', view('transcript')], ['Session notes', view('notes')],
+    ['Quick settings', () => $('quick-toggle').click()],
+    ['Open Dashboard', () => act('open-dashboard'), formatShortcut('CommandOrControl+,', state)],
+    [miniLabel(state.mini), () => $('mini-toggle').click()],
+    [state.compact ? 'Expand chat' : 'Collapse chat', () => $('compact-toggle').click()],
+  ];
+  if (!state.mini) entries.push(
+    ['Chat and transcript', view('split')],
+    [document.body.classList.contains('zen') ? 'Exit focus mode' : 'Focus mode', () => openPanelControl(() => {
+      $('zen-toggle').click();
+      $('zen-toggle').focus();
+    })],
+    ['Teleprompter', () => openPanelControl(() => {
+      showView('chat');
+      if ($('teleprompter').hidden) $('prompter-toggle').click();
+      else ($('prompter-editor').hidden ? $('prompter-text') : $('prompter-input')).focus();
+    })],
+  );
+  // Use the same controls and availability rules as mouse and Tab activation.
+  function button(id, key, chord) {
+    const control = $(id);
+    if (control.hidden || control.disabled) return;
+    const label = control.getAttribute('aria-label');
+    entries.push([key || label, () => {
+      // Recording or playback may have changed direction while searching.
+      if (!control.hidden && (key || label === control.getAttribute('aria-label'))) control.click();
+    }, shortcut(chord), window.ArtemioKeyboard.SHORTCUT_LABELS[chord]]);
+  }
+  button('image', 'Attach files');
+  button('screen', 'Attach screenshot', 'screenshot');
+  button('provider-toggle', 'Choose answer provider');
+  button('model-toggle', 'Choose model');
+  button('mode-toggle', 'Choose mode');
+  button('materials-toggle', 'Choose materials profile');
+  button('reply-pace-toggle', 'Brief answers');
+  button('chat-destination');
+  button('session-toggle', null, 'sessionToggle');
+  button('listen', null, 'listen');
+  button('live-toggle');
+  button('live-mute');
+  button('privacy-toggle');
+  button('previous-answer', 'Previous reply', 'previousAnswer');
+  button('next-answer', 'Next reply', 'nextAnswer');
+  button('jump-latest', 'Jump to latest');
+  button('copy-transcript', 'Copy transcript');
+  button('copy-notes', 'Copy notes');
+  button('more-toggle', 'More');
+  if (state.selectedProvider === 'codex' && !state.live && !$('codex-project').disabled) {
+    entries.push(['Project folders', () => panelCommands.get('codex-project')()]);
+  }
+  if (!$('audio-check-open').hidden && !$('audio-check-open').disabled) {
+    entries.push(['Check audio', () => openPanelControl(() => $('audio-check-open').click())]);
+  }
+  if (!state.busy && !state.requesting && !state.audioBusy && !state.sessionSwitchLocked) {
+    entries.push(['New chat', () => act('new'), shortcut('new')]);
+    if (state.session.incognito) {
+      const { id } = state.session;
+      entries.push(['Close incognito chat', () => act('close-chat', id)]);
+    } else entries.push(['New incognito chat', () => act('new-incognito')]);
+  }
+  if (state.busy || state.voiceActive) {
+    button('send');
+  } else if (state.connected && !state.requesting && !state.capturing && !state.live) {
+    entries.push(['Send', () => submit(), shortcut('assist')]);
+    entries.push([state.session.notes ? 'Update notes' : 'Generate notes', () => openPanelControl(() => submit('notes'))]);
+    if (!state.audioBusy) entries.push(['Quick Assist · send screen and speech', () => submit('screen-transcript'), shortcut('screenTranscript')]);
+    for (const index of (state.quickReplyDefaults || []).keys()) {
+      entries.push([t('Quick reply {index}', { index: index + 1 }), () => act('quick-reply', index), shortcut('quickReply' + (index + 1))]);
+    }
+  }
+  return entries;
+}
+
+const commandPalette = window.createArtemioCommandPalette({
+  t: key => t(key), getState: () => state, navigate: page => act('open-dashboard', page), commands: paletteCommands,
+});
 const panelCommands = new Map([
+  ['command-palette', () => {
+    quickSettings.close();
+    if (!$('project-menu').hidden) projectFolders.close(true);
+    if (state?.mini && state.compact) return openPanelControl(commandPalette.open);
+    commandPalette.open();
+  }],
   ['focus-question', () => question.focus()],
   ['find-chat', () => openChatControl(() => {
     projectFolders.close();
@@ -1062,18 +1446,30 @@ const panelCommands = new Map([
 ]);
 for (const kind of ['assist', 'latest', 'screen-transcript']) panelCommands.set(kind, () => submit(kind));
 window.artemio.onCommand?.(name => {
-  if (outgoingDialog.open) return;
   if (name?.endLive) return liveView.release(name.endLive);
+  if (name?.resumeLive) {
+    if (!state) return initialPanel.then(() => state && liveView.resume(name.resumeLive));
+    return liveView.resume(name.resumeLive);
+  }
+  if (document.querySelector('dialog[open]') && !(commandPalette.active && name === 'command-palette')) return;
+  if (Number.isInteger(name?.quickReply)) return act('quick-reply', name.quickReply);
   void panelCommands.get(name)?.();
 });
 window.artemio.onNavigate?.(async view => {
-  if (state?.compact) await act('compact', false);
+  if (view?.workspace) {
+    if (!state) await initialPanel;
+    return restoreWorkspace(view.workspace);
+  }
+  if (state?.compact) await expandPanel();
   if (typeof view?.transcriptEntry === 'string') {
     showTranscriptEntry(view.transcriptEntry);
-  } else showView(view);
+  } else if (view === 'chat') showChat();
+  else focusView(view);
 });
 function scrollContent(top) {
-  const content = explanationDialog.open ? $('explanation-content') : $('content');
+  if (document.querySelector('dialog[open]') && !explanationDialog.open) return;
+  const inTranscript = currentView === 'transcript' || (currentView === 'split' && $('transcript').contains(document.activeElement));
+  const content = explanationDialog.open ? $('explanation-content') : $(inTranscript ? 'transcript' : 'content');
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   content.scrollBy({ top, behavior: reduced ? 'instant' : 'smooth' });
 }
@@ -1083,4 +1479,4 @@ window.artemio.onLevel(level => {
   recordingView.onLevel(level);
   assistantWave.onLevel(level);
 });
-window.artemio.snapshot().then(s => { if (s.session) render(s); });
+const initialPanel = window.artemio.snapshot().then(s => { if (!state && s.session) render(s); });

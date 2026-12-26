@@ -65,4 +65,4 @@ function planAutomaticReply(session, pendingKeys) {
   }
 }
 
-module.exports = { planAutomaticReply };
+module.exports = { questionWords, planAutomaticReply };

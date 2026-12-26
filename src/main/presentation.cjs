@@ -31,7 +31,7 @@ function createPresentation(environment, parts) {
 
   function presentMessage(message, session) {
     if (message.role !== 'assistant') return message;
-    const { answerVersions: _versions, selectedAnswerVersion: _selected, ...answer } = selectedAnswer(message);
+    const { answerVersions: _versions, selectedAnswerVersion: _selected, knowledgeSources: _sources, ...answer } = selectedAnswer(message);
     if (typeof answer.error === 'string') {
       answer.error = parts.answers.answerError(answer.error, answer.provider || chatProvider(session));
     }
@@ -42,12 +42,24 @@ function createPresentation(environment, parts) {
     return answer;
   }
 
+  function presentSession(session) {
+    // History queries aggregate these records in the main process. Don't
+    // resend every notes/transcription measurement on each streaming update.
+    const { additionalUsage, ...view } = session;
+    if (additionalUsage) view.additionalUsageCount = additionalUsage.length;
+    view.transcriptGroups = groupTranscript(session.transcript);
+    view.messages = session.messages.map(message => presentMessage(message, session));
+    view.transcriptReplies = (session.transcriptReplies || []).map(reply => presentMessage(reply, session));
+    return view;
+  }
+
   function snapshot({ includeHistory = true } = {}) {
     const session = parts.sessions.active();
     const selection = parts.providers.answerSettings(session);
     return {
       updates: { ...parts.updates.state },
       diarizationEngines: DIARIZATION_ENGINES,
+      speakerProvider: recordingState.audio?.speakerProvider,
       selectedProvider: providersState.selectedProvider, providers: PROVIDERS, windows, linux, wayland, applicationAudio, ...selection, models: providersState.models, account: providersState.account,
       configuredProviderIds: parts.providers.configuredProviderIds(),
       apiConnection: isDirectProvider(providersState.selectedProvider) ? parts.providers.apiConnections.settings(providersState.selectedProvider) : undefined,
@@ -63,15 +75,25 @@ function createPresentation(environment, parts) {
       contextChars: parts.materials.contextChars(parts.materials.enabledContext(session)),
       knowledgeDocuments: parts.materials.knowledgeBase.list().filter(document => parts.materials.materialProfileExists(parts.materials.materialProfileOf(document))),
       importingKnowledge: !!materialsState.importingKnowledgeProfileId, knowledgeIndexStatus: materialsState.semanticIndex?.status || 'idle',
+      knowledgeRerankerStatus: materialsState.semanticIndex?.rerankerStatus || 'idle',
+      knowledgeImport: materialsState.knowledgeImport,
       builtinModeIds: parts.settings.BUILTIN_MODE_IDS, modes: settingsState.modes.map(parts.settings.modeForEditor),
       supportsModes: parts.settings.supportsModes(session), modeId: parts.settings.currentMode().id,
-      preferences: {...settingsState.preferences, baseInstructions:parts.settings.baseInstructionsForEditor(), transcribeInstructions:parts.settings.screenshotInstructions()},
+      preferences: {...settingsState.preferences, systemAccentColor: windowsState.systemAccentColor,
+        baseInstructions:parts.settings.baseInstructionsForEditor(), transcribeInstructions:parts.settings.screenshotInstructions()},
+      backdropActive: windowsState.backdrop !== 'none',
+      supportsBackdrop: windowsState.supportsBackdrop,
       briefReplyActive: parts.answers.briefReplyActive(), canRestartBriefly: parts.answers.canRestartBriefly(),
       generatingNotes: parts.answers.generatingNotes(),
       privacyStatus: windowsState.privacy?.state(),
       permissions: parts.recording.capturePermissions.status(), permissionsOnboarding: recordingState.permissionsOnboarding,
-      displays: (screen.getAllDisplays?.() || []).map((display, index) => ({ id: String(display.id), label: display.label, index: index + 1 })),
-      compact: parts.panelLayout.state.compact, requesting: answersState.requesting, capturing: attachmentsState.capturing, captureStartedAt: recordingState.captureStartedAt, busy: answersState.busy, transcribing: !!answersState.transcription,
+      screenContext: parts.screenContext.screenSnapshot(session),
+      displays: (screen.getAllDisplays?.() || []).map((display, index) => ({
+        id: parts.attachments.displayKey(display), label: display.label, index: index + 1,
+        size: display.size, rotation: display.rotation ?? 0,
+      })),
+      compact: parts.panelLayout.state.compact, mini: parts.panelLayout.state.mini,
+      requesting: answersState.requesting, capturing: attachmentsState.capturing, captureStartedAt: recordingState.captureStartedAt, busy: answersState.busy, transcribing: !!answersState.transcription,
       status: attachmentsState.readingAttachments ? ui('Reading attachments…') : presentationState.status ? ui(...presentationState.status) : parts.providers.connectionStatus(), connected: providersState.connected, connecting: !!providersState.connecting,
       problem: showMessage([
         persistenceState.readOnly && 'History could not be loaded. Saving is disabled. Export new chats before quitting.',
@@ -83,13 +105,15 @@ function createPresentation(environment, parts) {
       browserExtensionPath: settingsState.preferences.microphoneBrowser === YANDEX_BROWSER
         ? recordingState.browserMicrophone?.exportedYandexPackage : recordingState.browserMicrophone?.exportedFolder,
       voiceActive: !!recordingState.audio?.voiceActive, live: parts.live.liveStatus(),
+      speechCompletion: parts.recording.speechCompletion.text,
+      speechRepair: parts.recording.speechCompletion.startsRepair,
       speechModelDownload: modelDownloadStatus(),
       attachments: (session?.attachments || []).map(({id, preview, name, source, kind}) => ({id, preview, name, source, kind})),
-      session: session && {
-        ...session, transcriptGroups: groupTranscript(session.transcript),
-        messages: session.messages.map(message => presentMessage(message, session)),
-        transcriptReplies: (session.transcriptReplies || []).map(reply => presentMessage(reply, session)),
-      },
+      session: session && presentSession(session),
+      sessionSwitchLocked: !!parts.sessions.sessionSwitchLocked(),
+      branches: parts.sessions.currentBranches(session).map(({ chat, depth }) => ({
+        id: chat.id, title: sessionTitle(ui, chat), depth,
+      })),
       sessions: !includeHistory ? [] : sessionsState.sessions.filter(parts.sessions.hasHistory).map(s => ({
         id: s.id, title: sessionTitle(ui, s), provider: chatProvider(s), createdAt: s.createdAt, hasNotes: !!s.notes,
         hasTranscript: !!s.transcript.length, materialProfileId: parts.materials.activeMaterialProfileId(s),
@@ -105,6 +129,7 @@ function createPresentation(environment, parts) {
 
   function panelControls() {
     return {
+      speechCompletion: recordingState.listening && settingsState.preferences.speechCompletion && !settingsState.preferences.previewRequests,
       attachments: !!parts.sessions.active()?.attachments?.length,
       fileMentions: attachmentsState.fileMentionSearch?.sessionId === sessionsState.activeId && !!attachmentsState.fileMentionSearch,
       problem: !!(persistenceState.readOnly || presentationState.problem || persistenceState.historyProblem),
@@ -132,6 +157,7 @@ function createPresentation(environment, parts) {
 
   function update() {
     if (lifecycleState.quitting) return;
+    parts.recording.speechCompletion?.sync();
     presentationState.renderTimer ||= setTimeout(renderPendingState, 25);
   }
 

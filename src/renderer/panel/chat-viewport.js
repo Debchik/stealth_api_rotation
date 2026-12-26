@@ -4,6 +4,8 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
   const jump = $('jump-latest');
   const previous = $('previous-answer');
   const next = $('next-answer');
+  const lines = $('transcript-lines');
+  const attachments = $('attachment');
   const inset = 6;
   const verticalSpacing = 18;
   let currentTurn;
@@ -12,6 +14,144 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
 
   const visible = () => isCurrentView() && !isCompact();
   const answers = () => Array.from(list.querySelectorAll('.message.assistant'));
+
+  // One entry point per log for region navigation. The actions inside a row
+  // keep their native Tab order, including links, disclosure buttons and code.
+  const rowSelector = '#messages > article, #transcript-lines > article';
+  const currentRows = new Map();
+  function setCurrent(root, row) {
+    const old = currentRows.get(root);
+    if (row === old) return;
+    if (old) old.tabIndex = -1;
+    if (row) row.tabIndex = 0;
+    currentRows.set(root, row);
+  }
+
+  function plainKey(event) {
+    return !event.defaultPrevented && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+  }
+
+  function moveInLog(event) {
+    if (!plainKey(event)) return;
+    const { target, key } = event;
+    const row = target.closest(rowSelector);
+    if (!row || target.closest('[popover], .diagram, .code-block, [contenteditable]')) return;
+    if (target !== row && !target.matches('button, summary, .transcript-text')) return;
+    if (key === 'Escape' && target !== row) {
+      if (typeof document.body.hidePopover === 'function' && document.querySelector(':popover-open')) return;
+      const details = target.closest('details[open]');
+      event.preventDefault();
+      if (details) details.open = false;
+      (details?.querySelector('summary') || row).focus();
+      return;
+    }
+    if (key === 'Enter' && target === row) {
+      for (const action of row.querySelectorAll('button, summary, a[href]')) {
+        if (action.closest('[popover]') || !window.ArtemioKeyboard.available(action)) continue;
+        action.focus();
+        // A locked branch, for example, is inert in CSS.
+        if (document.activeElement === action) {
+          event.preventDefault();
+          break;
+        }
+      }
+      return;
+    }
+    const root = row.parentElement;
+    let destination;
+    if (key === 'ArrowUp') destination = row.previousElementSibling;
+    else if (key === 'ArrowDown') destination = row.nextElementSibling;
+    else if (key === 'Home') destination = root.firstElementChild;
+    else if (key === 'End') destination = root.lastElementChild;
+    else return;
+    event.preventDefault();
+    if (!destination) return;
+    setCurrent(root, destination);
+    destination.focus({ preventScroll: true });
+    destination.scrollIntoView?.({ block: 'nearest' });
+  }
+  for (const root of [list, lines]) {
+    root.addEventListener('keydown', moveInLog);
+    root.addEventListener('focusin', ({ target }) => {
+      const row = target.closest(rowSelector);
+      if (!row) return;
+      setCurrent(root, row);
+      if (root !== list) return;
+      cancelFollow();
+      const answer = row.classList.contains('assistant') ? row : row.nextElementSibling;
+      if (answer?.classList.contains('assistant')) {
+        index = answers().indexOf(answer);
+        renderAnswerNav();
+      }
+    });
+  }
+
+  attachments.addEventListener('keydown', event => {
+    if (!plainKey(event)) return;
+    const chip = event.target.closest('.attachment-chip');
+    if (!chip) return;
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      if (!event.repeat) chip.querySelector('[data-remove-image]').click();
+      return;
+    }
+    let adjacent;
+    if (event.key === 'ArrowLeft') adjacent = chip.previousElementSibling;
+    else if (event.key === 'ArrowRight') adjacent = chip.nextElementSibling;
+    else if (event.key === 'Home') adjacent = attachments.firstElementChild;
+    else if (event.key === 'End') adjacent = attachments.lastElementChild;
+    else return;
+    event.preventDefault();
+    adjacent?.querySelector(event.target.matches('[data-remove-image]') ? '[data-remove-image]' : 'button').focus();
+  });
+
+  let sessionId, previousGroups, readingMessage;
+  function preserveFocus(session) {
+    const sameSession = sessionId === session.id;
+    sessionId = session.id;
+    const active = document.activeElement;
+    const scope = active?.closest(rowSelector + ', #attachment > .attachment-chip, #notes-content');
+    readingMessage = sameSession && list.contains(active);
+    const chip = scope?.parentElement === attachments;
+    const file = chip && scope.querySelector('[data-remove-image]').dataset.removeImage;
+    const position = chip && Array.prototype.indexOf.call(attachments.children, scope);
+    const line = currentRows.get(lines);
+    const keepLine = sameSession && line && (scope === line || line !== lines.lastElementChild);
+    const entry = keepLine && previousGroups?.[line.dataset.transcriptIndex]?.keys[0];
+    previousGroups = session.transcriptGroups;
+    const expanded = active?.closest('details')?.open;
+    const peers = root => Array.from(root.querySelectorAll('button, summary, a[href], [tabindex], .transcript-text'))
+      .filter(el => el.localName === active.localName && el.className === active.className);
+    const action = scope && scope !== active ? peers(scope).indexOf(active) : -1;
+
+    return () => {
+      readingMessage = false;
+      // A new speech fragment can regroup earlier utterances. Follow the
+      // original utterance by key, even if its row number has changed.
+      if (!line?.isConnected || !sameSession) {
+        const row = entry ? previousGroups.findIndex(group => group.keys.includes(entry)) : -1;
+        setCurrent(lines, lines.children[row] || lines.lastElementChild);
+      }
+      if (!scope || !sameSession || (document.activeElement !== active && document.activeElement !== document.body)) return;
+      if (active.isConnected && !active.disabled && !active.closest('[hidden], [inert]')) return;
+      let replacement = scope;
+      if (chip) {
+        replacement = Array.from(attachments.children).find(item => item.querySelector('[data-remove-image]').dataset.removeImage === file)
+          || attachments.children[position] || attachments.lastElementChild;
+      } else if (scope === line) replacement = currentRows.get(lines);
+      else if (!scope.isConnected) replacement = list.lastElementChild;
+      const control = replacement && action >= 0 && peers(replacement)[action];
+      if (control && !control.disabled && !control.closest('[hidden], [popover]')) {
+        const details = control.closest('details');
+        if (details && expanded) details.open = true;
+        if (control.matches('.transcript-text')) control.tabIndex = -1;
+        control.focus({ preventScroll: true });
+      } else if (chip || !replacement) (replacement?.querySelector('button') || $('question')).focus();
+      else if (replacement.id === 'notes-content') $('session-notes-title').focus();
+      else replacement.focus({ preventScroll: true });
+      if (chip || scope === line) document.activeElement.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    };
+  }
 
   function questionFor(answer) {
     const sibling = answer?.previousElementSibling;
@@ -60,13 +200,16 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
   function cancelFollow() { needsPosition = false; }
 
   function followLatestMessage() {
+    setCurrent(list, list.lastElementChild);
+    renderAnswerNav({ latest: true });
     needsPosition = true;
     layout();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(layout);
   }
 
-  function renderAnswerNav() {
+  function renderAnswerNav({ latest = false } = {}) {
     const count = answers().length;
+    if (latest) index = count - 1;
     previous.disabled = index <= 0;
     next.disabled = index + 1 >= count;
     $('answer-count').textContent = count ? [index + 1, count].join(' / ') : '';
@@ -77,9 +220,14 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
     if (!answer?.classList.contains('assistant')) return;
     ensureChatView();
     cancelFollow();
+    setCurrent(list, answer);
+    const active = document.activeElement;
     index = answers().indexOf(answer);
-    align(questionFor(answer) || answer);
     renderAnswerNav();
+    if (list.contains(active) || ((active === previous || active === next) && active.disabled)) {
+      answer.focus({ preventScroll: true });
+    }
+    align(questionFor(answer) || answer);
     updateMessageScroll();
   }
 
@@ -94,21 +242,21 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
   function renderTurn(session) {
     const key = session.id + ':' + session.messages.length;
     const changed = currentTurn !== key;
-    if (changed) {
-      currentTurn = key;
-      index = answers().length - 1;
-    }
-    if (changed && $('chat-search').hidden) followLatestMessage();
-    else layout();
-    renderAnswerNav();
+    currentTurn = key;
+    const reading = readingMessage || list.contains(document.activeElement);
+    if (changed && !reading && $('chat-search').hidden) return followLatestMessage();
+    if (changed && !reading) setCurrent(list, list.lastElementChild);
+    layout();
+    renderAnswerNav({ latest: changed && !reading });
   }
 
   previous.onclick = () => navigateAnswer(-1);
   next.onclick = () => navigateAnswer(1);
   jump.onclick = () => {
     cancelFollow();
-    index = answers().length - 1;
-    renderAnswerNav();
+    setCurrent(list, list.lastElementChild);
+    if (document.activeElement === jump) list.lastElementChild?.focus({ preventScroll: true });
+    renderAnswerNav({ latest: true });
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     scroller.scrollTo({ behavior: reduced ? 'instant' : 'smooth', top: scroller.scrollHeight });
   };
@@ -119,5 +267,5 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
     for (const element of [list, scroller]) observer.observe(element);
   }
 
-  return { followLatestMessage, updateMessageScroll, renderAnswerNav, renderTurn, cancelFollow, navigateAnswer, showAnswer };
+  return { followLatestMessage, updateMessageScroll, renderAnswerNav, renderTurn, cancelFollow, navigateAnswer, showAnswer, preserveFocus };
 };

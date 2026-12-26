@@ -1,4 +1,12 @@
-const { desktopCapturer, screen, dialog, nativeImage } = require('electron');
+const electron = require('electron');
+const { desktopCapturer, screen, dialog, nativeImage } = electron;
+const { createCapturePicker } = require('./capture-picker.cjs');
+const { createScreenReader } = require('./screen-reader.cjs');
+const { readWindowText } = require('./window-reader.cjs');
+const { documentBytes, documentStatus, sameVersion } = require('./local-document.cjs');
+const { imageBuffer } = require('../providers/image-attachment.cjs');
+const { cropRegion, regionDisplay, findWindow } = require('./capture-target.cjs');
+const { tmpdir } = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
@@ -28,6 +36,10 @@ function createAttachments(environment, parts) {
   });
 
   const MAX_IMAGE_SIZE = 1920;
+  const capturePicker = createCapturePicker(environment, parts, electron);
+  // Only a live attachment in this chat is linked to a local document. Neither
+  // an exported chat, a retry nor a restored draft can regain file access.
+  const documentSources = new WeakMap();
 
   // Live reserves the answer slot for the entire call. Its draft is editable
   // once connected, except while a capture, import or upload owns the queue.
@@ -35,8 +47,37 @@ function createAttachments(environment, parts) {
     return attachmentsState.capturing || (answersState.requesting && parts.live.liveStatus()?.phase !== 'connected');
   }
 
+  // CoreGraphics can assign different numeric IDs after reconnecting a USB
+  // display. Keep the UUID for selection and use the live ID for desktopCapturer.
+  let displayIds = new Map();
+  function displayKey(display) {
+    return displayIds.get(String(display.id)) || String(display.id);
+  }
+
+  async function refreshDisplayIds() {
+    if (!macOS) return;
+    const pending = displayIds = new Map();
+    try {
+      const { stdout } = await runFile(captureBinary, ['--displays'], { timeout: 2000 });
+      if (displayIds !== pending) return;
+      const { displays } = JSON.parse(stdout);
+      for (const [id, uuid] of Object.entries(displays)) {
+        if (typeof uuid === 'string' && uuid) pending.set(id, 'mac:' + uuid);
+      }
+      const preferences = settingsState.preferences;
+      preferences.contextDisplays = preferences.contextDisplays.map(id => pending.get(id) || id);
+      const upgraded = pending.get(preferences.displayId);
+      if (upgraded) preferences.displayId = upgraded;
+      for (const target of [preferences.screenshotTarget, preferences.contextTarget]) {
+        if (target?.kind === 'region' && pending.has(target.displayId)) target.displayId = pending.get(target.displayId);
+      }
+    } catch {
+      // Older helpers only support numeric IDs. Never guess a missing UUID by label.
+    }
+  }
+
   function screenshotDisplay(displayId) {
-    return displayId ? screen.getAllDisplays().find(display => String(display.id) === displayId)
+    return displayId ? screen.getAllDisplays().find(display => displayKey(display) === displayId)
       : screen.getDisplayMatching(windowsState.win.getBounds());
   }
 
@@ -46,27 +87,61 @@ function createAttachments(environment, parts) {
     return { width: Math.round(width * scale), height: Math.round(height * scale) };
   }
 
-  async function displaySource(display, explicit) {
-    const options = { types: ['screen'], thumbnailSize: thumbnailSize(display.size) };
+  async function displaySource(display, explicit, region) {
+    // Keep detail in small regions of a large display. Apply the size limit
+    // to the crop, not to the entire desktop.
+    const options = { types: ['screen'], thumbnailSize: region ? display.size : thumbnailSize(display.size) };
     const available = await desktopCapturer.getSources(options);
     const target = String(display.id);
-    // Some compositors omit display ids. Never substitute another monitor for a user selection.
-    return available.find(item => item.display_id === target) || (explicit ? undefined : available[0]);
+    const match = available.find(item => item.display_id === target);
+    if (match) return match;
+    // A portal may supply only its own selection. On macOS a different
+    // display is never a substitute, even when following the panel.
+    if (macOS && available.some(item => item.display_id)) {
+      throw new Error('The selected monitor is disconnected. Choose another monitor.');
+    }
+    if (!macOS && !explicit) return available[0];
+  }
+
+  async function captureWindow(target) {
+    if (target.id) {
+      const sources = await desktopCapturer.getSources({
+        types: ['window'], thumbnailSize: { width: MAX_IMAGE_SIZE, height: MAX_IMAGE_SIZE },
+      });
+      const source = findWindow(sources, target);
+      if (source && !source.thumbnail.isEmpty()) {
+        target.name = source.name;
+        return scaleAttachment(source.thumbnail, MAX_IMAGE_SIZE);
+      }
+      if (!source) target.id = '';
+    }
+    throw new UiError('The selected window is unavailable. Choose a window again.');
   }
 
   async function captureScreen(forRequest = false) {
     if (parts.recording.capturePermissions.isChecking('screen')) throw new Error('Wait for the screen access check to finish.');
     if (forRequest ? attachmentsState.capturing : attachmentLocked()) throw new Error('Wait until screen capture or sending finishes.');
+    const session = parts.sessions.active();
     attachmentsState.capturing=true;parts.presentation.update();
     const liveCapture = parts.live.liveStatus()?.phase === 'connected';
-    let transparentStyle;
+    let transparentStyle, restoreDashboard;
     let focused=false;
     try {
       focused=windowsState.win.isFocused();
-      const displayId = wayland ? '' : settingsState.preferences.displayId;
+      // On Wayland the portal asks for a source for each capture. Leave any
+      // saved X11 window or region untouched for the next X11 session.
+      const { screenshotTarget: target, displayId } = wayland ? {} : settingsState.preferences;
       parts.windows.displayHighlight.hide();
-      const display = screenshotDisplay(displayId);
+      if (target?.kind === 'window') {
+        const image = await captureWindow(target);
+        await setScreenshot(session, image.toPNG());
+        return;
+      }
+      const currentIds = displayIds;
+      const display = target ? regionDisplay(target, screen.getAllDisplays(), displayKey) : screenshotDisplay(displayId);
+      if (target && !display) throw new UiError('The selected region is unavailable. Select a region again.');
       if (!display) throw new Error('The selected monitor is disconnected. Choose another monitor.');
+      restoreDashboard = parts.windows.hideDashboardForCapture();
       // Hiding the panel ends the microphone session. Make it transparent
       // during this capture while preserving real hide/minimize events.
       if (liveCapture) {
@@ -77,12 +152,17 @@ function createAttachments(environment, parts) {
         windowsState.win.hide();
       }
       await new Promise(r => setTimeout(r, 180));
-      const source = await displaySource(display, Boolean(displayId));
+      const source = await displaySource(display, !!target || !!displayId, target);
+      if (target && regionDisplay(target, screen.getAllDisplays(), displayKey)?.id !== display.id) {
+        throw new UiError('The selected region is unavailable. Select a region again.');
+      }
+      if (currentIds !== displayIds) throw new Error('The selected monitor is disconnected. Choose another monitor.');
       if (!source || source.thumbnail.isEmpty()) throw new Error(macOS
         ? 'Enable Artёmio under System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app.'
         : linux ? 'Could not capture this display. Check your Linux screen-sharing settings or select another display.'
           : 'Could not capture this display. Unlock your Windows session or select another monitor.');
-      await setAttachment(source.thumbnail.toPNG(), 'Screen', 'screen');
+      const image = target ? scaleAttachment(cropRegion(source.thumbnail, target), MAX_IMAGE_SIZE) : source.thumbnail;
+      await setScreenshot(session, image.toPNG());
     } catch (error) {
       const notice = audioErrorNotice(error, macOS, 'Could not capture the screen. Check screen access and try again.');
       throw withNotice(error, notice);
@@ -94,6 +174,7 @@ function createAttachments(environment, parts) {
       attachmentsState.restorePanelAfterCapture = false;
       parts.presentation.update();
       if (showPanel) parts.windows.showWindow({focus:focused});
+      restoreDashboard?.();
     }
   }
 
@@ -107,32 +188,34 @@ function createAttachments(environment, parts) {
 
   const imageDirectory = path.join(dataDir, 'images');
 
-  async function storeImage(image) {
+  async function storeImage(image, session) {
     // The preview stays in the chat. The full PNG is only read on request.
-    const file = path.join(imageDirectory, randomUUID() + '.png');
-    const thumbnail = image.resize({ width: 320 });
+    const thumbnail = scaleAttachment(image, 320);
     const preview = thumbnail.toDataURL();
     const png = image.toPNG();
+    if (session?.incognito) return { [imageBuffer]: png, preview };
+    const file = path.join(imageDirectory, randomUUID() + '.png');
     await fs.writeFile(file, png, { mode: 0o600 });
     return { path: file, preview };
   }
 
-  async function createImageAttachment(bytes, name, source, maxSize) {
+  async function createImageAttachment(session, bytes, name, source, maxSize) {
     const decoded = nativeImage.createFromBuffer(bytes);
-    const stored = await storeImage(scaleAttachment(decoded, maxSize));
+    const stored = await storeImage(scaleAttachment(decoded, maxSize), session);
     return { id: randomUUID(), ...stored, name, source };
   }
 
-  function restoreMessageImage(preview) {
+  function restoreMessageImage(preview, session) {
     const data = /^data:image\/(?:png|jpeg);base64,([A-Za-z0-9+/=]+)$/i.exec(preview);
     if (!data) throw new UiError('Could not open the saved screenshot.');
-    return createImageAttachment(Buffer.from(data[1], 'base64'), 'Screen', 'screen', MAX_IMAGE_SIZE);
+    return createImageAttachment(session, Buffer.from(data[1], 'base64'), 'Screen', 'screen', MAX_IMAGE_SIZE);
   }
 
-  async function setAttachment(bytes, name, source) {
-    const image = await createImageAttachment(bytes, name, source);
-    const session = parts.sessions.active();
-    const replaceScreens = source === 'screen' && !settingsState.preferences.multiScreenshot;
+  async function setScreenshot(session, bytes) {
+    if (lifecycleState.quitting || session !== parts.sessions.active()) return;
+    const image = await createImageAttachment(session, bytes, 'Screen', 'screen');
+    if (lifecycleState.quitting || session !== parts.sessions.active()) return deleteUnusedImage(image);
+    const replaceScreens = !settingsState.preferences.multiScreenshot;
     const kept = [];
     const discarded = [];
     for (const queued of session.attachments || []) {
@@ -214,40 +297,100 @@ function createAttachments(environment, parts) {
     }
   }
 
-  async function readAttachment(file, source, dropped) {
+  function checkDroppedFile({ size, bytes }) {
+    if (size > MAX_FILE_BYTES || bytes?.byteLength > MAX_FILE_BYTES) throw new Error('Select a file under 20 MB.');
+    if (!ArrayBuffer.isView(bytes)) throw new Error('Could not read the file. Check that it is readable and try again.');
+  }
+
+  async function readDocumentFile(file, read = extractDocument, session = parts.sessions.active()) {
+    if (file.path) return read(file.path);
+    checkDroppedFile(file);
+    // Virtual files have no native path. Only keep a safe extension for the
+    // local document reader, never a path supplied by the page.
+    const extension = extensionOf(file.name);
+    if (session?.incognito && extension !== 'pdf' && !ocrImage(extension, macOS) && !DOCUMENT_EXTENSIONS.includes(extension)) {
+      return { text: decodePlainText(file.bytes) };
+    }
+    const suffix = /^[a-z0-9]{1,12}$/.test(extension) ? '.' + extension : '';
+    const temp = path.join(session?.incognito ? tmpdir() : dataDir, randomUUID() + suffix);
+    await fs.writeFile(temp, file.bytes, { flag: 'wx', mode: 0o600 });
+    try { return await read(temp); }
+    finally { await fs.rm(temp, { force: true }); }
+  }
+
+  async function readImageText(image, file) {
+    if (file) return (await extractDocument(file)).text;
+    // Pasted images in private chats have no path. Feed OCR through stdin.
+    const reader = createScreenReader(environment);
+    try { return (await reader.read(image[imageBuffer]))?.trim(); }
+    finally { reader.close(); }
+  }
+
+  async function readAttachment(file, source, session, dropped) {
     const name = path.basename(file);
     const extension = extensionOf(file);
     try {
-      if (dropped) {
-        if (dropped.size > MAX_FILE_BYTES || dropped.bytes?.byteLength > MAX_FILE_BYTES) throw new Error('Select a file under 20 MB.');
-        if (!ArrayBuffer.isView(dropped.bytes)) throw new Error('Could not read the file. Check that it is readable and try again.');
-      }
       if (IMAGE_EXTENSIONS.includes(extension)) {
-        if (!dropped) await checkImportFile(file);
+        if (dropped) checkDroppedFile(dropped);
+        else await checkImportFile(file);
         const bytes = dropped ? Buffer.from(dropped.bytes) : await fs.readFile(file);
-        const image = await createImageAttachment(bytes, name, source, source === 'quick-reply' ? MAX_IMAGE_SIZE : undefined);
+        const image = await createImageAttachment(session, bytes, name, source, source === 'quick-reply' ? MAX_IMAGE_SIZE : undefined);
         // Photos without readable text still work as image attachments.
-        const document = await extractDocument(dropped ? image.path : file).catch(() => undefined);
-        return {...image, kind:'image', ...(document && {text:document.text})};
+        const text = await readImageText(image, dropped ? image.path : file).catch(() => undefined);
+        return {...image, kind:'image', ...(text && {text})};
       }
-      if (dropped) {
-        // A virtual file has no native path. Use only a generated file name
-        // for the local document reader, never a path supplied by the page.
-        const suffix = /^[a-z0-9]{1,12}$/.test(extension) ? '.' + extension : '';
-        const temp = path.join(dataDir, randomUUID() + suffix);
-        await fs.writeFile(temp, dropped.bytes, { flag: 'wx', mode: 0o600 });
-        try {
-          const { text } = await extractDocument(temp);
-          return {id:randomUUID(), kind:'document', name, text};
-        } finally { await fs.rm(temp, { force: true }); }
-      }
-      const { text } = await extractDocument(file);
-      return {id:randomUUID(), kind:'document', name, text};
+      const local = session && !dropped && source !== 'quick-reply'
+        ? await documentStatus(file).catch(() => undefined) : undefined;
+      const { text } = await readDocumentFile(dropped || { path: file }, extractDocument, session);
+      const item = {id:randomUUID(), kind:'document', name, text};
+      if (local) documentSources.set(item, { session, ...local });
+      return item;
     } catch (error) {
       throw new UiError('Could not attach “{name}”. {detail}', {
         name, detail: errorNotice(error, 'Could not read the file. Check that it is readable and try again.'),
       }, { cause: error });
     }
+  }
+
+  async function reviewDocuments(session) {
+    const original = session.attachments?.slice() || [];
+    const current = () => !lifecycleState.quitting && session === parts.sessions.active() &&
+      original.length === (session.attachments?.length || 0) && original.every((item, i) => session.attachments[i] === item);
+    if (!current()) return false;
+    const { ui } = parts.presentation;
+    let updated;
+    for (const [index, item] of original.entries()) {
+      const source = documentSources.get(item);
+      if (source?.session !== session) continue;
+      const status = await documentStatus(source.file).catch(() => undefined);
+      if (!current()) return false;
+      const available = status?.file === source.file;
+      if (available && sameVersion(source.info, status.info)) continue;
+      const buttons = [ui('Go back'), ui('Send attached copy')];
+      if (available) buttons.push(ui('Load new version'));
+      const { response } = await dialog.showMessageBox(parts.windows.dialogParent(), {
+        type:'question', buttons, defaultId:0, cancelId:0,
+        message:ui(available ? '“{name}” has changed since you attached it.' : 'The original file for “{name}” is unavailable.', {name:item.name}),
+      });
+      if (!current()) return false;
+      if (response === 1) continue;
+      if (response !== 2 || !available) return false;
+      try {
+        const bytes = await documentBytes(source.file, status.info);
+        if (!current()) return false;
+        if (!bytes) throw new Error('Could not read the file. Check that it is readable and try again.');
+        const { text } = await readDocumentFile({ name:item.name, bytes }, undefined, { incognito:true });
+        if (!current()) return false;
+        // Keep the queued original until the reviewed request actually sends.
+        updated ||= original.slice();
+        updated[index] = { ...item, text };
+      } catch (error) {
+        throw new UiError('Could not attach “{name}”. {detail}', {
+          name:item.name, detail:errorNotice(error, 'Could not read the file. Check that it is readable and try again.'),
+        });
+      }
+    }
+    if (updated) return { attachments:updated, updated:true };
   }
 
   async function attachFilesToChat(files) {
@@ -265,9 +408,9 @@ function createAttachments(environment, parts) {
       parts.presentation.update();
       const failures = [];
       for (const file of files) {
-        if (lifecycleState.quitting) break;
+        if (lifecycleState.quitting || session !== parts.sessions.active()) return false;
         try {
-          const attachment = await readAttachment(file.path || file.name, 'file', file.path ? undefined : file);
+          const attachment = await readAttachment(file.path || file.name, 'file', session, file.path ? undefined : file);
           if (lifecycleState.quitting || session !== parts.sessions.active()) {
             if (attachment.path) await deleteUnusedImage(attachment);
             return false;
@@ -367,7 +510,7 @@ function createAttachments(environment, parts) {
           name: path.basename(file), detail: textMessage('Could not read the file. Check that it is readable and try again.'),
         });
       }
-      const attachment = await readAttachment(file, 'file-mention');
+      const attachment = await readAttachment(file, 'file-mention', session);
       if (lifecycleState.quitting || session.id !== sessionsState.activeId) {
         if (attachment.path) await deleteUnusedImage(attachment);
         return false;
@@ -418,12 +561,16 @@ function createAttachments(environment, parts) {
   }
 
   const actions = {
+    ...capturePicker.actions,
     'add-quick-reply-files': async (payload) => { await editQuickReplyFiles(payload); return parts.presentation.snapshot(); },
     'remove-quick-reply-file': async (payload) => { await editQuickReplyFiles(payload?.index, payload?.id ?? null); return parts.presentation.snapshot(); },
     'screen': async () => { await captureScreen(); return parts.presentation.snapshot(); },
     'image-preview': async (payload) => {
       if(typeof payload!=='string' || !payload) return null;
+      const moment = parts.screenContext.preview(payload);
+      if (moment) return moment;
       const image=parts.sessions.sessionImages(parts.sessions.active()).find(item=>item.id===payload);
+      if (image?.[imageBuffer]) return `data:image/png;base64,${image[imageBuffer].toString('base64')}`;
       if(!image?.path || path.dirname(image.path) !== imageDirectory) return null;
       const bytes=await fs.readFile(image.path).catch(()=>null);
       return bytes ? `data:image/png;base64,${bytes.toString('base64')}` : null;
@@ -441,8 +588,10 @@ function createAttachments(environment, parts) {
   };
 
   return {
-    captureScreen, fileSearchDirectory, extractDocument, deleteUnusedImage, imagesForRequest, restoreMessageImage,
-    screenshotDisplay, clearFileMentionSearch, startFileMentionSearch, attachFilesToChat, actions,
+    cancelCapturePicker: capturePicker.cancel,
+    readWindowText: (target, options) => readWindowText(environment, target, options),
+    captureScreen, fileSearchDirectory, checkImportFile, extractDocument, readDocumentFile, reviewDocuments, deleteUnusedImage, imagesForRequest, restoreMessageImage,
+    screenshotDisplay, displayKey, refreshDisplayIds, clearFileMentionSearch, startFileMentionSearch, attachFilesToChat, actions,
   };
 }
 

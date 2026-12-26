@@ -1,10 +1,11 @@
-const { Menu, Tray, nativeImage } = require('electron');
+const { app, Menu, Tray, nativeImage } = require('electron');
 const path = require('node:path');
 const { APP_NAME } = require('../shared/branding.cjs');
 const { providerName, findProvider, isDirectProvider } = require('../providers/catalog.cjs');
 const { linkedChatProvider, chatProvider } = require('../providers/chat-routing.cjs');
 const { modeName, sessionTitle, formatShortcut, reasoningEffortLabel } = require('../shared/i18n.js');
 const { UiError } = require('../shared/errors.cjs');
+const { desktopActions, windowsTasks } = require('./desktop-actions.cjs');
 
 const RECENT_CHAT_LIMIT = 8;
 
@@ -18,17 +19,22 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
   let initialized = false;
   let tray;
 
+  const aboutItem = () => ({ label: parts.presentation.ui('About {app}', { app: APP_NAME }), click: showAbout });
+  const quitItem = () => ({ role: 'quit', label: parts.presentation.ui('Quit Artёmio') });
+
   function updateApplicationMenu() {
+    if (windows && app?.isPackaged) app.setUserTasks(windowsTasks(process.execPath, parts.presentation.ui));
     const command=(role,label)=>({role,label:parts.presentation.ui(label)});
     Menu?.setApplicationMenu(Menu.buildFromTemplate([
       {label:APP_NAME,submenu:[
-        {label:parts.presentation.ui('About {app}', {app:APP_NAME}),click:showAbout},
+        aboutItem(),
         {type:'separator'},
         {label:parts.presentation.ui('Dashboard…'),accelerator:'CmdOrCtrl+,',click:()=>openDashboard()},
         {label:parts.presentation.ui('Materials'),click:()=>openDashboard('materials')},
         {label:parts.presentation.ui('Show / hide Artёmio'),accelerator:settingsState.preferences.shortcuts.visibility || undefined,registerAccelerator:false,click:toggleWindow},
         {label:parts.presentation.ui('New chat'),accelerator:'CmdOrCtrl+N',click:()=>parts.actions.action('new').catch(e=>parts.presentation.report(e))},
-        {type:'separator'},command('quit','Quit Artёmio'),
+        {label:parts.presentation.ui('New incognito chat'),click:()=>parts.actions.action('start', { incognito: true }).catch(e=>parts.presentation.report(e))},
+        {type:'separator'},quitItem(),
       ]},
       {role:'editMenu',label:parts.presentation.ui('Edit menu'),submenu:[
         command('undo','Undo'),command('redo','Redo'),{type:'separator'},
@@ -48,6 +54,12 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
   function updateTray() {
     if (!initialized) return;
     const { preferences } = settingsState;
+    if (macOS && app?.dock) {
+      const actions = preferences.contentProtection ? [] : desktopActions.map(({ page, label }) => ({
+        label: parts.presentation.ui(label), click: () => openDashboard(page),
+      }));
+      app.dock.setMenu(Menu.buildFromTemplate(actions));
+    }
     if (macOS && preferences.contentProtection) {
       destroyTray();
       return;
@@ -68,14 +80,18 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
     }
     const commands = [
       ['Open Dashboard', () => openDashboard()],
+      ['Open widget', () => dispatch('start', { mini: true })],
       ['Show / hide Artёmio', toggleWindow],
       ['Type a question…', () => dispatch('type-question')],
     ];
     const items = commands.map(([caption, click]) => ({ label: ui(caption), click }));
+    if (preferences.contextTarget || preferences.contextDisplays?.length) items.push({
+      label: ui('Stop screen context'), click: () => dispatch('widget-preferences', { contextDisplays: [] }),
+    });
     items.push({ type: 'separator' }, checkbox('contentProtection', 'Privacy mode'));
     const focus = checkbox('noFocusWhenPrivate', 'Keep focus in other apps');
     focus.enabled = preferences.contentProtection;
-    items.push(focus, { type: 'separator' }, { role: 'quit', label: ui('Quit Artёmio') });
+    items.push(focus, { type: 'separator' }, quitItem());
     tray.setContextMenu(Menu.buildFromTemplate(items));
   }
 
@@ -132,6 +148,17 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
   }
 
   const actions = {
+    'dashboard-menu': async anchor => {
+      if (!Number.isFinite(anchor?.x) || !Number.isFinite(anchor?.y)) return;
+      const { dashboard } = windowsState;
+      // Menu.popup uses window-relative points. macOS draws the menu slightly above its anchor.
+      const zoom = dashboard.webContents.getZoomFactor();
+      Menu.buildFromTemplate([aboutItem(), { type: 'separator' }, quitItem()]).popup({
+        window: dashboard,
+        x: Math.round(anchor.x * zoom),
+        y: Math.ceil(anchor.y * zoom) + 8,
+      });
+    },
     'choose-reply-pace': async () => {
       const { ui, report } = parts.presentation;
       const restart = parts.answers.briefRestartAction();
@@ -152,10 +179,13 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
       ]);
     },
     'more': async () => {
+      const session = parts.sessions.active();
       const navigate=view=>windowsState.win.webContents.send('navigate',view);
+      const paletteLabel = [parts.presentation.ui('Command palette'), formatShortcut(settingsState.preferences.shortcuts.commandPalette, { windows, linux })].filter(Boolean).join(' · ');
       const findLabel = [parts.presentation.ui('Find in chat'), formatShortcut(settingsState.preferences.shortcuts.findChat, { windows, linux })].filter(Boolean).join(' · ');
       return popup([
         ...(settingsState.preferences.contentProtection && settingsState.preferences.noFocusWhenPrivate?[{label:parts.presentation.ui('Type a question…'),click:()=>parts.actions.action('type-question').catch(e=>parts.presentation.report(e))},{type:'separator'}]:[]),
+        {label:paletteLabel,click:()=>windowsState.win.webContents.send('command','command-palette')},
         {label:parts.presentation.ui('Quick Assist · send screen and speech'),enabled:providersState.connected && !answersState.busy && !answersState.requesting && !recordingState.audioBusy,click:()=>windowsState.win.webContents.send('command','screen-transcript')},
         {label:parts.presentation.ui('Transcript'),click:()=>navigate('transcript')},
         {label:parts.presentation.ui('Notes'),click:()=>navigate('notes')},
@@ -163,6 +193,11 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
         {type:'separator'},
         {label:findLabel,click:()=>windowsState.win.webContents.send('command','find-chat')},
         {label:parts.presentation.ui('New chat'),enabled:!answersState.busy && !answersState.requesting && !recordingState.audioBusy,click:()=>void parts.actions.action('new').catch(e=>parts.presentation.report(e))},
+        {
+          label: parts.presentation.ui(session?.incognito ? 'Close incognito chat' : 'New incognito chat'),
+          enabled: !parts.sessions.sessionSwitchLocked({ allowPendingAudio: session?.incognito }),
+          click: () => parts.actions.action(session?.incognito ? 'close-chat' : 'new-incognito', session?.id).catch(parts.presentation.report),
+        },
         recentChatsMenu(),
         ...(providersState.selectedProvider === 'codex' ? [{
           label: parts.presentation.ui('Project folders…'),

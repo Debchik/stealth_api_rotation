@@ -98,6 +98,7 @@ function createCodexFiles(parts, { dialog, BrowserWindow }) {
     const result = Promise.withResolvers();
     const cancel = () => result.resolve(false);
     try {
+      parts.windows.bindDialogTheme(window);
       if (contentProtection) window.setContentProtection(true);
       signal.addEventListener('abort', cancel, { once: true });
       window.once('closed', cancel);

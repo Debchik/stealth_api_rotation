@@ -22,10 +22,11 @@ function dashboard() {
   };
   const context = vm.createContext({
     window, document, console, setTimeout, clearTimeout,
+    ArtemioThemes: require('../src/shared/themes.js'),
     ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
     ArtemioI18n: require('../src/shared/i18n.js'),
   });
-  const scripts = ['../shared/controls', '../shared/file-icon-theme', '../shared/file-icons', 'transfer-view', 'history-view', 'mode-editor', 'materials-view', 'provider-chat-picker', 'dashboard'];
+  const scripts = ['../shared/appearance', '../shared/controls', '../shared/autosave', '../shared/capture-sources', '../shared/keyboard', '../shared/command-palette', '../shared/connection-info', '../shared/file-icon-theme', '../shared/file-icons', 'theme-editor', 'theme-transfer', 'appearance-view', 'transfer-view', 'history-view', 'mode-editor', 'materials-view', 'provider-chat-picker', 'navigation', 'dashboard'];
   for (const script of scripts) {
     const filename = require.resolve('../src/renderer/dashboard/' + script + '.js');
     new vm.Script(fs.readFileSync(filename, 'utf8'), { filename }).runInContext(context);
@@ -49,6 +50,36 @@ function last({ actions }) {
   // Serialize the payload as the IPC boundary would, dropping undefined fields.
   return JSON.parse(JSON.stringify(actions.at(-1)));
 }
+
+test('dashboard recovery returns to the selected settings section and reading position', () => {
+  const d = dashboard();
+  d.render(d.fixture());
+  const saved = [];
+  d.window.artemio.saveWorkspace = view => saved.push(view);
+  d.navigate('appearance');
+  assert.equal(saved.at(-1).page, 'appearance');
+  d.navigate('history');
+  d.navigate({ workspace: { page: 'shortcuts', top: 567 } });
+  assert.equal(d.document.getElementById('page-settings').hidden, false);
+  assert.equal(d.document.querySelector('[data-settings][aria-current]').dataset.settings, 'shortcuts');
+  assert.equal(d.document.querySelector('main').scrollTop, 567);
+});
+
+test('the dashboard menu uses the current button bounds during setup and regular use', async () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  const menu = d.document.getElementById('dashboard-menu');
+  for (const permissionsOnboarding of [true, false]) {
+    d.render({ ...s, permissionsOnboarding });
+    assert.equal(menu.getAttribute('aria-haspopup'), 'menu');
+    assert.equal(menu.getAttribute('aria-label'), 'Меню Artёmio');
+    const left = permissionsOnboarding ? 716 : 876.5;
+    menu.getBoundingClientRect = () => ({ left, bottom: 37, top: 5, right: left + 32 });
+    await menu.onclick();
+    assert.deepEqual(last(d), { name: 'dashboard-menu', value: { x: left + 16, y: 37 } });
+  }
+});
 
 test('shortcut settings and dashboard help display the current platform keys', () => {
  const d = dashboard();
@@ -104,16 +135,146 @@ test('direct API settings accept a model ID and key without exposing external ch
   assert.ok(Array.from($('provider').options).some(option => option.value === 'anthropic'));
 
   $('api-model-id').value = 'vision';
+  $('api-model-id').oninput();
   $('api-key').value = 'fixture-key';
+  $('api-key').oninput();
   d.render(s);
   assert.equal($('api-model-id').value, 'vision');
-  await $('api-connection-form').onsubmit({ preventDefault() {} });
-  assert.deepEqual(last(d), { name: 'configure-api', value: {
+  await vm.runInContext('autosave.flush()', d.context);
+  assert.deepEqual(last(d), { name: 'save-api-settings', value: {
     provider: 'custom', baseURL: 'http://localhost:8000/v1', apiKey: 'fixture-key', manualModel: 'vision',
   } });
   assert.equal($('api-key').value, '');
+  await $('api-connection-form').onsubmit({ preventDefault() {} });
+  assert.deepEqual(last(d), { name: 'configure-api', value: { provider: 'custom' } });
   await $('remove-api-key').onclick();
   assert.deepEqual(last(d), { name: 'configure-api', value: { provider: 'custom', removeKey: true } });
+});
+
+test('editing API fields writes the draft after an idle pause without connecting', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const apiConnection = { baseURL: 'https://active.example/v1', manualModel: 'old' };
+  d.render({ ...d.fixture(), selectedProvider: 'custom', apiConnection });
+  $('api-model-id').value = 'partial';
+  $('api-model-id').oninput();
+  t.mock.timers.tick(100);
+  $('api-model-id').value = 'final';
+  $('api-model-id').oninput();
+  assert.equal(d.actions.length, 0);
+  t.mock.timers.tick(1000);
+  await new Promise(setImmediate);
+  assert.equal(d.actions.length, 1);
+  assert.equal(last(d).name, 'save-api-settings');
+  assert.equal(last(d).value.manualModel, 'final');
+});
+
+test('API edits survive snapshots and cannot carry a typed key to a new address', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const draft = { baseURL: 'https://draft.example/v1', manualModel: 'staged', hasKey: true };
+  const apiConnection = { baseURL: 'https://active.example/v1', manualModel: 'active', draft };
+  const s = { ...d.fixture(), selectedProvider: 'custom', apiConnection };
+  d.render(s);
+  assert.equal($('api-base-url').value, draft.baseURL);
+  assert.equal($('api-model-id').value, draft.manualModel);
+  assert.equal($('api-key').value, '');
+  assert.equal($('start-api-address').textContent, apiConnection.baseURL);
+  $('api-key').value = 'private';
+  $('api-key').oninput();
+  $('api-base-url').value = 'https://other.example/v1';
+  $('api-base-url').oninput();
+  assert.equal($('api-key').value, '');
+  d.render({ ...s, apiConnection: { ...apiConnection, draft: { ...draft, manualModel: 'older' } } });
+  assert.equal($('api-base-url').value, 'https://other.example/v1');
+  assert.equal($('api-model-id').value, draft.manualModel);
+  d.render({ ...s, selectedProvider: 'anthropic', apiConnection: { baseURL: 'https://api.anthropic.com/v1' } });
+  await vm.runInContext('autosave.flush()', d.context);
+  assert.deepEqual(last(d), { name: 'save-api-settings', value: {
+    provider: 'custom', baseURL: 'https://other.example/v1', manualModel: 'staged', apiKey: '',
+  } });
+  assert.equal($('api-base-url').value, 'https://api.anthropic.com/v1');
+});
+
+test('Connect waits for the latest API edit and does not connect on a rejected save', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  d.render({ ...d.fixture(), selectedProvider: 'custom', apiConnection: { baseURL: 'https://example.test/v1' } });
+  const calls = [];
+  d.window.artemio.action = async (name, value) => {
+    calls.push(name);
+    if (name === 'save-api-settings') return { ok: value.manualModel === 'valid' };
+    return { ok: true };
+  };
+  const connect = () => $('api-connection-form').onsubmit({ preventDefault() {} });
+  $('api-model-id').value = 'bad';
+  $('api-model-id').oninput();
+  await connect();
+  assert.deepEqual(calls, ['save-api-settings']);
+  $('api-model-id').value = 'valid';
+  $('api-model-id').oninput();
+  await connect();
+  assert.deepEqual(calls, ['save-api-settings', 'save-api-settings', 'configure-api']);
+});
+
+test('a declined API warning stays local and discarding the failed change clears the secret', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const apiConnection = { baseURL: 'https://active.example/v1', manualModel: 'old' };
+  d.render({ ...d.fixture(), selectedProvider: 'custom', apiConnection });
+  let attempts = 0;
+  d.window.artemio.action = async name => {
+    assert.equal(name, 'save-api-settings');
+    attempts++;
+    return { ok: true, value: null };
+  };
+  $('api-base-url').value = 'http://192.168.10.3:8000/v1';
+  $('api-base-url').oninput();
+  $('api-key').value = 'private';
+  $('api-key').oninput();
+  assert.equal(await vm.runInContext('autosave.flush()', d.context), false);
+  assert.equal($('api-discard').hidden, false);
+  assert.equal($('api-edit-error').hidden, false);
+  choose($('provider'), 'anthropic', true);
+  await $('provider').onchange();
+  assert.equal($('provider').value, 'custom');
+  assert.equal(attempts, 1);
+  $('api-discard').onclick();
+  assert.equal($('api-key').value, '');
+  assert.equal($('api-base-url').value, apiConnection.baseURL);
+  assert.equal($('api-edit-error').hidden, true);
+  assert.equal(await vm.runInContext('autosave.flush()', d.context), true);
+  assert.equal(attempts, 1);
+});
+
+test('API edits arriving during an in-flight save supersede its error without losing input', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const apiConnection = { baseURL: 'https://active.example/v1', manualModel: 'old' };
+  d.render({ ...d.fixture(), selectedProvider: 'custom', apiConnection });
+  const first = Promise.withResolvers();
+  const began = Promise.withResolvers();
+  const saved = [];
+  d.window.artemio.action = async (name, value) => {
+    saved.push(value.manualModel);
+    if (saved.length === 1) {
+      began.resolve();
+      return first.promise;
+    }
+    return { ok: true, value: { ...apiConnection, draft: { ...apiConnection, manualModel: value.manualModel } } };
+  };
+  $('api-model-id').value = 'incomplete';
+  $('api-model-id').oninput();
+  const writing = vm.runInContext('autosave.flush()', d.context);
+  await began.promise;
+  $('api-model-id').value = 'final';
+  $('api-model-id').oninput();
+  first.resolve({ ok: false, error: 'old error' });
+  assert.equal(await writing, true);
+  assert.deepEqual(saved, ['incomplete', 'final']);
+  assert.equal($('api-model-id').value, 'final');
+  assert.equal($('api-edit-error').hidden, true);
 });
 
 test('continue project chat with a direct provider opens matching local conversations', async () => {
@@ -372,6 +533,38 @@ function materialsView(contextItems = []) {
   return { view, state, byId, render };
 }
 
+test('Quick Look controls follow the original file availability, platform and privacy setting', async () => {
+  const { view, state, render, byId } = materialsView([
+    { id: 'a', name: 'CV.pdf', kind: 'file', path: '/CV.pdf', chars: 100 },
+    { id: 'b', name: 'Draft', kind: 'text', chars: 12 },
+    { id: 'c', name: 'Old', kind: 'file', path: '/Old', missing: true, chars: 40 },
+  ]);
+  state.knowledgeDocuments = [
+    { id: 'd', name: 'doc.txt', folderPath: 'Notes', linked: true, chars: 42 },
+    { id: 'e', name: 'Local copy', linked: true, unavailable: true, chars: 12 },
+    { id: 'f', name: 'Imported copy', chars: 58 },
+  ];
+  render();
+  const previews = () => view.document.querySelectorAll('.preview-file');
+  assert.equal(previews().length, 2);
+  const cv = byId('context-list').querySelector('.preview-file');
+  assert.match(cv.getAttribute('aria-label'), /CV\.pdf/);
+  await cv.onclick();
+  assert.deepEqual(last(view), { name: 'preview-material', value: { kind: 'context', id: 'a', profileId: 'global' } });
+  const note = byId('knowledge-list').querySelector('.preview-file');
+  assert.match(note.title, /Notes\/doc\.txt/);
+  await note.onclick();
+  assert.deepEqual(last(view), { name: 'preview-material', value: { kind: 'knowledge', id: 'd', profileId: 'global' } });
+  state.preferences.contentProtection = true;
+  render();
+  assert.equal(previews().length, 0);
+  state.preferences.contentProtection = false;
+  render();
+  assert.equal(previews().length, 2);
+  view.render({ ...state, linux: true });
+  assert.equal(previews().length, 0);
+});
+
 test('Home lists context with checkboxes and starts or continues Artёmio', async () => {
   const { view, state, render, byId } = materialsView([
     { kind: 'file', path: '/cv.pdf', name: 'resume.pdf', enabled: true, id: 'cv', chars: 4200 },
@@ -435,21 +628,113 @@ test('The context editor handles both creation and revision of pasted text', asy
     { name: 'Projects', id: 'notes', chars: 10, enabled: true, kind: 'text' },
   ]);
   const editor = byId('text-editor');
-  const save = byId('text-save');
+  const flush = () => vm.runInContext('autosave.flush()', view.context);
   const item = { text: 'Low-latency C++', name: 'Exegy posting', profileId: 'global' };
   await byId('add-text').onclick();
   assert.equal(editor.hidden, false);
   byId('text-name').value = item.name;
   byId('text-body').value = item.text;
-  await save.onclick();
+  byId('text-body').oninput();
+  await flush();
   assert.deepEqual(last(view), { value: item, name: 'add-context-text' });
+  assert.equal(editor.hidden, false);
+  await editor.onsubmit({ preventDefault() {} });
   assert.equal(editor.hidden, true);
   const target = view.document.querySelector('[data-edit="notes"]');
   await byId('context-list').onclick({ target });
   assert.equal(byId('text-body').value, 'Saved text');
-  await save.onclick();
+  byId('text-body').value = 'Revised text';
+  byId('text-body').oninput();
+  await flush();
   const update = view.actions.at(-1);
   assert.deepEqual([update.name, update.value.id], ['update-context', 'notes']);
+});
+
+test('material editors reuse the assigned ID when typing continues during the first write', async () => {
+  for (const [button, field, create, update, createdId] of [
+    ['add-text', 'text-body', 'add-context-text', 'update-context', 'createdContextId'],
+    ['add-memory', 'profile-memory-body', 'save-memory', 'save-memory', 'createdMemoryId'],
+    ['new-material-profile', 'material-profile-name', 'save-material-profile', 'save-material-profile', 'createdMaterialProfileId'],
+  ]) {
+    const { view, state, byId, render } = materialsView();
+    const gate = Promise.withResolvers();
+    const writes = [];
+    view.window.artemio.action = async (command, value) => {
+      writes.push([command, value.id, value.text ?? value.name]);
+      if (writes.length === 1) await gate.promise;
+      return { ok: true, value: { ...state, [createdId]: 'new' } };
+    };
+    await byId(button).onclick();
+    const input = byId(field);
+    input.value = 'First';
+    input.oninput();
+    const finished = vm.runInContext('autosave.flush()', view.context);
+    await new Promise(setImmediate);
+    input.value = 'First draft';
+    input.oninput();
+    render();
+    gate.resolve();
+    assert.equal(await finished, true);
+    assert.deepEqual(writes, [[create, undefined, 'First'], [update, 'new', 'First draft']]);
+    assert.equal(input.value, 'First draft');
+  }
+});
+
+test('dictionary autosave keeps a failing draft with its profile and clearing a rule persists', async () => {
+  const { view, state, render, byId } = materialsView();
+  state.materialProfiles.push({ id: 'course', name: 'Course', vocabulary: 'foo = Foo' });
+  render();
+  const field = byId('vocabulary-source'), select = byId('materials-select');
+  const flush = () => vm.runInContext('autosave.flush()', view.context);
+  const writes = [];
+  view.window.artemio.action = async (command, { profileId, source }) => {
+    writes.push([command, profileId, source]);
+    if (source === 'invalid') return { ok: false, error: 'Invalid rule' };
+    state.materialProfiles.find(item => item.id === profileId).vocabulary = source;
+    return { ok: true, value: state };
+  };
+  choose(select, 'course');
+  await select.onchange();
+  assert.equal(field.value, 'foo = Foo');
+  field.value = 'invalid';
+  field.oninput();
+  assert.equal(await flush(), false);
+  assert.equal(byId('vocabulary-status').textContent, 'Invalid rule');
+  assert.equal(byId('vocabulary-reset').hidden, false);
+  choose(select, 'global');
+  await select.onchange();
+  assert.equal(field.value, '');
+  choose(select, 'course');
+  await select.onchange();
+  assert.equal(field.value, 'invalid');
+  field.value = '';
+  field.oninput();
+  assert.equal(await flush(), true);
+  assert.equal(byId('vocabulary-status').textContent, '');
+  assert.equal(byId('vocabulary-reset').hidden, true);
+  assert.ok(writes.every(([command, id]) => command === 'save-vocabulary' && id === 'course'));
+  assert.equal(writes.at(-1)[2], '');
+});
+
+test('switching a materials profile flushes pending text and retains invalid edits for correction', async () => {
+  const { view, state, render, byId } = materialsView();
+  state.materialProfiles.push({ id: 'course', name: 'Course' });
+  render();
+  const editor = byId('text-editor'), select = byId('materials-select');
+  await byId('add-text').onclick();
+  byId('text-name').value = 'Notes';
+  byId('text-name').oninput();
+  choose(select, 'course');
+  await select.onchange();
+  assert.equal(editor.hidden, false);
+  assert.equal(byId('text-discard').hidden, false);
+  assert.equal(view.actions.length, 0);
+  byId('text-body').value = 'First draft';
+  byId('text-body').oninput();
+  choose(select, 'course');
+  await select.onchange();
+  assert.equal(editor.hidden, true);
+  assert.deepEqual(last(view), { name: 'add-context-text', value: { profileId: 'global', name: 'Notes', text: 'First draft' } });
 });
 
 test('Materials creates, renames and deletes a profile independently of the chat selection', async () => {
@@ -466,7 +751,8 @@ test('Materials creates, renames and deletes a profile independently of the chat
   assert.ok(d.document.querySelector('#page-materials #knowledge-list'));
   $('new-material-profile').click();
   $('material-profile-name').value = 'Interview';
-  await $('material-profile-editor').onsubmit({ preventDefault() {} });
+  $('material-profile-name').oninput();
+  await vm.runInContext('autosave.flush()', d.context);
   const profile = d.fixture().materialProfiles.find(item => item.name === 'Interview');
   assert.equal($('materials-select').querySelector(`[value="${profile.id}"]`).textContent, 'Interview');
   assert.equal(d.fixture().materialProfileId, 'global');
@@ -475,7 +761,8 @@ test('Materials creates, renames and deletes a profile independently of the chat
   $('add-text').click();
   $('text-name').value = 'Résumé';
   $('text-body').value = 'My interview background';
-  await $('text-save').onclick();
+  $('text-body').oninput();
+  await vm.runInContext('autosave.flush()', d.context);
   d.render(d.fixture());
   assert.match($('context-list').textContent, /Résumé/);
   assert.match($('start-context').textContent, /Global note/);
@@ -483,7 +770,8 @@ test('Materials creates, renames and deletes a profile independently of the chat
 
   $('rename-material-profile').click();
   $('material-profile-name').value = 'Technical interview';
-  await $('material-profile-editor').onsubmit({ preventDefault() {} });
+  $('material-profile-name').oninput();
+  await vm.runInContext('autosave.flush()', d.context);
   assert.equal($('materials-select').querySelector(`[value="${profile.id}"]`).textContent, 'Technical interview');
 
   assert.equal($('delete-material-profile').hidden, false);
@@ -620,6 +908,7 @@ test('quick reply attachments have per-reply controls and preserve unsaved promp
  const fields = d.document.getElementById('quick-reply-fields');
  const row = fields.children[1];
  row.querySelector('input').value = 'Несохранённый запрос';
+ fields.oninput();
  const add = row.querySelector('[data-quick-reply-add]');
  assert.equal(add.textContent, 'Прикрепить…');
  assert.equal(add.getAttribute('aria-label'), 'Прикрепить файлы к быстрому ответу 2');
@@ -760,6 +1049,7 @@ test('restoring a built-in mode replaces saved edits and the editor draft', asyn
   assert.equal(reset.hidden, false);
   assert.equal(reset.textContent, 'Восстановить по умолчанию');
   $('mode-instructions').value = 'Unsaved instructions';
+  $('mode-instructions').oninput();
   d.window.confirm = message => {
     assert.match(message, /Моё собеседование/);
     return false;
@@ -781,7 +1071,50 @@ test('restoring a built-in mode replaces saved edits and the editor draft', asyn
   assert.deepEqual(d.fixture().modes.find(mode => mode.id === 'coding'), defaultMode);
 });
 
-test('a mode draft can be previewed, duplicated, edited and made active from the Dashboard', async () => {
+test('switching modes waits for newer text entered during autosave and preserves a failed edit', async () => {
+  const d = dashboard();
+  const input = d.document.getElementById('mode-instructions');
+  const select = d.document.getElementById('mode-select');
+  const initial = d.fixture();
+  const coding = initial.modes.find(mode => mode.id === 'coding');
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const edits = [];
+  d.render(initial);
+  d.window.artemio.action = async (name, value) => {
+    edits.push({ ...value });
+    if (edits.length === 1) {
+      started.resolve();
+      await resume.promise;
+    }
+    if (edits.length === 2) return { ok: false };
+    return { ok: true, value: await d.h.run(`action('${name}', ${JSON.stringify(value)})`) };
+  };
+  input.value = 'First';
+  input.oninput();
+  const saving = vm.runInContext('autosave.flush()', d.context);
+  await started.promise;
+  input.value = 'First and second';
+  input.oninput();
+  d.render(initial);
+  choose(select, 'coding', true);
+  const switching = select.onchange();
+  resume.resolve();
+  await switching;
+  assert.equal(await saving, false);
+  assert.equal(input.value, 'First and second');
+  assert.equal(select.value, initial.modeId);
+  assert.deepEqual(edits, [
+    { id: initial.modeId, instructions: 'First' },
+    { id: initial.modeId, instructions: 'First and second' },
+  ]);
+  select.value = 'coding';
+  await select.onchange();
+  assert.equal(input.value, coding.instructions);
+  assert.equal(d.fixture().modes.find(mode => mode.id === initial.modeId).instructions, 'First and second');
+  assert.deepEqual(d.fixture().modes.find(mode => mode.id === 'coding'), coding);
+});
+
+test('mode edits autosave before duplication and activation without a manual save', async () => {
   const d = dashboard();
   const $ = id => d.document.getElementById(id);
   let preview;
@@ -797,7 +1130,9 @@ test('a mode draft can be previewed, duplicated, edited and made active from the
   d.render(initial);
   d.document.querySelector('[data-page="modes"]').click();
   $('mode-instructions').value = 'Draft instructions';
+  $('mode-instructions').oninput();
   $('mode-notes-template').value = 'Custom notes format';
+  $('mode-notes-template').oninput();
   $('mode-preview').open = true;
   $('mode-preview').ontoggle();
   const prompt = await previewed;
@@ -810,9 +1145,11 @@ test('a mode draft can be previewed, duplicated, edited and made active from the
   assert.equal($('mode-instructions').value, 'Draft instructions');
   assert.equal($('mode-notes-template').value, 'Custom notes format');
   assert.equal(d.fixture().modeId, 'general');
-  assert.deepEqual(d.fixture().modes.find(m => m.id === 'general'), original);
+  assert.deepEqual(d.fixture().modes.find(m => m.id === 'general'), {
+    ...original, instructions: 'Draft instructions', notesTemplate: 'Custom notes format',
+  });
   $('mode-name').value = 'My mode';
-  await $('save-mode').onclick();
+  $('mode-name').oninput();
   await $('activate-mode').onclick();
   assert.equal(d.fixture().modeId, d.fixture().session.modeId);
   assert.equal(d.fixture().modes.find(m => m.id === d.fixture().modeId).name, 'My mode');
@@ -893,6 +1230,23 @@ test('the warning accounts for retained history and requires an explicit overrid
  assert.deepEqual(Array.from(confirmation.buttons), ['Go back', 'Send anyway']);
  assert.equal(confirmation.defaultId, 0);
  assert.equal(h.calls.length, 1);
+});
+
+test('Home opens Mini with the current conversation and keeps the full and new chat actions separate', async () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  s.session.messages.push({ role: 'user', text: 'Previous question' });
+  d.render(s);
+  const mini = d.document.getElementById('start-mini');
+  assert.equal(mini.textContent.trim(), 'Виджет');
+  assert.equal(mini.getAttribute('aria-label'), 'Открыть виджет');
+  await mini.onclick();
+  assert.deepEqual(last(d), { name: 'start', value: { mini: true } });
+  await d.document.getElementById('start').onclick();
+  assert.deepEqual(last(d), { name: 'start' });
+  await d.document.getElementById('start-new').onclick();
+  assert.deepEqual(last(d), { name: 'start', value: { newChat: true } });
 });
 
 test('Starting a session and returning home alternate the visible window', async () => {
@@ -984,6 +1338,11 @@ test('The notes template stays out of normal instructions along with inactive re
   for (const [language, heading, response] of [
     ['Interface', 'Краткое резюме', 'Russian'],
     ['English', 'Summary', 'English'],
+    ['Spanish', 'Resumen', 'Spanish'],
+    ['French', 'Résumé', 'French'],
+    ['German', 'Zusammenfassung', 'German'],
+    ['Italian', 'Riepilogo', 'Italian'],
+    ['Portuguese', 'Resumo', 'Portuguese'],
   ]) {
     const preferences = { language, uiLocale: 'ru' };
     const result = api.buildRequest({ kind: 'notes', session: { transcript: [] }, preferences, mode });
@@ -1072,7 +1431,8 @@ test('theme can be changed independently of the answer in progress', async () =>
   d.render(snapshot);
   const select = d.document.getElementById('theme');
   assert.equal(select.disabled, false);
-  assert.deepEqual([...select.options].map(option => option.textContent), ['Как в системе', 'Светлая', 'Тёмная']);
+  assert.deepEqual([...select.options].slice(0, 3).map(option => option.textContent), ['Как в системе', 'Светлая', 'Тёмная']);
+  assert.deepEqual([...select.options].map(option => option.value), require('../src/shared/themes.js').THEMES);
   choose(select, 'light');
   await select.onchange();
   assert.deepEqual(last(d), { name: 'theme', value: 'light' });
@@ -1086,6 +1446,446 @@ test('theme can be changed independently of the answer in progress', async () =>
   await d.h.run("action('theme', 'invalid')");
   assert.equal(d.h.run('preferences.theme'), 'dark');
   assert.equal(d.h.electron.nativeTheme.themeSource, 'dark');
+});
+
+test('the appearance gallery filters themes and updates colors without interrupting hex edits', async () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  s.preferences.theme = 'tokyo-night';
+  d.render(s);
+  d.navigate('appearance');
+  const get = id => d.document.getElementById(id);
+  const root = d.document.documentElement;
+  assert.equal(d.document.querySelector('[data-settings-page=appearance]').hidden, false);
+  assert.equal(root.style.getPropertyValue('--bg'), '#1a1b26');
+  const choice = id => get('theme-gallery').querySelector('[value="' + id + '"]');
+  assert.equal(choice('tokyo-night').checked, true);
+  get('theme-filters').querySelector('[data-filter=light]').onclick();
+  assert.equal(choice('tokyo-night').parentElement.hidden, true);
+  assert.equal(choice('solarized-light').parentElement.hidden, false);
+  await choice('solarized-light').onchange();
+  assert.deepEqual(last(d), { name: 'theme', value: 'solarized-light' });
+
+  const hex = get('accent-hex');
+  hex.value = 'bad';
+  const actions = d.actions.length;
+  await hex.onchange();
+  assert.equal(d.actions.length, actions);
+  assert.equal(hex.getAttribute('aria-invalid'), 'true');
+  assert.match(get('accent-hint').textContent, /#7AA2F7/);
+  hex.value = '88a';
+  d.render(s);
+  assert.equal(hex.value, '88a');
+  hex.value = '88aAfF';
+  hex.oninput();
+  assert.equal(await vm.runInContext('autosave.flush()', d.context), true);
+  assert.deepEqual(last(d), { name: 'accent-color', value: '#88aaff' });
+  s.preferences.accentColor = '#88aaff';
+  d.render(s);
+  assert.equal(hex.value, '#88AAFF');
+  assert.equal(get('accent-color').value, '#88aaff');
+  assert.equal(hex.hasAttribute('aria-invalid'), false);
+  assert.equal(root.style.getPropertyValue('--accent'), '#88aaff');
+  await hex.onchange();
+  assert.equal(d.actions.length, actions + 1);
+  s.preferences.theme = 'solarized-light';
+  d.render(s);
+  assert.equal(hex.value, '#88AAFF');
+  assert.match(get('accent-hint').textContent, /Для контраста/);
+  assert.notEqual(root.style.getPropertyValue('--accent'), '#88aaff');
+  await get('accent-reset').onclick();
+  assert.deepEqual(last(d), { name: 'accent-color', value: '' });
+  Object.assign(s.preferences, { theme: 'dark', accentColor: '', uiLocale: 'en' });
+  d.render(s);
+  assert.equal(get('accent-reset').disabled, true);
+  assert.equal(get('accent-hint').textContent, '');
+  assert.equal(choice('system').parentElement.textContent, 'Same as system');
+  assert.equal(choice('dark').parentElement.hidden, false);
+  assert.equal(root.hasAttribute('data-palette'), false);
+  assert.ok(!root.style.getPropertyValue('--accent'));
+});
+
+test('choosing a swatch or clearing the accent supersedes a pending hex color', async () => {
+  const d = dashboard();
+  d.render(d.fixture());
+  const hex = d.document.getElementById('accent-hex');
+  hex.value = 'faddee';
+  hex.oninput();
+  const swatch = d.document.querySelector('#accent-presets input');
+  await swatch.onchange();
+  hex.value = '#0A040D';
+  hex.oninput();
+  await d.document.getElementById('accent-reset').onclick();
+  hex.value = '#0A040D';
+  hex.oninput();
+  hex.value = '#0A04';
+  hex.oninput();
+  await vm.runInContext('autosave.flush()', d.context);
+  assert.deepEqual(d.actions.filter(item => item.name === 'accent-color').map(item => item.value), [swatch.value, '']);
+});
+
+function themeEditorFixture() {
+  const d = dashboard(), s = d.fixture();
+  const get = id => d.document.getElementById(id);
+  const dialog = get('theme-editor');
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  choose(get('theme-base'), '', true);
+  choose(get('theme'), '', true);
+  const enter = (field, value) => {
+    const input = get('theme-' + field);
+    input.value = value;
+    input.oninput();
+  };
+  const submit = () => get('theme-form').onsubmit({ preventDefault() {} });
+  return { d, s, get, dialog, enter, submit };
+}
+
+test('the theme editor previews four colors and autosaves an independent copy while open', async () => {
+  const { d, s, get, dialog, enter, submit } = themeEditorFixture();
+  Object.assign(s.preferences, { theme: 'nord', accentColor: '#ddaaff', uiLocale: 'ru' });
+  d.render(s);
+  d.navigate('appearance');
+  get('create-theme').onclick();
+  assert.equal(get('theme-name').value, 'Копия «Nord»');
+  assert.equal(get('theme-accent').value, '#ddaaff');
+  assert.equal(get('theme-override').hidden, false);
+  assert.equal(get('delete-theme').hidden, true);
+  assert.ok(![...get('theme-base').options].some(opt => opt.value === 'system'));
+  get('theme-base').value = 'tokyo-night';
+  get('theme-base').onchange();
+  assert.equal(get('theme-name').value, 'Копия «Tokyo Night»');
+  assert.equal(get('theme-accent').value, '#7aa2f7');
+  enter('name', '  Аметист  ');
+  enter('bg-hex', '130A23');
+  enter('panel', '#281733');
+  enter('ink-hex', '#281733');
+  assert.match(get('theme-contrast').textContent, /Текст #/);
+  assert.notEqual(get('theme-preview').style.getPropertyValue('--text'), '#281733');
+  enter('ink-hex', '#EEDDFF');
+  enter('accent', '#dd88ee');
+  d.render(s);
+  assert.equal(get('theme-name').value, '  Аметист  ');
+  assert.equal(get('theme-contrast').textContent, '');
+  assert.equal(get('theme-accent-hex').value, '#DD88EE');
+  assert.equal(get('theme-preview').style.getPropertyValue('--bg'), '#130a23');
+  assert.equal(d.document.documentElement.style.getPropertyValue('--bg'), '#2e3440');
+  // The next streaming state may arrive later than the result of the save.
+  const action = d.window.artemio.action;
+  d.window.artemio.action = async (command, value) => {
+    const result = await action(command, value);
+    if (command !== 'save-custom-theme') return result;
+    const saved = { ...value, id: 'custom-amethyst' };
+    result.value = { preferences: { ...s.preferences, theme: saved.id, customThemes: [saved], accentColor: '' } };
+    return result;
+  };
+  assert.equal(await vm.runInContext('autosave.flush()', d.context), true);
+  assert.equal(dialog.open, true);
+  assert.equal(get('delete-theme').hidden, false);
+  assert.equal(get('current-theme').textContent, 'Аметист');
+  await submit();
+  assert.equal(dialog.open, false);
+  assert.equal(d.actions.filter(action => action.name === 'save-custom-theme').length, 1);
+  assert.equal(get('theme-gallery').querySelector('[value=custom-amethyst]').checked, true);
+  assert.deepEqual(last(d), { name: 'save-custom-theme', value: {
+    name: 'Аметист', base: 'tokyo-night', bg: '#130a23', panel: '#281733', ink: '#eeddff', accent: '#dd88ee',
+  } });
+});
+
+test('a late theme creation supplies its ID to subsequent edits and Escape flushes the last color', async () => {
+  const { d, s, get, dialog, enter, submit } = themeEditorFixture();
+  d.render(s);
+  get('create-theme').onclick();
+  await submit();
+  assert.equal(dialog.open, false);
+  assert.equal(d.actions.length, 0);
+  get('create-theme').onclick();
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const edits = [];
+  d.window.artemio.action = async (name, value) => {
+    edits.push({ ...value });
+    if (edits.length === 1) {
+      started.resolve();
+      await resume.promise;
+    }
+    return { ok: true, value: await d.h.run(`action('${name}', ${JSON.stringify(value)})`) };
+  };
+  enter('name', 'Lavender');
+  const saving = vm.runInContext('autosave.flush()', d.context);
+  await started.promise;
+  enter('name', 'Lavender mist');
+  enter('bg-hex', '004477');
+  const closing = dialog.oncancel({ preventDefault() {} });
+  assert.equal(dialog.open, true);
+  resume.resolve();
+  assert.equal(await saving, true);
+  await closing;
+  assert.equal(dialog.open, false);
+  const { customThemes, theme } = d.fixture().preferences;
+  assert.equal(customThemes.length, 1);
+  assert.equal(edits.length, 2);
+  assert.equal(edits[0].id, undefined);
+  assert.equal(edits[1].id, theme);
+  assert.equal(customThemes[0].bg, '#004477');
+  assert.equal(customThemes[0].name, 'Lavender mist');
+});
+
+test('invalid theme names and colors stay editable and can be discarded without a write', async context => {
+  const { d, s, get, dialog, enter, submit } = themeEditorFixture();
+  Object.assign(s.preferences, { theme: 'system', uiLocale: 'en' });
+  const previous = d.window.matchMedia;
+  d.window.matchMedia = () => ({ matches: true, addEventListener() {} });
+  context.after(() => { d.window.matchMedia = previous; });
+  d.render(s);
+  get('create-theme').onclick();
+  assert.equal(get('theme-base').value, 'dark');
+  const actions = d.actions.length;
+  enter('name', '   ');
+  await submit();
+  assert.equal(get('theme-error').textContent, 'Enter a theme name.');
+  enter('name', ' drAcUlA ');
+  await submit();
+  assert.match(get('theme-error').textContent, /already exists/);
+  enter('name', 'New');
+  enter('panel-hex', '#f34');
+  await submit();
+  assert.equal(get('theme-panel-hex').getAttribute('aria-invalid'), 'true');
+  assert.equal(dialog.open, true);
+  assert.equal(get('theme-discard').hidden, false);
+  get('theme-discard').onclick();
+  assert.equal(dialog.open, false);
+  assert.equal(await vm.runInContext('autosave.flush()', d.context), true);
+  assert.equal(d.actions.length, actions);
+});
+
+test('saved themes can be filtered, cloned, renamed in place and deleted with confirmation', async () => {
+  const { d, s, get, dialog, enter, submit } = themeEditorFixture();
+  const saved = { id: 'custom-night', name: 'Blue <i>moon</i>', base: 'nord',
+    bg: '#101020', panel: '#202030', ink: '#e6e6ff', accent: '#aaccee' };
+  Object.assign(s.preferences, { theme: saved.id, customThemes: [saved] });
+  d.h.run(`Object.assign(preferences, ${JSON.stringify(s.preferences)})`);
+  d.window.artemio.action = async (name, value) => {
+    d.actions.push({ name, value });
+    return { ok: true, value: await d.h.run(`action(${JSON.stringify(name)}, ${JSON.stringify(value)})`) };
+  };
+  d.render(s);
+  const mine = get('theme-filters').querySelector('[data-filter=custom]');
+  assert.equal(mine.hidden, false);
+  mine.onclick();
+  const visible = [...get('theme-gallery').children].filter(item => !item.hidden);
+  assert.deepEqual(visible.map(item => item.textContent), [saved.name]);
+  assert.equal(visible[0].querySelector('i'), null);
+  assert.equal(get('theme').value, saved.id);
+  get('create-theme').onclick();
+  assert.equal(get('theme-base').value, saved.id);
+  enter('name', 'New moon');
+  await submit();
+  assert.deepEqual(last(d), { name: 'save-custom-theme', value: {
+    name: 'New moon', base: saved.base, bg: saved.bg, panel: saved.panel, ink: saved.ink, accent: saved.accent,
+  } });
+  assert.equal(dialog.open, false);
+  d.render(await d.h.run(`action('theme', '${saved.id}')`));
+  get('edit-theme').onclick();
+  assert.equal(get('theme-base').value, saved.base);
+  assert.equal(get('theme-name').value, saved.name);
+  enter('name', 'Full moon');
+  enter('bg-hex', '#101040');
+  await submit();
+  const edited = { ...saved, name: 'Full moon', bg: '#101040' };
+  assert.deepEqual(last(d), { name: 'save-custom-theme', value: edited });
+  s.preferences.customThemes = [edited];
+  d.render(s);
+  assert.equal(get('current-theme').textContent, edited.name);
+  assert.equal(d.document.documentElement.style.getPropertyValue('--bg'), edited.bg);
+  assert.equal(get('theme-gallery').querySelector('.theme-preview').style.getPropertyValue('--sample-bg'), edited.bg);
+  get('edit-theme').onclick();
+  d.window.confirm = () => false;
+  await get('delete-theme').onclick();
+  assert.equal(dialog.open, true);
+  assert.equal(last(d).name, 'save-custom-theme');
+  d.window.confirm = () => true;
+  await get('delete-theme').onclick();
+  assert.deepEqual(last(d), { name: 'delete-custom-theme', value: saved.id });
+  Object.assign(s.preferences, { theme: saved.base, customThemes: [] });
+  d.render(s);
+  assert.equal(mine.hidden, true);
+  assert.equal(get('edit-theme').hidden, true);
+});
+
+function themeTransferFixture() {
+  const d = dashboard(), s = d.fixture();
+  const get = id => d.document.getElementById(id);
+  const dialog = get('theme-transfer'), options = get('theme-transfer-options');
+  const boxes = () => [...options.querySelectorAll('input')];
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  choose(get('theme'), '', true);
+  const a = { id: 'custom-blue', name: 'Blue <i>moon</i>', base: 'nord',
+    bg: '#101020', panel: '#202030', ink: '#e6e6ff', accent: '#aaccee' };
+  const b = { ...a, id: 'custom-ice', name: 'Ice', base: 'light', bg: '#fafaff', ink: '#101020' };
+  const replies = {};
+  const action = d.window.artemio.action;
+  d.window.artemio.action = async (command, value) => {
+    const result = await action(command, value);
+    return replies[command] || result;
+  };
+  return { d, s, get, dialog, options, boxes, replies, a, b };
+}
+
+test('theme export shares only selected saved IDs and retains the selection after cancelling the file picker', async () => {
+  const { d, s, get, dialog, options, boxes, replies, a, b } = themeTransferFixture();
+  d.render(s);
+  assert.equal(get('export-themes').disabled, true);
+  assert.equal(get('import-themes').disabled, false);
+  Object.assign(s.preferences, { theme: b.id, customThemes: [a, b], uiLocale: 'ru' });
+  d.render(s);
+  assert.equal(get('export-themes').disabled, false);
+  get('export-themes').onclick();
+  assert.equal(dialog.open, true);
+  assert.equal(get('theme-transfer-title').textContent, 'Экспорт тем');
+  assert.deepEqual(boxes().map(box => box.checked), [false, true]);
+  assert.equal(options.querySelector('i'), null);
+  assert.equal(options.querySelectorAll('.theme-file-colors span').length, 8);
+  const confirm = get('theme-transfer-confirm');
+  replies['export-themes'] = { ok: true, value: false };
+  await confirm.onclick();
+  assert.equal(dialog.open, true);
+  assert.deepEqual(last(d), { name: 'export-themes', value: { ids: [b.id] } });
+  get('theme-transfer-all').onclick();
+  assert.deepEqual(boxes().map(box => box.checked), [true, true]);
+  get('theme-transfer-all').onclick();
+  assert.equal(confirm.disabled, true);
+  get('theme-transfer-all').onclick();
+  replies['export-themes'] = { ok: true, value: true };
+  await confirm.onclick();
+  assert.deepEqual(last(d), { name: 'export-themes', value: { ids: [a.id, b.id] } });
+  assert.equal(dialog.open, false);
+  assert.match(get('theme-transfer-status').textContent, /JSON/);
+});
+
+test('theme import previews conflicts and skips duplicates without switching theme or accent', async () => {
+  const { d, s, get, dialog, options, boxes, replies, a, b } = themeTransferFixture();
+  Object.assign(s.preferences, { theme: 'nord', accentColor: '#f0d7ba', customThemes: [a] });
+  d.render(s);
+  const c = { ...a, id: 'custom-new', bg: '#111133', targetName: a.name + ' (2)' };
+  const token = 'selection';
+  replies['preview-theme-import'] = { ok: true, value: {
+    token, themes: [{ ...a, id: 'custom-existing', existing: true }, b, c],
+  } };
+  get('theme-search').value = 'unrelated';
+  await get('import-themes').onclick();
+  assert.equal(dialog.open, true);
+  assert.equal(boxes()[0].disabled, true);
+  assert.deepEqual(boxes().map(box => box.checked), [false, true, true]);
+  assert.ok(options.textContent.includes(c.targetName));
+  assert.equal(options.querySelector('i'), null);
+  boxes()[1].checked = false;
+  options.onchange();
+  d.render(s);
+  assert.equal(boxes()[1].checked, false);
+  const imported = { ...a, id: 'custom-imported', name: c.targetName, bg: c.bg };
+  const snapshot = { preferences: { ...s.preferences, customThemes: [a, imported] } };
+  replies['import-themes'] = { ok: true, value: { added: 1, skipped: 0, snapshot } };
+  await get('theme-transfer-confirm').onclick();
+  assert.deepEqual(last(d), { name: 'import-themes', value: { token, ids: [c.id] } });
+  assert.equal(dialog.open, false);
+  assert.equal(get('theme-search').value, '');
+  const visible = [...get('theme-gallery').children].filter(item => !item.hidden);
+  assert.deepEqual(visible.map(item => item.textContent), [a.name, imported.name]);
+  assert.equal(get('theme').value, 'nord');
+  assert.equal(get('accent-color').value, '#f0d7ba');
+  assert.match(get('theme-transfer-status').textContent, /Themes added · 1/);
+});
+
+test('invalid theme files, existing themes and Escape never call the import action', async () => {
+  const { d, s, get, dialog, replies, a } = themeTransferFixture();
+  d.render(s);
+  replies['preview-theme-import'] = { ok: false, error: 'Invalid theme file' };
+  await get('import-themes').onclick();
+  assert.ok(!dialog.open);
+  assert.equal(get('theme-transfer-status').textContent, 'Invalid theme file');
+  replies['preview-theme-import'] = { ok: true, value: null };
+  await get('import-themes').onclick();
+  assert.equal(get('theme-transfer-status').hidden, true);
+  replies['preview-theme-import'] = { ok: true, value: { token: 'preview', themes: [{ ...a, existing: true }] } };
+  await get('import-themes').onclick();
+  assert.equal(get('theme-transfer-confirm').disabled, true);
+  await dialog.oncancel({ preventDefault() {} });
+  assert.deepEqual(last(d), { name: 'cancel-theme-import', value: 'preview' });
+  assert.equal(dialog.open, false);
+  assert.ok(!d.actions.some(item => item.name === 'import-themes'));
+});
+
+test('theme search combines a scheme with a name, and the current theme button clears both', () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.theme = 'dracula';
+  d.render(s);
+  const get = id => d.document.getElementById(id);
+  const search = get('theme-search');
+  const results = () => [...get('theme-gallery').children].filter(label => !label.hidden).map(label => label.textContent);
+  const find = value => { search.value = value; search.oninput(); return results(); };
+  assert.equal(find('artemio').length, 6);
+  assert.equal(find('rose pine').length, 3);
+  assert.deepEqual(find('frappe'), ['Catppuccin Frappé']);
+  assert.equal(find('Tokyo Night').length, 4);
+  get('theme-filters').querySelector('[data-filter=light]').onclick();
+  assert.deepEqual(results(), ['Tokyo Night Day']);
+  assert.deepEqual(find('nord'), []);
+  assert.equal(get('no-themes').hidden, false);
+  assert.equal(get('current-theme').textContent, 'Dracula');
+  get('current-theme').onclick();
+  assert.equal(search.value, '');
+  assert.equal(get('no-themes').hidden, true);
+  assert.equal(results().length, 84);
+});
+
+test('appearance controls use the same settings as the floating panel', async () => {
+  const d = dashboard();
+  const get = id => d.document.getElementById(id);
+  const s = d.fixture();
+  d.render(s);
+  const swatch = get('accent-presets').querySelector('input');
+  await swatch.onchange();
+  assert.deepEqual(last(d), { name: 'accent-color', value: swatch.value });
+  get('accent-color').value = '#abcdef';
+  await get('accent-color').onchange();
+  assert.deepEqual(last(d), { name: 'accent-color', value: '#abcdef' });
+  for (const [id, key, value, suffix] of [
+    ['panel-opacity', 'panelOpacity', 65, '%'], ['answer-size', 'answerFontSize', 19, ' px'],
+  ]) {
+    get(id).value = String(value);
+    get(id).oninput();
+    d.render(s);
+    assert.equal(get(id + '-value').textContent, value + suffix);
+    await get(id).onchange();
+    assert.deepEqual(last(d), { name: 'widget-preferences', value: { [key]: value } });
+    s.preferences[key] = value + 1;
+    d.render(s);
+    assert.equal(get(id + '-value').textContent, value + 1 + suffix);
+  }
+});
+
+test('language pickers share the catalog but keep independent settings', async () => {
+  const d = dashboard();
+  const { interfaceLocales, translator } = require('../src/shared/i18n.js');
+  const { prompt } = require('../src/prompts/registry.cjs');
+  const options = id => Array.from(d.document.getElementById(id).options, item => item.value);
+  d.h.run("Object.assign(preferences, { language: 'Interface', speechToText: 'whisper', whisperLanguage: 'it' })");
+  for (const { id, name, responseLanguage } of interfaceLocales) {
+    const snapshot = await d.h.run(`action('ui-locale', ${JSON.stringify(id)})`);
+    d.render(snapshot);
+    assert.equal(d.document.documentElement.lang, id);
+    assert.equal(d.document.querySelector(`#ui-locale option[value="${id}"]`).textContent, name);
+    assert.equal(snapshot.preferences.language, 'Interface');
+    assert.equal(snapshot.preferences.whisperLanguage, 'it');
+    assert.equal(snapshot.preferences.baseInstructions, prompt('system/base', id));
+    assert.equal(d.document.querySelector('#language option[value="Interface"]').textContent, translator(id)('Same as interface'));
+    assert.ok(options('language').includes(responseLanguage));
+  }
+  assert.deepEqual(options('language'), ['Auto', 'Interface', ...interfaceLocales.map(item => item.responseLanguage)]);
+  assert.deepEqual(options('whisper-language'), ['auto', ...interfaceLocales.filter(item => item.whisper).map(item => item.id)]);
 });
 
 test('interface locale switches in place and keeps response language and edit drafts separate', async () => {
@@ -1116,7 +1916,7 @@ test('interface locale switches in place and keeps response language and edit dr
   assert.match($('mode-notes-template').value, /^Summary\nDecisions\nAction items/);
 });
 
-test('saving Russian settings preserves defaults and stores custom edits verbatim', async () => {
+test('autosaving Russian settings preserves defaults and stores custom edits verbatim', async () => {
   const d = dashboard();
   const $ = id => d.document.getElementById(id);
   d.window.artemio.action = async (name, value) => ({
@@ -1128,9 +1928,10 @@ test('saving Russian settings preserves defaults and stores custom edits verbati
   assert.match($('base-instructions').value, /^Ты — Artёmio/);
   assert.ok(d.fixture().modes.filter(mode => mode.id !== 'plain').every(mode => /[а-яё]/i.test(mode.instructions)));
   $('mode-notes-template').value = 'My private template';
+  $('mode-notes-template').oninput();
   $('base-instructions').value = 'My base instructions';
-  await $('save-mode').onclick();
-  await $('save-base').onclick();
+  $('base-instructions').oninput();
+  assert.equal(await vm.runInContext('autosave.flush()', d.context), true);
   await d.h.run("action('ui-locale','en')");
   d.render(d.fixture());
   assert.equal($('mode-name').value, 'General');
@@ -1424,7 +2225,8 @@ test('profile memory controls are separate from imported files and scoped to the
   assert.deepEqual(last(view), {name:'save-memory',value:{profileId:'global',id:'note',enabled:false}});
   byId('add-memory').onclick();
   byId('profile-memory-body').value = 'We chose SQLite.';
-  await byId('profile-memory-editor').onsubmit({preventDefault() {}});
+  byId('profile-memory-body').oninput();
+  await vm.runInContext('autosave.flush()', view.context);
   assert.deepEqual(last(view), {name:'save-memory',value:{profileId:'global',name:'',text:'We chose SQLite.'}});
   await list.onclick({target:list.querySelector('[data-memory-remove]')});
   assert.deepEqual(last(view), {name:'remove-knowledge-document',value:'note'});
@@ -1471,4 +2273,201 @@ test('GitHub update notice opens localized notes by version, postpones and locks
   d.render({ ...s, updates: { ...s.updates, phase: 'manual' } });
   assert.equal($('install-update').hidden, true);
   assert.equal($('open-releases').hidden, false);
+});
+
+test('a failed match verifier leaves semantic search available and an incomplete index offers a retry', () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const state = d.fixture();
+  state.preferences.uiLocale = 'en';
+  state.knowledgeIndexStatus = 'ready';
+  state.knowledgeRerankerStatus = 'unavailable';
+  d.render(state);
+  d.document.querySelector('[data-page="materials"]').click();
+  assert.match($('knowledge-index-status').textContent, /retry automatically/);
+  assert.equal($('retry-knowledge-index').hidden, true);
+  d.render({ ...state, knowledgeRerankerStatus: 'ready' });
+  assert.match($('knowledge-index-status').textContent, /verification are ready/);
+  d.render({ ...state, knowledgeIndexStatus: 'partial' });
+  assert.equal($('retry-knowledge-index').hidden, false);
+  assert.match($('knowledge-index-status').textContent, /available documents/);
+});
+
+test('knowledge folders follow the edited profile and preserve expanded branches across updates and locale changes', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const state = d.fixture();
+  state.materialProfiles.push({ id: 'course', name: 'Course' });
+  state.knowledgeDocuments = [
+    { id: 'a', name: 'example.md', folderPath: 'матан/модуль 2/<b>лекции', profileId:'course', chars: 30 },
+    { id: 'b', name: 'example.md', folderPath: 'матан/модуль 10', profileId:'course', chars: 60 },
+    { id: 'x', name: 'other.md', folderPath: 'Private', profileId:'global', chars: 1 },
+  ];
+  state.preferences.uiLocale = 'ru';
+  d.render(state);
+  d.document.querySelector('[data-page="materials"]').click();
+  choose($('materials-select'), 'course');
+  $('materials-select').onchange();
+  assert.equal($('add-knowledge-folder').textContent, 'Добавить папку…');
+  await $('add-knowledge-folder').onclick();
+  assert.deepEqual(last(d), { name: 'add-knowledge-folder', value: 'course' });
+  const list = $('knowledge-list');
+  assert.equal(list.querySelector('b'), null);
+  assert.doesNotMatch(list.textContent, /Private/);
+  assert.match(list.querySelector('summary').textContent, /матан2 файла/);
+  assert.deepEqual([...list.querySelectorAll('details')].map(el => el.dataset.folder),
+    ['матан', 'матан/модуль 2', 'матан/модуль 2/<b>лекции', 'матан/модуль 10']);
+  list.querySelector('details').setAttribute('open', '');
+  state.preferences.uiLocale = 'en';
+  state.importingKnowledge = true;
+  state.knowledgeImport = { processed: 1, total: 3 };
+  d.render(state);
+  assert.equal($('add-knowledge-folder').disabled, true);
+  assert.equal($('knowledge-import-status').textContent, 'Files processed: 1 of 3');
+  await $('stop-knowledge-import').onclick();
+  assert.equal(last(d).name, 'stop-knowledge-import');
+  state.importingKnowledge = false;
+  delete state.knowledgeImport;
+  d.render(state);
+  assert.equal($('add-knowledge-folder').textContent, 'Add folder…');
+  assert.ok(list.querySelector('details[open]'));
+  assert.match(list.querySelector('summary').textContent, /2 files/);
+  const root = list.querySelector('[data-toggle-folder="матан"]');
+  assert.equal(root.checked, true);
+  state.knowledgeDocuments[0].enabled = false;
+  d.render(state);
+  assert.equal(root.indeterminate, true);
+  root.checked = false;
+  await root.onchange();
+  assert.deepEqual(last(d), { name: 'set-knowledge-folder-enabled', value: { profileId:'course', folderPath:'матан', enabled:false } });
+  await list.onclick({ target: list.querySelector('[data-remove-folder="матан/модуль 2"]') });
+  assert.deepEqual(last(d), { name: 'remove-knowledge-folder', value: { profileId:'course', folderPath:'матан/модуль 2' } });
+});
+
+test('knowledge base shows automatic updates, unavailable copies and legacy linking in both languages', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const state = d.fixture();
+  state.preferences.uiLocale = 'ru';
+  state.knowledgeDocuments = [
+    { id: 'a', name: 'one.md', folderPath:'архив', profileId:'global', chars: 30, linked:true, unavailable:true },
+    { id: 'b', name: 'two.md', profileId:'global', chars: 60 },
+    { id: 'c', name: 'three.md', folderPath:'матан', profileId:'global', chars: 1 },
+  ];
+  d.render(state);
+  d.document.querySelector('[data-page="materials"]').click();
+  assert.match($('knowledge-sync-status').textContent, /автоматически/);
+  assert.match($('knowledge-sync-status').textContent, /Добавить папку/);
+  assert.match($('knowledge-list').textContent, /Оригинал недоступен/);
+  const buttons = $('knowledge-list').querySelectorAll('[data-link-file]');
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].textContent, 'Связать с файлом…');
+  await buttons[0].onclick();
+  assert.deepEqual(last(d), { name: 'link-knowledge-file', value: { profileId: 'global', id: 'b' } });
+  state.preferences.uiLocale = 'en';
+  state.knowledgeDocuments[1].linked = state.knowledgeDocuments[2].linked = true;
+  d.render(state);
+  assert.match($('knowledge-sync-status').textContent, /automatically/);
+  assert.doesNotMatch($('knowledge-sync-status').textContent, /Add folder/);
+  assert.match($('knowledge-list').textContent, /Original unavailable/);
+  assert.equal($('knowledge-list').querySelector('[data-link-file]'), null);
+});
+
+test('quick reply edits survive stale snapshots and save automatically on navigation and after an answer', async () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  d.render({ ...s, busy: true });
+  const reply = d.document.getElementById('quick-reply-0');
+  const status = d.document.getElementById('autosave-status');
+  const change = value => {
+    reply.value = value;
+    reply.dispatchEvent(new d.window.Event('input', { bubbles: true }));
+  };
+  change('Часть');
+  change('Точный текст');
+  assert.equal(await vm.runInContext('autosave.flush()', d.context), false);
+  assert.equal(d.actions.length, 0);
+  assert.match(status.textContent, /Ожидание/);
+  d.render(s);
+  await new Promise(setImmediate);
+  assert.equal(d.document.getElementById('quick-reply-0'), reply);
+  assert.equal(last(d).value.quickReplies[0], 'Точный текст');
+  assert.equal(status.textContent, 'Сохранено');
+  change('');
+  d.navigate('modes');
+  await new Promise(setImmediate);
+  assert.equal(last(d).value.quickReplies[0], '');
+  assert.equal(d.document.getElementById('save-quick-replies'), null);
+});
+
+test('recorded shortcuts apply immediately, Esc leaves the current shortcut in place', async () => {
+  const d = dashboard();
+  d.render(d.fixture());
+  const button = d.document.querySelector('[data-shortcut="listen"]');
+  const record = async value => {
+    d.window.artemio.recordShortcut = async () => value;
+    button.click();
+    await new Promise(setImmediate);
+  };
+  await record('Control+Alt+J');
+  assert.equal(last(d).name, 'preferences');
+  assert.equal(last(d).value.shortcuts.listen, 'Control+Alt+J');
+  await record(null);
+  assert.equal(d.actions.length, 1);
+  assert.equal(button.dataset.accelerator, 'Control+Alt+J');
+  await record('');
+  assert.equal(last(d).value.shortcuts.listen, '');
+  assert.equal(d.document.getElementById('save-shortcuts'), null);
+});
+
+test('automatic memory controls follow the profile being edited and saved entries remain editable', async () => {
+  const { view, state, render, byId } = materialsView();
+  state.materialProfiles.push({id:'team', name:'Team', automaticMemory:true});
+  state.knowledgeDocuments = [{id:'m', profileId:'team', memory:true, automatic:true, enabled:true, name:'We use SQLite.', chars:14}];
+  render();
+  view.navigate('materials');
+  const box = byId('automatic-memory');
+  assert.equal(box.checked, false);
+  choose(byId('materials-select'), 'team');
+  await byId('materials-select').onchange();
+  assert.equal(box.checked, true);
+  box.checked = false;
+  await box.onchange();
+  assert.deepEqual(last(view), {name:'automatic-memory',value:{profileId:'team', enabled:false}});
+  const list = byId('profile-memory-list');
+  assert.match(list.textContent, /Saved automatically/);
+  const calls = [];
+  view.window.artemio.action = async (name, value) => {
+    calls.push({name, value:JSON.parse(JSON.stringify(value))});
+    return {ok:true, value:name === 'memory-text' ? 'We use SQLite.' : undefined};
+  };
+  await list.onclick({target:list.querySelector('[data-memory-edit]')});
+  assert.equal(byId('profile-memory-name').value, '');
+  assert.equal(byId('profile-memory-body').value, 'We use SQLite.');
+  byId('profile-memory-body').value = 'We use PostgreSQL.';
+  byId('profile-memory-body').oninput();
+  await vm.runInContext('autosave.flush()', view.context);
+  assert.deepEqual(calls, [
+    {name:'memory-text', value:'m'},
+    {name:'save-memory', value:{profileId:'team',id:'m',name:'',text:'We use PostgreSQL.'}},
+  ]);
+});
+
+test('opting into automatic memory during profile creation never enables it for Global', async () => {
+  const d = dashboard();
+  const get = id => d.document.getElementById(id);
+  d.window.artemio.action = async (name, value) => ({ ok:true, value:await d.h.run(
+    `action(${JSON.stringify(name)}, ${JSON.stringify(value)})`,
+  ) });
+  d.render(d.fixture());
+  d.navigate('materials');
+  get('new-material-profile').click();
+  get('material-profile-name').value = 'New team';
+  get('material-profile-name').oninput();
+  get('automatic-memory').checked = true;
+  await get('automatic-memory').onchange();
+  const profiles = d.fixture().materialProfiles;
+  assert.ok(!profiles[0].automaticMemory);
+  assert.equal(profiles.find(profile => profile.name === 'New team').automaticMemory, true);
 });
