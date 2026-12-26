@@ -10,8 +10,10 @@ const { storePrompts } = require('../src/conversation/prompt-profile.cjs');
 const { quickReplyPrompts } = require('../src/conversation/answer-actions.cjs');
 const { defaultPreferences } = require('../src/main/preferences.cjs');
 const { HistoryStore } = require('../src/main/history-store.cjs');
+const { readHistory } = require('../src/main/history-database.cjs');
+const testDirectory = require('./helpers/test-directory.cjs');
 const { changes, syncLocale, translateWithCodex, applyTranslation } = require('../scripts/sync-prompts.cjs');
-const { modeName, translator } = require('../src/shared/i18n.js');
+const { interfaceLocales, modeName, translator } = require('../src/shared/i18n.js');
 const workflow = require('./helpers/workflow-harness.cjs');
 
 async function copyCatalog(t) {
@@ -25,7 +27,12 @@ async function copyCatalog(t) {
 test('All editable presets, global defaults and shortcut templates use current translations', () => {
   const catalog = loadCatalog();
   assert.equal(catalog.version, version);
-  assert.deepEqual(changes(catalog, 'ru'), { pending: [], obsolete: [] });
+  for (const { id } of interfaceLocales) {
+    if (id === 'en') continue;
+    assert.deepEqual(changes(catalog, id), { pending: [], obsolete: [] }, id);
+    assert.notEqual(prompt('system/base', id), BASE_INSTRUCTIONS);
+    assert.notEqual(quickReplyPrompts(id)[0], quickReplyPrompts('en')[0]);
+  }
   assert.equal(defaultModes().length, manifest.modes.length);
   for (const mode of defaultModes()) {
     if (mode.id === 'plain') continue;
@@ -34,7 +41,7 @@ test('All editable presets, global defaults and shortcut templates use current t
   }
   assert.equal(quickReplyPrompts('ru').length, 9);
   assert.match(quickReplyPrompts('ru')[0], /Ответь/);
-  assert.equal(prompt('system/base', 'fr'), BASE_INSTRUCTIONS);
+  assert.equal(prompt('system/base', 'qaa'), BASE_INSTRUCTIONS);
   assert.throws(() => prompt('system/response-language'), /parameter/);
   assert.throws(() => prompt('../../history'), /Unknown prompt/);
   assert.equal(prompt('system/response-language', 'en', { language: '$&{{appName}}' }), 'Write your reply in $&{{appName}}.');
@@ -152,23 +159,22 @@ test('Checking a current locale or pruning obsolete keys needs no translation cl
   assert.equal(await fs.readFile(file, 'utf8'), original);
 });
 
-test('Stored presets contain only edits, with custom modes, blank overrides and shortcuts preserved', async () => {
+test('Stored presets contain only edits, with custom modes, blank overrides and shortcuts preserved', async t => {
   const before = {
     modes: [...defaultModes(), { id: 'my-id', name: 'Своя роль', instructions: 'Мой текст', notesTemplate: 'Мои заметки' }],
     preferences: { ...defaultPreferences(), uiLocale: 'ru', quickReplies: ['Свой ответ'], baseInstructions: 'My base' },
   };
   const coding = before.modes.find(mode => mode.id === 'coding');
   coding.instructions = '';
-  let content = JSON.stringify(before);
-  const store = new HistoryStore('/fixture', {
-    readFile: async () => content,
-    writeFile: async (_, text) => { content = text; },
-    rename: async () => {},
-  });
+  const directory = await testDirectory(t, 'prompts');
+  const file = join(directory, 'history.json');
+  await fs.writeFile(file, JSON.stringify(before));
+  const store = new HistoryStore(directory);
+  t.after(() => store.close());
   const first = await store.load({});
-  assert.equal(content, JSON.stringify(before));
+  assert.equal(await fs.readFile(file, 'utf8'), JSON.stringify(before));
   await store.write(first);
-  const raw = JSON.parse(content);
+  const raw = readHistory(directory);
   assert.equal(raw.promptProfile.catalogVersion, version);
   assert.deepEqual(raw.promptProfile.shared, { baseInstructions: 'My base' });
   assert.equal(Object.hasOwn(raw.preferences, 'transcribeInstructions'), false);
@@ -187,6 +193,7 @@ test('Stored presets contain only edits, with custom modes, blank overrides and 
 async function copyPromptModules(t) {
   const root = await copyCatalog(t);
   const project = join(root, '../..');
+  await fs.cp(join(__dirname, '../src/shared/locales'), join(project, 'src/shared/locales'), { recursive: true });
   for (const file of ['package.json', 'src/shared/branding.cjs', 'src/shared/i18n.js', 'src/shared/locales.js',
     'src/conversation/mode-presets.cjs', 'src/conversation/prompt-profile.cjs']) {
     await fs.cp(join(__dirname, '..', file), join(project, file));
@@ -271,13 +278,17 @@ test('The real editor round-trips explicit edits, reset and detached copies betw
   assert.equal(h.run('snapshot()').preferences.baseInstructions, ru.preferences.baseInstructions);
 });
 
-test('An unknown future profile is left intact even if the application attempts a later save', async () => {
-  const store = new HistoryStore('/fixture', {
-    readFile: async () => JSON.stringify({ promptProfile: { version: 999 } }),
-    writeFile: async () => assert.fail('newer data would be replaced'),
-  });
+test('An unknown future profile is left intact even if the application attempts a later save', async t => {
+  const directory = await testDirectory(t, 'future-prompts');
+  const store = new HistoryStore(directory);
+  t.after(() => store.close());
+  const content = JSON.stringify({ promptProfile: { version: 999 } });
+  const file = join(directory, 'history.json');
+  await fs.writeFile(file, content);
   await assert.rejects(store.load({}), /Unsupported prompt profile/);
   await assert.rejects(store.write({ modes: [] }), /Unsupported prompt profile/);
+  assert.equal(await fs.readFile(file, 'utf8'), content);
+  assert.equal(readHistory(directory), undefined);
 });
 
 test('User-created modes retain their own text while untouched custom labels and notes follow the UI', async () => {
@@ -285,9 +296,8 @@ test('User-created modes retain their own text while untouched custom labels and
   const created = await h.run("action('new-mode')");
   const id = created.modeId;
   await h.run("action('save-mode', {id:modeId, instructions:'My own prompt'})");
-  const saved = storePrompts({ modes: h.run('modes') });
-  const store = new HistoryStore('/fixture', { readFile: async () => JSON.stringify(saved) });
-  const mode = (await store.load({})).modes.find(item => item.id === id);
+  await h.run('flush()');
+  const mode = (await h.historyStore.load({})).modes.find(item => item.id === id);
   assert.equal(localizeMode(mode, 'ru').instructions, 'My own prompt');
   assert.equal(localizeMode(mode, 'ru').notesTemplate, prompt('system/custom-notes', 'ru'));
   assert.equal(mode.name, 'Custom mode');

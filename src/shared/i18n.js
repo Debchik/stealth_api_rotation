@@ -3,7 +3,8 @@
   const defaultLocale = 'en';
   const defaultMessages = locales[defaultLocale].messages;
   const hasLocale = locale => typeof locale === 'string' && Object.hasOwn(locales, locale);
-  const interfaceLocales = Object.entries(locales).map(([id, { name }]) => ({ id, name }));
+  const interfaceLocales = Object.entries(locales).map(([id, { name, responseLanguage, whisper }]) =>
+    ({ id, name, responseLanguage, whisper }));
 
   function matchLocale(value) {
     if (typeof value !== 'string' || !value) return;
@@ -27,8 +28,7 @@
     return defaultLocale;
   }
   const localeResponseLanguage = locale => locales[resolveLocale(locale)].responseLanguage;
-  const messageKeys = new Set(Object.values(locales).flatMap(({ messages }) => Object.keys(messages)));
-  const hasMessage = key => messageKeys.has(key);
+  const hasMessage = key => Object.hasOwn(defaultMessages, key);
 
   function interpolate(message, values, formatValue) {
     return message.replace(/\{(\w+)\}/g, (original, name) =>
@@ -41,9 +41,9 @@
     let numbers;
     const translate = (key, values = {}) => {
       if (typeof key !== 'string') return key;
-      const source = Object.hasOwn(defaultMessages, key) ? defaultMessages[key] : key;
-      const message = Object.hasOwn(messages, key) ? messages[key] : source;
-      return interpolate(message, values, value => {
+      const source = hasMessage(key) ? defaultMessages[key] : key;
+      const message = Object.hasOwn(messages, key) ? messages[key] : undefined;
+      return interpolate(message || source, values, value => {
         if (typeof value === 'number') return (numbers ??= new Intl.NumberFormat(id)).format(value);
         return isTextMessage(value) ? renderMessage(translate, value) : value;
       });
@@ -88,12 +88,33 @@
   function count(locale, n, noun) {
     const id = resolveLocale(locale);
     const value = Number(n) || 0;
-    const catalog = locales[id].counts[noun] ? id : defaultLocale;
-    const forms = locales[catalog].counts[noun];
-    if (!pluralRules.has(catalog)) pluralRules.set(catalog, new Intl.PluralRules(catalog));
-    const form = pluralRules.get(catalog).select(value);
-    const message = forms[form] ?? forms.other;
+    function select(catalog) {
+      const forms = locales[catalog].counts[noun];
+      if (!forms) return;
+      if (!pluralRules.has(catalog)) pluralRules.set(catalog, new Intl.PluralRules(catalog));
+      return forms[pluralRules.get(catalog).select(value)] ?? forms.other;
+    }
+    const message = select(id) || select(defaultLocale);
     return interpolate(message, { count: value.toLocaleString(id) }, String);
+  }
+
+  const usdFormats = new Map();
+  function usageCost(locale, { costUsd, costEstimated }) {
+    if (!Number.isFinite(costUsd)) return '—';
+    const id = resolveLocale(locale);
+    if (!usdFormats.has(id)) usdFormats.set(id, new Intl.NumberFormat(id, {
+      style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 4,
+    }));
+    const format = usdFormats.get(id);
+    if (costUsd > 0 && costUsd < 0.0001) return '<' + format.format(0.0001);
+    return (costEstimated ? '≈' : '') + format.format(costUsd);
+  }
+
+  function usageSummary(locale, usage) {
+    const tokens = (usage.estimated ? '≈' : '') + count(locale, usage.totalTokens, 'tokens');
+    // A subtotal would look like the full cost in a one-line summary.
+    return Number.isFinite(usage.costUsd) && (usage.requests === undefined || usage.priced === usage.requests)
+      ? tokens + ' · ' + usageCost(locale, usage) : tokens;
   }
 
   function modeName(translate, mode) {
@@ -181,11 +202,20 @@
     return (shortcut || '').split('+').map(part => labels.get(part.toLowerCase()) ?? part).join('+');
   }
 
+  function contextChanges(t, context = {}) {
+    const changes = [];
+    if (context.threadRestarted) changes.push(t('Continuing in a new provider thread.'));
+    if (context.compactedMessages) changes.push(t('Earlier messages shortened or omitted: {count}', { count:context.compactedMessages }));
+    if (context.omittedTranscriptSegments) changes.push(t('Transcript segments omitted: {count}', { count:context.omittedTranscriptSegments }));
+    if (context.omittedSources) changes.push(t('Search results omitted: {count}', { count:context.omittedSources }));
+    return changes.join('\n');
+  }
+
   const api = {
     interfaceLocales, hasLocale, hasMessage, resolveLocale, localeResponseLanguage, translator, localizeDocument,
     textMessage, isTextMessage, renderMessage, count, modeName, sessionTitle, audioLabel, transcriptSpeaker,
-    transcriptLine, chatMessageText, reasoningEffortLabel,
-    renderModelDownload, formatShortcut,
+    transcriptLine, chatMessageText, reasoningEffortLabel, contextChanges,
+    renderModelDownload, formatShortcut, usageCost, usageSummary,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else globalThis.ArtemioI18n = api;

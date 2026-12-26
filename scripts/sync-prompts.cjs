@@ -3,6 +3,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { loadCatalog, isCurrent, validTranslation } = require('../src/prompts/registry.cjs');
+const { interfaceLocales } = require('../src/shared/i18n.js');
 
 const directory = join(__dirname, '../src/prompts');
 
@@ -134,7 +135,8 @@ async function main([command, locale, ...extra]) {
   }
   if (command === '--watch') return watchSources(() => main(['--sync', locale]));
   const catalog = loadCatalog();
-  const locales = locale ? [locale] : [...new Set(['ru', ...catalog.translations.keys()])];
+  const targets = interfaceLocales.map(item => item.id).filter(id => id !== 'en');
+  const locales = locale ? [locale] : [...new Set([...targets, ...catalog.translations.keys()])];
   for (const id of locales) {
     if (command === '--sync') {
       const updated = await syncLocale(directory, id);

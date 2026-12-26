@@ -1,14 +1,13 @@
 const chrome = globalThis.chrome;
-const russian = navigator.language.toLowerCase().startsWith('ru');
+const locale = ArtemioI18n.resolveLocale(...navigator.languages, navigator.language);
+const t = ArtemioI18n.translator(locale);
 const allow = document.getElementById('allow');
 const status = document.getElementById('status');
-if (russian) {
-  document.documentElement.lang = 'ru';
-  document.title = 'Настройка микрофона Artёmio';
-  document.querySelector('h1').textContent = 'Подключите микрофон к Artёmio';
-  document.getElementById('description').textContent = 'Разрешите браузеру использовать микрофон для записей, которые вы запускаете в Artёmio. После настройки эту вкладку можно закрыть.';
-  allow.textContent = 'Разрешить доступ к микрофону';
-}
+ArtemioI18n.localizeDocument(document, locale);
+document.title = t('extension.title');
+document.querySelector('h1').textContent = t('extension.heading');
+document.getElementById('description').textContent = t('extension.description');
+allow.textContent = t('extension.allow');
 
 allow.onclick = async () => {
   allow.disabled = true;
@@ -16,9 +15,9 @@ allow.onclick = async () => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     stream.getTracks().forEach(track => track.stop());
     await chrome.storage.local.set({ enabled: true });
-    status.textContent = russian ? 'Готово. Запускайте запись в Artёmio.' : 'Ready. Start recording in Artёmio.';
+    status.textContent = t('extension.ready');
   } catch {
     await chrome.storage.local.set({ enabled: false });
-    status.textContent = russian ? 'Проверьте доступ к микрофону в браузере и настройках macOS.' : 'Check microphone access in the browser and macOS settings.';
+    status.textContent = t('extension.denied');
   } finally { allow.disabled = false; }
 };
