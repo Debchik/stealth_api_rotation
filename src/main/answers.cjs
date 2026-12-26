@@ -15,6 +15,7 @@ const { marked } = require('marked');
 const { linkedChatProvider, routeState } = require('../providers/chat-routing.cjs');
 const { isDirectProvider } = require('../providers/catalog.cjs');
 const { textMessage } = require('../shared/i18n.js');
+const { createSentenceStream } = require('../speech/sentence-stream.cjs');
 const { answerSpeechText } = require('../shared/answer-voice.js');
 const { UiError, withNotice, errorNotice } = require('../shared/errors.cjs');
 const { retrieveKnowledge } = require('../knowledge/retrieval.cjs');
@@ -362,6 +363,14 @@ function createAnswers(environment, parts) {
       target = activeAnswer = { messages, index, chatTurn, brief, timing, started: performance.now(),
         notesRequest: kind === 'notes' ? prepared : undefined,
         canRestart: available && !brief && chatTurn && conversational(kind) };
+      if (canSpeakAnswers() && !['notes', 'recap', 'email'].includes(kind)) {
+        target.voice = createSentenceStream(text => {
+          const audio = recordingState.audio;
+          if (!canSpeakAnswers() || audio.computerSpeaking || audio.microphoneSpeaking) return;
+          if (audio.enqueueVoice) audio.enqueueVoice(text, settingsState.preferences.voiceOutput, responseLanguage(settingsState.preferences));
+          else speakAnswer(text);
+        }, settingsState.preferences.speakFirstTwo ? 2 : Infinity);
+      }
       parts.presentation.update();parts.persistence.save();
       try {
         const result = await providersState.codex.ask(outgoing);
@@ -374,7 +383,10 @@ function createAnswers(environment, parts) {
       } catch(e) {
         answersState.busy = false;
         const error = answerError(e);
-        if (activeAnswer === target) activeAnswer = undefined;
+        if (activeAnswer === target) {
+          stopAnswerVoice();
+          activeAnswer = undefined;
+        }
         finishAnswer(messages, index, 'failed', error);
         throw withNotice(e, error);
       }
@@ -519,6 +531,11 @@ function createAnswers(environment, parts) {
 
   const canSpeakAnswers = () => macOS && settingsState.preferences.speakAnswers && recordingState.audio && !parts.live.liveStatus() && !lifecycleState.quitting;
 
+  function stopAnswerVoice() {
+    if (activeAnswer) activeAnswer.voice = undefined;
+    recordingState.audio?.stopVoice?.();
+  }
+
   function speakAnswer(text) {
     recordingState.audio.playVoice(text, settingsState.preferences.voiceOutput, responseLanguage(settingsState.preferences));
   }
@@ -539,7 +556,12 @@ function createAnswers(environment, parts) {
     }
     if (!text) return;
     if (recordingState.audio.computerSpeaking) throw new UiError('Wait for a pause in computer audio to replay the answer.');
-    speakAnswer(text);
+    if (settingsState.preferences.speakFirstTwo) {
+      const first = [];
+      createSentenceStream(sentence => first.push(sentence), 2)(text, true);
+      text = first.join(' ');
+    }
+    if (text) speakAnswer(text);
   }
 
   function quickReplyPrompt(index) {
@@ -675,6 +697,7 @@ function createAnswers(environment, parts) {
     const transcription = answersState.transcription;
     const target = transcription || workingAnswer();
     if (target) {
+      const offset = target.text.length;
       if (!complete) target.text += content;
       else if (!target.text) target.text = content.text || '';
       if (!transcription && activeAnswer.firstTextMs === undefined && target.text.trim()) {
@@ -684,6 +707,9 @@ function createAnswers(environment, parts) {
           paintTarget = { id:++nextPaintId, ref:new WeakRef(target), index:activeAnswer.index,
             timing:activeAnswer.timing, firstMs:activeAnswer.firstMs };
         }
+      }
+      if (!transcription && target.text.length > offset) {
+        if (activeAnswer.voice) activeAnswer.voice(target.text.slice(offset));
       }
     }
     if (!transcription && (target || complete)) parts.presentation.update();
@@ -770,15 +796,14 @@ function createAnswers(environment, parts) {
         else delete s.notesTranscriptKeys;
         s.notes=a.text; s.notesAt=Date.now(); s.notesTiming=a.responseTiming;
       }
-      if (finishedAnswer && canSpeakAnswers() && !recordingState.audio.computerSpeaking && !recordingState.audio.microphoneSpeaking && !['notes','recap','email'].includes(a.kind)) {
-        const text = answerSpeechText(a);
-        if (text) speakAnswer(text);
-      }
+      if (finishedAnswer) target.voice?.('', true);
+      else if (target.voice) recordingState.audio?.stopVoice?.();
       if (status === 'failed') parts.presentation.report(error);
       parts.presentation.update(); parts.persistence.save();
       followups.sendPendingNotes();
     });
     client.on('disconnected', message => {
+      stopAnswerVoice();
       preview.cancel();
       activeAnswer?.notesRepair?.abort();
       void parts.live.endLive();
@@ -871,6 +896,7 @@ function createAnswers(environment, parts) {
       return true;
     },
     'stop': async () => {
+      stopAnswerVoice();
       if (activeAnswer?.notesRepair) {
         activeAnswer.notesRepair.abort();
         preview.cancel();
@@ -884,11 +910,11 @@ function createAnswers(environment, parts) {
       return parts.presentation.snapshot();
     },
     'replay-answer': async (payload) => { replayAnswer(payload); return parts.presentation.snapshot(); },
-    'stop-voice': async () => { recordingState.audio.stopVoice?.(); return parts.presentation.snapshot(); },
+    'stop-voice': async () => { stopAnswerVoice(); return parts.presentation.snapshot(); },
   };
 
   return {
-    pendingPaint, closeAnswerWork, codexFolderContext: codexFiles.context,
+    pendingPaint, stopAnswerVoice, closeAnswerWork, codexFolderContext: codexFiles.context,
     canRestartBriefly, briefRestartAction, briefReplyActive: () => !!activeAnswer?.brief,
     generatingNotes: () => requestingNotes || !!(activeAnswer?.notesRequest && !activeAnswer.chatTurn),
     ask, replayAnswer, answerError, quickReplyPrompt, bindProviderEvents, actions,

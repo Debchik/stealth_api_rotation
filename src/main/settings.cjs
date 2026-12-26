@@ -13,7 +13,7 @@ const { QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { REPLY_PACES } = require('../conversation/reply-pace.cjs');
 const { buildInstructions } = require('../conversation/prompts.cjs');
 
-const WIDGET_FLAGS = ['autoReply', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
+const WIDGET_FLAGS = ['autoReply', 'speakFirstTwo', 'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot'];
 const SETTINGS_FLAGS = [
   'autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes', 'contentProtection', 'noFocusWhenPrivate', 'showRequestDetails',
 ];
@@ -143,11 +143,11 @@ function createSettings(environment, parts) {
         const { speakAnswers, voiceOutput } = payload;
         if (typeof speakAnswers === 'boolean' && speakAnswers !== settingsState.preferences.speakAnswers) {
           settingsState.preferences.speakAnswers = speakAnswers;
-          if (!speakAnswers && recordingState.audio.voiceActive) recordingState.audio.stopVoice();
+          if (!speakAnswers) parts.answers.stopAnswerVoice();
         }
         if (typeof voiceOutput === 'string' && voiceOutput !== settingsState.preferences.voiceOutput) {
           settingsState.preferences.voiceOutput = voiceOutput;
-          if (recordingState.audio.voiceActive) recordingState.audio.stopVoice();
+          parts.answers.stopAnswerVoice();
         }
       }
       if (typeof payload.displayId==='string' && (!payload.displayId || screen.getAllDisplays().some(d=>String(d.id)===payload.displayId))) {

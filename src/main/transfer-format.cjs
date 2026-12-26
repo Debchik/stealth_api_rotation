@@ -73,6 +73,7 @@ function chatData(chat, image, ui) {
     check(['Me', 'Computer'].includes(record(line).source));
     const text = string(line.text);
     const entry = { id: string(ui ? transcriptKey(line) : line.id, 65536), source: line.source, text };
+    if (line.duringVoicePlayback === true) entry.duringVoicePlayback = true;
     for (const field of ['at', 'speaker', 'seconds', 'duration']) {
       if (Number.isFinite(line[field])) entry[field] = line[field];
     }
@@ -123,7 +124,7 @@ function chatData(chat, image, ui) {
 function portableSettings(input) {
   const result = strings(record(input), ['theme', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'replyPace', 'diarizationEngine'], 60);
   for (const flag of ['autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes',
-    'contentProtection', 'noFocusWhenPrivate', 'autoReply', 'speakAnswers', 'echoSuppression', 'diarization', 'refineSpeakers',
+    'contentProtection', 'noFocusWhenPrivate', 'autoReply', 'speakAnswers', 'speakFirstTwo', 'echoSuppression', 'diarization', 'refineSpeakers',
     'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot', 'showRequestDetails']) {
     if (typeof input[flag] === 'boolean') result[flag] = input[flag];
   }

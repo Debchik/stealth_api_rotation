@@ -56,6 +56,11 @@ class AudioPipeline extends EventEmitter {
     if (this.closed || this.starting || this.captureProcess?.stopping) return;
     this.playback.play(this.capture, text, device, language);
   }
+  enqueueVoice(text, device, language) {
+    if (!this.closed && !this.starting && !this.captureProcess?.stopping) {
+      this.playback.enqueue(this.capture, text, device, language);
+    }
+  }
   stopVoice() { this.playback.stop(); }
   setEngine(engine, language) { this.transcription.setEngine(engine, language); }
   prepare() { return this.transcription.prepare(); }
@@ -127,6 +132,9 @@ class AudioPipeline extends EventEmitter {
         break;
       case 'speech':
         this.setSpeech(message.active === true, message.source ?? 'Computer');
+        break;
+      case 'voice-playing':
+        this.playback.started(capture.child, message);
         break;
       case 'voice-finished':
         this.playback.finished(capture.child, message);

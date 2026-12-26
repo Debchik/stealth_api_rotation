@@ -65,7 +65,7 @@ function createAnswerFollowups(parts, ask) {
       lastPause.delete(source);
       speechRevision++;
       cancelPause();
-      if (source === 'Computer') recordingState.audio.stopVoice?.();
+      if (source === 'Computer') parts.answers.stopAnswerVoice();
       return;
     }
     if (!speakingSources.delete(source) && lastPause.has(source)) return;

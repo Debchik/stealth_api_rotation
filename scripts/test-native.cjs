@@ -3,6 +3,8 @@ const { execFileSync } = require('node:child_process');
 const { compileCapture } = require('./compile-capture.cjs');
 
 process.chdir(path.resolve(__dirname, '..'));
-const output = path.join('.build', 'PCMTests');
-compileCapture('tests/native/pcm.swift', output);
-execFileSync(output, [], { stdio: 'inherit' });
+for (const [source, binary] of [['pcm', 'PCMTests'], ['synthesis', 'SpeechTests']]) {
+  const output = path.join('.build', binary);
+  compileCapture('tests/native/' + source + '.swift', output);
+  execFileSync(output, [], { stdio: 'inherit' });
+}

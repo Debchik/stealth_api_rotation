@@ -46,7 +46,7 @@ function defaultPreferences() {
     diarizationEngine: 'community-1', refineSpeakers: false,
     baseInstructions: BASE_INSTRUCTIONS, transcribeInstructions: TRANSCRIBE_INSTRUCTIONS,
     shortcutDefaultsVersion: SHORTCUT_DEFAULTS_VERSION, shortcuts: {...DEFAULT_SHORTCUTS},
-    autoReply: false, speakAnswers: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', panelOpacity: 100, answerFontSize: 14,
+    autoReply: false, speakAnswers: false, speakFirstTwo: false, voiceOutput: '', echoSuppression: true, diarization: false, systemContext: true, knowledgeSearch: true, knowledgeAgent: false, multiScreenshot: true, displayId: '', panelOpacity: 100, answerFontSize: 14,
     quickReplies: [], codexProfileHome: '', codexProfiles: [], claudeProfileHome: '', claudeProfiles: [],
     antigravityProfileHome: '', antigravityProfiles: [], connectedProviders: [],
   };
@@ -109,6 +109,7 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
   if (!macOS || !BROWSER_MICROPHONE_APPS.includes(preferences.microphoneBrowser)) preferences.microphoneBrowser = '';
   if (typeof preferences.voiceOutput !== 'string') preferences.voiceOutput = '';
   if (typeof preferences.liveVoice !== 'string' || !/^[a-z]{0,40}$/.test(preferences.liveVoice)) preferences.liveVoice = '';
+  preferences.speakFirstTwo = saved?.speakFirstTwo === true;
   if (typeof saved?.speakAnswers !== 'boolean') preferences.speakAnswers = !!preferences.voiceOutput;
   if (!THEMES.includes(preferences.theme)) preferences.theme = DEFAULT_THEME;
   if (!REPLY_PACES.includes(preferences.replyPace)) preferences.replyPace = defaults.replyPace;

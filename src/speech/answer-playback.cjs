@@ -6,6 +6,7 @@ class AnswerPlayback extends EventEmitter {
   #playing;
   #standalone;
   #sequence = 0;
+  #waiting = [];
 
   constructor(helper) {
     super();
@@ -18,10 +19,33 @@ class AnswerPlayback extends EventEmitter {
 
   play(capture, text, device, language) {
     const child = capture || this.#startHelper();
-    const id = String(++this.#sequence);
-    this.#playing = { child, id, standalone: !capture };
-    child.stdin.write(`speak:${JSON.stringify({ id, text, device, language })}\n`);
+    this.#send(child, !capture, text, device, language);
     this.emit('change');
+  }
+
+  enqueue(capture, text, device, language) {
+    if (!this.#playing) return this.play(capture, text, device, language);
+    this.#waiting.push({ text, device, language, id: String(++this.#sequence) });
+    this.#prepare();
+  }
+
+  started(child, { id }) {
+    if (child !== this.#playing?.child || id !== this.#playing.id) return;
+    this.#playing.started = true;
+    this.#prepare();
+  }
+
+  #prepare() {
+    const next = this.#waiting[0];
+    if (!this.#playing?.started || !next || this.#playing.prepared) return;
+    const { child, id } = this.#playing;
+    this.#playing.prepared = true;
+    child.stdin.write('speak:' + JSON.stringify({ ...next, prepareAfter: id }) + '\n');
+  }
+
+  #send(child, standalone, text, device, language, id = String(++this.#sequence)) {
+    this.#playing = { child, id, standalone };
+    child.stdin.write(`speak:${JSON.stringify({ id, text, device, language })}\n`);
   }
 
   #startHelper() {
@@ -29,6 +53,7 @@ class AnswerPlayback extends EventEmitter {
     child.stdin.on('error', () => {});
     child.on('error', () => {}); // The close event also covers spawn failure.
     const lines = readJsonLines(child.stdout, message => {
+      if (message.type === 'voice-playing') this.started(child, message);
       if (message.type === 'voice-finished') this.finished(child, message);
     });
     const exit = Promise.withResolvers();
@@ -46,6 +71,11 @@ class AnswerPlayback extends EventEmitter {
   finished(child, { id, message }) {
     if (this.#playing?.child !== child || this.#playing.id !== id) return;
     const { standalone } = this.#playing;
+    if (!message && this.#waiting.length) {
+      const next = this.#waiting.shift();
+      this.#send(child, standalone, next.text, next.device, next.language, next.id);
+      return;
+    }
     this.#clear();
     if (standalone) child.stdin.end();
     if (message) this.emit('problem', message);
@@ -66,6 +96,7 @@ class AnswerPlayback extends EventEmitter {
   }
 
   #clear() {
+    this.#waiting.length = 0;
     this.#playing = null;
     this.emit('change');
   }
