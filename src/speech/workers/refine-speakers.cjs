@@ -8,7 +8,7 @@ let clips = [], size = 0, model;
 
 async function flush() {
   if (!size) return;
-  model ??= await communityModel(workerData.cache);
+  model ??= await communityModel(workerData.cache, workerData.hardwareAcceleration);
   const audio = new Float32Array(size);
   const spans = [];
   let offset = 0;

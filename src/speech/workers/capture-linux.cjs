@@ -134,6 +134,11 @@ class Segmenter {
     emit({ type: 'speech', source: this.source, active });
   }
 
+  preview() {
+    if (!this.microphone || this.voice < this.minimumSpeech) return;
+    emit({ type: 'mic-preview', at: this.at, speechEndedAt: this.speechEndedAt, pcm: Buffer.concat(this.frames).toString('base64') });
+  }
+
   flush() {
     if (this.voice >= this.minimumSpeech) {
       const file = path.join(this.directory, `${randomUUID()}.wav`);
@@ -187,6 +192,9 @@ async function listen(directory, args, source) {
     if (stopping) return;
     try {
       if (line === 'stop') stop();
+      if (line === 'mic-preview') {
+        for (const { segmenter } of inputs) segmenter.preview();
+      }
       if (line.startsWith('flush:')) {
         for (const { segmenter } of inputs) segmenter.flushBuffered();
         emit({ type: 'flushed', id: line.slice(6) });
@@ -210,7 +218,7 @@ async function listen(directory, args, source) {
     if (defaultSink) inputs.push(record(`${defaultSink}.monitor`, 'Computer'));
     await Promise.all(inputs.map(({ started }) => started));
     if (stopping) return;
-    emit({ type: 'started', backend: 'pulse' });
+    emit({ type: 'started', backend: 'pulse', micPreview: true });
     interval = setInterval(() => {
       try { for (const { segmenter } of inputs) segmenter.checkIdle(); }
       catch (error) { fail(error); }

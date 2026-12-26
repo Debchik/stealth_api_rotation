@@ -4,6 +4,7 @@ const MAX_DELAY = RATE / 2;
 const MAX_LEAD = RATE / 5; // The capture clocks can still have a fixed device offset.
 const HOP = 960;
 const FILTER_RADIUS = 3;
+const COARSE_SCORE = 0.45;
 const MATCH_SCORE = 0.55;
 const TRACKED_MATCH_SCORE = 0.50;
 const REFLECTION_SEARCH = Math.round(RATE * 0.08);
@@ -64,16 +65,53 @@ function refineEcho(mic, ref, offset, from, to) {
   return { offset: best, score };
 }
 
-function matchEcho(mic, ref, from, to) {
-  let coarseEnergy = 0;
-  for (let i = 0; i < mic.length; i += 8) coarseEnergy += mic[i] ** 2;
-  if (coarseEnergy < 1e-5) return null;
+function scalarSearch(mic, ref, from, to, coarseEnergy) {
   let offset = from, score = 0;
   for (let i = from; i <= to; i += 4) {
     const candidate = correlation(mic, ref, i, 8, coarseEnergy);
     if (candidate > score) { offset = i; score = candidate; }
   }
-  return score >= 0.45 ? refineEcho(mic, ref, offset, from, to) : null;
+  return score >= COARSE_SCORE ? offset : -1;
+}
+
+// Each audio worker lazily reuses one 64 KiB page. Compilation also checks
+// SIMD support, so older engines or a missing module keep the JS search.
+let simdSearch;
+function loadSearch() {
+  try {
+    const bytes = require('node:fs').readFileSync(require.resolve('./echo-search.wasm'));
+    const { memory, search, __heap_base: base } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+    const samples = new Float64Array(memory.buffer, base.value);
+    return (mic, ref, from, to, energy) => {
+      const length = Math.ceil(mic.length / 8);
+      const count = Math.floor((to - from) / 4) + 1;
+      const playback = (length - 1) * 2 + count;
+      const total = length + playback;
+      // The final SIMD group may read up to seven extra (ignored) lanes.
+      if (simdSearch === scalarSearch || total + 7 > samples.length) return scalarSearch(mic, ref, from, to, energy);
+      for (let i = 0; i < length; i++) samples[i] = mic[i * 8];
+      for (let i = 0; i < playback; i++) samples[length + i] = ref[from + i * 4];
+      try {
+        const candidate = search(base.value, length, count, energy, COARSE_SCORE);
+        return candidate < 0 ? -1 : from + candidate * 4;
+      } catch {
+        simdSearch = scalarSearch;
+        return scalarSearch(mic, ref, from, to, energy);
+      } finally {
+        samples.fill(0, 0, total); // Do not retain microphone audio between calls.
+      }
+    };
+  } catch {
+    return scalarSearch;
+  }
+}
+
+function matchEcho(mic, ref, from, to, search) {
+  let coarseEnergy = 0;
+  for (let i = 0; i < mic.length; i += 8) coarseEnergy += mic[i] ** 2;
+  if (coarseEnergy < 1e-5) return null;
+  const offset = search(mic, ref, from, to, coarseEnergy);
+  return offset < 0 ? null : refineEcho(mic, ref, offset, from, to);
 }
 
 function highPass(samples) {
@@ -127,7 +165,7 @@ function fitEchoPaths(mic, ref, offsets) {
   return offsets.map((offset, index) => ({ offset, gain: Math.max(-4, Math.min(4, gains[index])) }));
 }
 
-function echoOffsets(mic, ref, offset, first, last) {
+function echoOffsets(mic, ref, offset, first, last, search) {
   const gain = echoGain(mic, ref, offset);
   const offsets = [offset];
   const residual = mic.map((sample, i) => sample - ref[offset + i] * gain);
@@ -137,7 +175,7 @@ function echoOffsets(mic, ref, offset, first, last) {
   // Start with the strongest path. Search nearby in the residual for reflections
   // and require a stronger match before subtracting any additional copy.
   for (let reflectionCount = 0; reflectionCount < MAX_REFLECTIONS; reflectionCount++) {
-    const reflection = matchEcho(residual, ref, from, to);
+    const reflection = matchEcho(residual, ref, from, to, search);
     if (!reflection || reflection.score < 0.6 || offsets.some(offset => Math.abs(offset - reflection.offset) < 4)) break;
     const gain = echoGain(residual, ref, reflection.offset);
     offsets.push(reflection.offset);
@@ -151,10 +189,11 @@ function echoOffsets(mic, ref, offset, first, last) {
 
 // Estimate the delayed playback paths on overlapping windows. Subtract only
 // correlated audio so independent speech on the microphone survives double-talk.
-function suppressEcho(microphone, reference) {
+function suppressEcho(microphone, reference, hardwareAcceleration = true) {
   if (!reference.some(value => Math.abs(value) >= 0.002)) {
     return { samples: microphone, changed: false, silent: false };
   }
+  const search = hardwareAcceleration ? (simdSearch ??= loadSearch()) : scalarSearch;
   const mic = highPass(microphone);
   const ref = highPass(reference);
   const echo = new Float32Array(mic.length);
@@ -170,13 +209,13 @@ function suppressEcho(microphone, reference) {
     if (trackedOffset !== undefined) match = refineEcho(block, ref, trackedOffset, start, last);
     if (!match || match.score < TRACKED_MATCH_SCORE) {
       if (trackedOffset !== undefined) {
-        match = matchEcho(block, ref, Math.max(start, trackedOffset - 128), Math.min(last, trackedOffset + 128));
+        match = matchEcho(block, ref, Math.max(start, trackedOffset - 128), Math.min(last, trackedOffset + 128), search);
       }
-      if (!match || match.score < MATCH_SCORE) match = matchEcho(block, ref, start, last);
+      if (!match || match.score < MATCH_SCORE) match = matchEcho(block, ref, start, last, search);
       if (!match || match.score < MATCH_SCORE) continue;
     }
     if (match.score >= MATCH_SCORE) delay = start + MAX_DELAY - match.offset;
-    const offsets = echoOffsets(block, ref, match.offset, start, last);
+    const offsets = echoOffsets(block, ref, match.offset, start, last, search);
     for (const { offset, gain } of fitEchoPaths(block, ref, offsets)) {
       for (let i = start; i < end; i++) {
         const weight = 1 - Math.abs(i - center) / HOP;

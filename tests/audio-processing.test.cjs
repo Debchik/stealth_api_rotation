@@ -14,6 +14,25 @@ function speechLike(seed, length) {
   });
 }
 
+test('SIMD echo search reuses one instance and matches scalar results on partial windows and boundary delays', t => {
+  const instance = t.mock.method(WebAssembly, 'Instance');
+  const length = RATE + 513;
+  const reference = speechLike(17, length + RATE * 0.7);
+  const voice = speechLike(63, length);
+  const mixed = voice.map((value, i) => value * 0.22 + 0.7 * reference[i + 6399] - 0.4 * reference[i + 5832]);
+  const leading = reference.slice(0, length);
+  const trailing = reference.slice(-length);
+  const inputs = [voice, leading, trailing, mixed];
+  const expected = inputs.map(samples => suppressEcho(samples, reference, false));
+  assert.equal(instance.mock.callCount(), 0);
+  assert.deepEqual(expected.map(result => result.changed), [false, true, true, true]);
+  for (const [i, samples] of inputs.entries()) {
+    assert.deepEqual(suppressEcho(samples, reference, true), expected[i]);
+  }
+  assert.equal(instance.mock.callCount(), 1);
+  assert.ok(instance.mock.calls[0].result.exports.search);
+});
+
 test('playback reference follows capture timestamps and suppresses delayed echo while retaining local speech', () => {
   const reference = new PlaybackReference();
   const playback = speechLike(42, RATE * 2);

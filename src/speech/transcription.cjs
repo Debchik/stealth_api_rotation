@@ -27,6 +27,11 @@ class SpeechTranscription extends EventEmitter {
     return Boolean(this.dictation && !this.fallback && this.engine === 'codex');
   }
 
+  // Speculative recognition never occupies a slot in the final transcript queue.
+  get pendingCount() {
+    return this.pending.size - Number(this.pending.has(this.previewId));
+  }
+
   engineLabel() {
     if (this.usesCodex()) return 'Codex dictation';
     return modelName(this.engine);
@@ -174,11 +179,11 @@ class SpeechTranscription extends EventEmitter {
       if (type !== 'error') job.resolve({ ...message, engine });
       else job.reject(new Error(message.message));
     }
-    this.emit('pending');
+    if (id !== this.previewId) this.emit('pending');
   }
 
   #reserve(job) {
-    if (this.pending.size >= QUEUE_LIMIT) {
+    if (this.pendingCount >= QUEUE_LIMIT) {
       throw new Error('Speech recognition cannot keep up. Stop Listen and start it again.');
     }
     const id = ++this.sequence;
@@ -191,13 +196,21 @@ class SpeechTranscription extends EventEmitter {
         job.reject(new Error('Transcription timed out. Restart Listen to continue.'));
       }, 60_000);
     }
-    this.emit('pending');
+    if (job?.preview) this.previewId = id;
+    else this.emit('pending');
     return id;
   }
 
   #release(id) {
     this.pending.delete(id);
-    this.emit('pending');
+    if (id !== this.previewId) this.emit('pending');
+  }
+
+  async preview(wav, hint, signal) {
+    if (this.closed || this.pending.size || this.inFlight.size || signal.aborted) return;
+    // A failed preview must not switch the engine or retry an audio upload locally.
+    if (this.usesCodex()) return this.dictation.transcribe(wav, 'Me', signal);
+    if (this.workerReady && !this.unloading) return this.#recognize(wav, 'Me', hint, true);
   }
 
   async transcribe(file, source, hint) {
@@ -212,11 +225,21 @@ class SpeechTranscription extends EventEmitter {
       }
     }
 
+    return this.transcribeLocal(file, source, hint);
+  }
+
+  async transcribeLocal(file, source, hint) {
     await this.prepare();
+    return this.#recognize(file, source, hint, false);
+  }
+
+  #recognize(file, source, hint, preview) {
     const job = Promise.withResolvers();
+    job.preview = preview;
     const id = this.#reserve(job);
     try {
-      const frame = JSON.stringify({ id, path: file, source, ...(this.engine === 'whisper' && hint && {hint}) });
+      const input = Buffer.isBuffer(file) ? { wav: file.toString('base64') } : { path: file };
+      const frame = JSON.stringify({ id, ...input, source, ...(this.engine === 'whisper' && hint && {hint}) });
       this.asr.stdin.write(frame + '\n');
     } catch (error) {
       clearTimeout(job.timer);

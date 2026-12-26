@@ -13,7 +13,11 @@ function start() {
     publish({ type: 'error', message: 'Fixture permission denied' });
     process.exit(1);
   }
-  publish({ type: 'started' });
+  publish({ type: 'started', micPreview: scenario === 'speech-preview' });
+  if (scenario === 'speech-preview') {
+    publish({ type: 'speech', source: 'Me', active: true });
+    setTimeout(() => publish({ type: 'level', source: 'Me', value: 0.2 }), 650);
+  }
   if (scenario === 'crash') setTimeout(crash, 30);
 }
 
@@ -24,6 +28,10 @@ function speech() {
 }
 
 function handle(line) {
+  if (line === 'mic-preview' && scenario === 'speech-preview') {
+    publish({ type: 'mic-preview', at: 1, speechEndedAt: 1.8, pcm: Buffer.alloc(25600).toString('base64') });
+    return;
+  }
   const divider = line.indexOf(':');
   if (divider < 0) return process.exit(0);
   switch (line.slice(0, divider)) {

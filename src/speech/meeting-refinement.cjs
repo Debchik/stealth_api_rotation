@@ -38,11 +38,13 @@ function applyRefinement(entries, turns, nextSpeaker) {
 }
 
 class MeetingRefinement {
-  constructor(cache, sessionId) {
+  constructor(cache, sessionId, hardwareAcceleration) {
     this.sessionId = sessionId;
     this.entries = new Set();
     this.pendingBytes = 0;
-    this.worker = new Worker(path.join(__dirname, 'workers', 'refine-speakers.cjs'), { workerData: { cache } });
+    this.worker = new Worker(path.join(__dirname, 'workers', 'refine-speakers.cjs'), {
+      workerData: { cache, hardwareAcceleration },
+    });
     this.worker.on('message', message => {
       if (message.error) this.close();
       else if (message.turns) this.result?.resolve(message.turns);
@@ -60,7 +62,7 @@ class MeetingRefinement {
       if (this.closed) return;
       this.pendingBytes += bytes.length;
       // Do not let a slow download or stalled backend queue an entire meeting.
-      if (this.pendingBytes > 180 * RATE * 2) return this.close();
+      if (this.pendingBytes > 180 * RATE * 2) return void this.close();
       this.worker.postMessage({ bytes, at });
     } catch { this.close(); }
   }
@@ -78,12 +80,13 @@ class MeetingRefinement {
   }
 
   close() {
-    if (this.closed) return;
+    if (this.closed) return this.termination;
     this.closed = true;
     clearTimeout(this.timeout);
     this.result?.resolve(null);
     this.entries.clear();
-    void this.worker.terminate();
+    this.termination = this.worker.terminate();
+    return this.termination;
   }
 }
 

@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { errorNotice } = require('../shared/errors.cjs');
+const { interfaceLocales } = require('../shared/i18n.js');
 const { downloadModelFile } = require('./workers/model-download.cjs');
 
 const ONNX = {
@@ -55,7 +56,7 @@ const MODELS = {
 };
 const LOCAL_ENGINES = Object.keys(MODELS);
 const SUPPORTED_ENGINES = [...LOCAL_ENGINES, 'codex'];
-const WHISPER_LANGUAGES = ['auto', 'ru', 'en'];
+const WHISPER_LANGUAGES = ['auto', ...interfaceLocales.filter(item => item.whisper).map(item => item.id)];
 const localEngine = engine => LOCAL_ENGINES.includes(engine) ? engine : 'parakeet';
 const modelName = engine => MODELS[localEngine(engine)].name;
 

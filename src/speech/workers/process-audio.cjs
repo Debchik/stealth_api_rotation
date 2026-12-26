@@ -14,14 +14,14 @@ function prepareDiarization() {
   loading = createDiarizer(workerData).then(model => {
     diarizer = model;
     diarizer.reset(firstSpeaker);
-    emit({ type: 'diarization-ready' });
+    emit({ type: 'diarization-ready', provider: diarizer.model.provider });
   }).catch(error => emit({ type: 'diarization-error', message: error.message })).finally(() => { loading = null; });
 }
 
 async function label({ id, file, wordAligned }) {
   const samples = readWav(readFileSync(file));
   const turns = await diarizer.turns(samples);
-  emit({ id, turns: turns.map(({ start, end, speaker }) => ({
+  emit({ id, provider: diarizer.model.provider, turns: turns.map(({ start, end, speaker }) => ({
     speaker, offset: start / RATE, duration: (end - start) / RATE,
     audio: turns.length > 1 && !wordAligned ? writeWav(samples.subarray(start, end)) : undefined,
   })) });
@@ -56,9 +56,9 @@ parentPort.on('message', message => {
     return;
   }
   try {
-    const samples = readWav(readFileSync(file));
+    const samples = readWav(typeof file === 'string' ? readFileSync(file) : Buffer.from(file));
     const playback = reference.forMicrophone(at, samples.length);
-    const result = playback && suppressEcho(samples, playback);
+    const result = playback && suppressEcho(samples, playback, workerData.hardwareAcceleration);
     emit({ id, skip: result?.silent, audio: result?.changed && !result.silent ? writeWav(result.samples) : undefined });
   } catch (error) {
     emit({ id, error: error.message });
