@@ -76,47 +76,53 @@ function createMaterials(environment, parts) {
 
   function memoryById(id) {
     const doc = knowledgeBase.documents.get(id);
-    if (!doc?.memory) throw new Error('Memory not found.');
+    if (!doc?.memory) throw new Error('Note not found.');
     return doc;
   }
 
-  async function saveMemory({ id, name, text, enabled, profileId, sessionId }) {
+  async function changeKnowledge(profileId, change) {
     requireMaterialProfile(profileId);
-    if (!profileId || (sessionId && (sessionId !== parts.sessions.active()?.id || profileId !== activeMaterialProfileId()))) {
-      throw new Error('The active chat changed. Choose the profile again.');
-    }
     if (materialsState.importingKnowledgeProfileId || materialsState.deletingMaterialProfile) {
       throw new Error('Wait for the current operation to finish.');
     }
+    materialsState.importingKnowledgeProfileId = profileId;
+    try {
+      await change();
+    } finally {
+      materialsState.importingKnowledgeProfileId = undefined;
+      parts.presentation.update();
+    }
+    return parts.presentation.snapshot();
+  }
+
+  async function saveMemory({ id, name, text, enabled, profileId, sessionId }) {
+    if (!profileId || (sessionId && (sessionId !== parts.sessions.active()?.id || profileId !== activeMaterialProfileId()))) {
+      throw new Error('The active chat changed. Choose the profile again.');
+    }
     const previous = id ? memoryById(id) : null;
-    if (previous && previous.profileId !== profileId) throw new Error('Memory not found.');
+    if (previous && previous.profileId !== profileId) throw new Error('Note not found.');
     const content = (text ?? previous?.chunks[0].text ?? '').trim();
-    if (!content || content.length > MEMORY_LIMIT) throw new Error('Enter a memory of up to 1,200 characters.');
+    if (!content || content.length > MEMORY_LIMIT) throw new Error('Enter a note of up to 1,200 characters.');
     const normalize = value => value.toLowerCase().replace(/\s+/gu, ' ').trim();
     const key = normalize(content);
     for (const doc of knowledgeBase.documents.values()) {
       if (doc.memory && doc.id !== id && doc.profileId === profileId && normalize(doc.chunks[0].text) === key) {
-        throw new Error('This memory already exists in this profile.');
+        throw new Error('This note already exists in this knowledge base.');
       }
     }
     const defaultName = value => value.split('\n', 1)[0].slice(0, 80);
     const requestedName = (name ?? previous?.name)?.trim();
     const autoNamed = previous && requestedName === defaultName(previous.chunks[0].text);
     const title = requestedName && !autoNamed ? requestedName.slice(0, 80) : defaultName(content);
-    materialsState.importingKnowledgeProfileId = profileId;
-    try {
+    return changeKnowledge(profileId, async () => {
       if (previous) {
         await knowledgeBase.updateMemory(id, title, content, enabled ?? previous.enabled);
         await materialsState.semanticIndex?.remove(id);
       } else {
         await knowledgeBase.add(title, content, profileId, { memory: true, enabled });
       }
-    } finally {
-      materialsState.importingKnowledgeProfileId = undefined;
       materialsState.semanticIndex?.refresh();
-      parts.presentation.update();
-    }
-    return parts.presentation.snapshot();
+    });
   }
 
   async function importKnowledgeDocuments(profileId) {
@@ -178,7 +184,7 @@ function createMaterials(environment, parts) {
     const { response } = await dialog.showMessageBox(parts.windows.dialogParent(), {
       type: 'warning',
       message: parts.presentation.ui('Delete the profile “{name}”?', { name: profile.name }),
-      detail: parts.presentation.ui('This removes the profile’s context, memories and knowledge base documents from Artёmio. Original files stay on your device. Chats using this profile will switch to Global.'),
+      detail: parts.presentation.ui('This removes the profile’s user context and knowledge base from Artёmio. Original files stay on your device. Chats using this profile will switch to Global.'),
       buttons: [parts.presentation.ui('Cancel'), parts.presentation.ui('Delete')], defaultId: 0, cancelId: 0,
     });
     if (response !== 1 || lifecycleState.quitting) return false;
@@ -367,17 +373,14 @@ function createMaterials(environment, parts) {
     'remove-context': async (payload) => { materialsState.contextItems=materialsState.contextItems.filter(c=>c.id!==payload);parts.persistence.save();parts.presentation.update();return parts.presentation.snapshot(); },
     'save-memory': saveMemory,
     'memory-text': id => memoryById(id).chunks[0].text,
+    'set-knowledge-enabled': ({ id, enabled, profileId }) =>
+      changeKnowledge(profileId, () => knowledgeBase.setEnabled(id, enabled, profileId)),
     'add-knowledge-files': async (payload) => { await importKnowledgeDocuments(requireMaterialProfile(payload)); return parts.presentation.snapshot(); },
     'retry-knowledge-index': async () => { materialsState.semanticIndex?.refresh(); return parts.presentation.snapshot(); },
     'remove-knowledge-document': async (payload) => {
-      if (knowledgeBase.documents.has(payload)) {
-        if (materialsState.importingKnowledgeProfileId === knowledgeBase.documents.get(payload).profileId) {
-          throw new Error('Wait for the current operation to finish.');
-        }
-        await removeKnowledgeDocument(payload);
-        parts.presentation.update();
-      }
-      return parts.presentation.snapshot();
+      const doc = knowledgeBase.documents.get(payload);
+      if (!doc) return parts.presentation.snapshot();
+      return changeKnowledge(doc.profileId, () => removeKnowledgeDocument(payload));
     },
   };
 

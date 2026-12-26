@@ -262,15 +262,25 @@ test('legacy inline screenshots become independent images, and a selected chat c
   assert.equal(await b.action('image-preview', image.id), 'data:image/png;base64,' + png.toString('base64'));
 });
 
-test('profile transfer preserves a paused memory without putting it into always-on context', async t => {
+test('profile transfer preserves paused files and notes without putting them into always-on context', async t => {
   const { a, b, save, preview, apply } = await setup(t);
   await a.action('save-memory', { profileId:'team', text:'Project uses SQLite.', enabled:false });
+  const id = await a.run("knowledgeBase.add('Database.md', 'SQLite guide', 'team')");
+  await a.action('set-knowledge-enabled', { id, profileId: 'team', enabled: false });
   assert.equal(await save(), true);
   await apply(await preview());
-  const [record] = b.snapshot().knowledgeDocuments;
+  const { knowledgeDocuments, contextItems } = b.snapshot();
+  const record = knowledgeDocuments.find(item => item.memory);
+  const file = knowledgeDocuments.find(item => !item.memory);
+  assert.equal(file.name, 'Database.md');
+  assert.equal(file.enabled, false);
+  assert.equal(file.profileId, record.profileId);
+  assert.equal(contextItems.length, 1);
   assert.equal(record.memory, true);
   assert.equal(record.enabled, false);
   assert.notEqual(record.profileId, 'team');
   assert.equal(b.run("knowledgeBase.rank('SQLite').length"), 0);
   assert.equal(await b.action('memory-text', record.id), 'Project uses SQLite.');
+  await b.action('set-knowledge-enabled', { id: file.id, profileId: file.profileId, enabled: true });
+  assert.deepEqual(b.run("knowledgeBase.search('SQLite').map(item => item.name)"), ['Database.md']);
 });

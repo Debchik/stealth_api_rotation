@@ -41,25 +41,33 @@ async function loadModel(directory, onDownload) {
   const pad = BigInt(tokenizer.token_to_id(config.pad_token));
   const end = tokenizer.token_to_id(config.eos_token);
 
-  return async (texts, query) => {
+  function inputs(tokens) {
+    const width = Math.max(...tokens.map(ids => ids.length));
+    const shape = [tokens.length, width];
+    const ids = new BigInt64Array(tokens.length * width).fill(pad);
+    const masks = new BigInt64Array(ids.length);
+    for (const [row, sequence] of tokens.entries()) {
+      ids.set(sequence.map(BigInt), row * width);
+      masks.fill(1n, row * width, row * width + sequence.length);
+    }
+    return {
+      input_ids: new Tensor('int64', ids, shape),
+      attention_mask: new Tensor('int64', masks, shape),
+    };
+  }
+
+  async function embed(texts, query) {
     // E5 uses distinct prefixes for questions and documents, in every language.
     const prefix = query ? 'query: ' : 'passage: ';
     const tokens = texts.map(text => {
       const { ids } = tokenizer.encode(prefix + text, { add_special_tokens: true });
       return ids.length <= config.model_max_length ? ids : [...ids.slice(0, config.model_max_length - 1), end];
     });
-    const width = Math.max(...tokens.map(ids => ids.length));
-    const shape = [texts.length, width];
-    const ids = new BigInt64Array(texts.length * width).fill(pad);
-    const masks = new BigInt64Array(ids.length);
-    for (const [row, sequence] of tokens.entries()) {
-      ids.set(sequence.map(BigInt), row * width);
-      masks.fill(1n, row * width, row * width + sequence.length);
-    }
+    const feeds = inputs(tokens);
+    const shape = feeds.input_ids.dims;
+    const width = shape[1];
     const { last_hidden_state: hidden } = await session.run({
-      input_ids: new Tensor('int64', ids, shape),
-      attention_mask: new Tensor('int64', masks, shape),
-      token_type_ids: new Tensor('int64', new BigInt64Array(ids.length), shape),
+      ...feeds, token_type_ids: new Tensor('int64', new BigInt64Array(tokens.length * width), shape),
     });
     const vectors = new Float32Array(texts.length * DIMENSIONS);
     const data = hidden.data;
@@ -73,17 +81,65 @@ async function loadModel(directory, onDownload) {
       if (magnitude > 0) for (let column = 0; column < DIMENSIONS; column++) vector[column] /= magnitude;
     }
     return vectors;
-  };
+  }
+
+  // Both pinned models use the same XLM-R vocabulary and pair separators.
+  // Fetch only the weights. A missing or broken reranker must not disable E5.
+  let scorer, loading;
+  async function loadScorer() {
+    const file = path.join(directory, 'reranker-1427fd65.onnx');
+    const checksum = [118620017, '1825907d6c1a9001ff78124780bbde20a614a8c3df3b63409cf3c72c6fe5c8b4'];
+    const open = async () => {
+      scorer = await InferenceSession.create(file, {
+        executionProviders: ['cpu'], intraOpNumThreads: 2, interOpNumThreads: 1,
+      });
+    };
+    if (!await matchesFile(file, ...checksum)) {
+      const url = 'https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/resolve/' +
+        '1427fd652930e4ba29e8149678df786c240d8825/onnx/model_qint8_arm64.onnx';
+      // A slow download must not hold up the embedding queue or the first chat.
+      void downloadModelFile(url, file, checksum).then(open).catch(() => {});
+      return;
+    }
+    await open();
+  }
+
+  async function scorePairs(question, texts, until) {
+    if (!scorer) {
+      loading ||= loadScorer().catch(() => null);
+      await loading;
+      if (!scorer) return null;
+    }
+    const scores = [];
+    // Individual pairs keep int8 quantization independent of other candidates.
+    for (const text of texts) {
+      if (Date.now() >= until) return null;
+      const { ids } = tokenizer.encode(question, { text_pair: text, add_special_tokens: true });
+      if (ids.length > config.model_max_length) {
+        ids.length = config.model_max_length;
+        ids[ids.length - 1] = end;
+      }
+      const { logits } = await scorer.run(inputs([ids]));
+      scores.push(logits.data[0]);
+    }
+    return scores;
+  }
+  return { embed, scorePairs };
 }
 
 if (parentPort) {
   let model;
   let queue = Promise.resolve();
-  parentPort.on('message', ({ id, texts, query }) => {
+  parentPort.on('message', ({ id, texts, query, question, until }) => {
     queue = queue.then(async () => {
       try {
         model ||= await loadModel(workerData.directory, () => parentPort.postMessage({ downloading: true }));
-        const vectors = await model(texts, query);
+        if (question !== undefined) {
+          const scores = await model.scorePairs(question, texts, until).catch(() => null);
+          parentPort.postMessage({ id, scores });
+          return;
+        }
+        const vectors = await model.embed(texts, query);
         parentPort.postMessage({ id, vectors }, [vectors.buffer]);
       } catch (error) {
         parentPort.postMessage({ id, error: error.message });
@@ -92,4 +148,11 @@ if (parentPort) {
   });
 }
 
-module.exports = { REVISION, DIMENSIONS };
+async function hasCachedModel(directory) {
+  for (const [file, [, size, hash]] of Object.entries(MODEL_FILES)) {
+    if (!await matchesFile(path.join(directory, file), size, hash)) return false;
+  }
+  return true;
+}
+
+module.exports = { REVISION, DIMENSIONS, hasCachedModel };

@@ -52,6 +52,27 @@ test('semantic matches are retrieved without any shared keywords and reused afte
   assert.deepEqual(await retrieveKnowledge(library, reader, 'Когда мне вернут деньги?'), []);
 });
 
+test('a file and a note with the same title and content use the same text in both indexes', async t => {
+  const directory = await temporaryDirectory(t);
+  const library = new KnowledgeBase(directory);
+  const title = 'Project Aurora';
+  const text = 'Release planned for April.';
+  await library.add(title + '.md', text);
+  await library.add(title, text, 'global', { memory: true });
+  assert.deepEqual(library.rank('Aurora').map(row => row.name), [title + '.md', title]);
+  assert.deepEqual(library.rank('md'), []);
+
+  const index = new SemanticIndex({ documents: library.documents, directory, onChange() {} });
+  t.after(() => index.close());
+  const passages = [];
+  index.embed = async texts => {
+    passages.push(...texts);
+    return new Float32Array(texts.length * DIMENSIONS);
+  };
+  await index.indexAll();
+  assert.deepEqual(passages, [title + '\n' + text, title + '\n' + text]);
+});
+
 test('the optional agent expands only the query and the variants are searched locally', async t => {
   const directory = await temporaryDirectory(t);
   const library = new KnowledgeBase(directory);
@@ -157,6 +178,59 @@ test('search finds relevant fragments near the end of a large file and updates a
   const afterRemoval = new KnowledgeBase(directory);
   await afterRemoval.load();
   assert.deepEqual(afterRemoval.list().map(doc => doc.name), ['maintenance.md']);
+});
+
+test('a file can leave and rejoin search without reimporting, reindexing or changing its text', async t => {
+  const dataDir = await temporaryDirectory(t);
+  const h = harness({ dataDir, fileSystem: { readFile: fs.readFile } });
+  const source = path.join(dataDir, 'rates.txt');
+  const text = 'Archive of earlier decisions.\n'.repeat(140) + 'Velvet subscriptions cost 42 credits.\n';
+  await fs.writeFile(source, text);
+  h.electron.dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [source] });
+  await h.run("action('add-knowledge-files', 'global')");
+  const library = h.run('knowledgeBase');
+  const [{ id, enabled }] = library.list();
+  assert.equal(enabled, true);
+  const chunks = library.documents.get(id).chunks;
+  assert.ok(chunks.length > 1);
+  const query = 'What do Velvet subscriptions cost?';
+  const toggle = enabled => h.run(`action('set-knowledge-enabled', ${JSON.stringify({ id, profileId: 'global', enabled })})`);
+  const before = library.search(query);
+  assert.match(before[0].text, /42 credits/);
+  const saved = path.join(dataDir, 'knowledge', id + '.json');
+  const original = JSON.parse(await fs.readFile(saved, 'utf8'));
+  await fs.rm(source);
+  const snapshot = await toggle(false);
+  assert.equal(snapshot.knowledgeDocuments[0].enabled, false);
+  assert.equal(snapshot.knowledgeDocuments[0].memory, undefined);
+  assert.equal(snapshot.knowledgeDocuments[0].text, undefined);
+  assert.deepEqual(JSON.parse(await fs.readFile(saved, 'utf8')), { ...original, enabled: false });
+  assert.equal(library.documents.get(id).chunks, chunks);
+  assert.deepEqual(library.search(query), []);
+  const reopened = new KnowledgeBase(path.dirname(saved));
+  assert.equal(await reopened.load(), 0);
+  assert.equal(reopened.list()[0].enabled, false);
+  assert.deepEqual(reopened.search(query), []);
+  await toggle(true);
+  assert.equal(library.documents.get(id).chunks, chunks);
+  assert.deepEqual(library.search(query), before);
+  assert.deepEqual(JSON.parse(await fs.readFile(saved, 'utf8')), original);
+});
+
+test('legacy files are enabled and invalid or failed writes leave the current selection intact', async t => {
+  const directory = await temporaryDirectory(t);
+  const id = 'a5469d52-c107-4f16-8693-79608191d7ce';
+  const file = path.join(directory, id + '.json');
+  await fs.writeFile(file, JSON.stringify({ name: 'legacy.md', text: 'Velvet subscription' }));
+  const library = new KnowledgeBase(directory);
+  assert.equal(await library.load(), 0);
+  assert.equal(library.list()[0].enabled, true);
+  await assert.rejects(library.setEnabled(id, false, 'team'), /not found/);
+  await assert.rejects(library.setEnabled(id, 'false', 'global'), /Invalid/);
+  await fs.rm(file);
+  await assert.rejects(library.setEnabled(id, false, 'global'), { code: 'ENOENT' });
+  assert.equal(library.list()[0].enabled, true);
+  assert.equal(library.search('Velvet').length, 1);
 });
 
 test('imported excerpts and system context have independent chat controls', async t => {

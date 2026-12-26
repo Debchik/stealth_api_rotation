@@ -70,7 +70,7 @@ test('memory editing replaces the old index, honours disabled records and suppor
   assert.equal(app.run("knowledgeBase.rank('Aurora').length"), 0);
 });
 
-test('editing an unnamed note drops its old title and a generated search alone cannot disclose a note', async t => {
+test('editing an unnamed note drops its old title from search', async t => {
   const { app, save, reopen } = await setup(t);
   await save({ text: 'Velvet subscriptions cost 42 credits.' });
   const [{ id, name }] = app.snapshot().knowledgeDocuments;
@@ -78,6 +78,21 @@ test('editing an unnamed note drops its old title and a generated search alone c
   const library = await reopen();
   assert.deepEqual(library.rank('Velvet'), []);
   assert.equal(library.rank('Aurora').length, 1);
-  const suggest = async () => '["Aurora"]';
-  assert.deepEqual(await retrieveKnowledge(library, null, 'How does compaction work?', suggest, 'project'), []);
+});
+
+test('refinement searches files and enabled notes in the selected profile with the same keyword filter', async t => {
+  const { save, reopen } = await setup(t);
+  await save({ name: 'Launch', text: 'Aurora launches in April.' });
+  await save({ name: 'Paused', text: 'Aurora launches in June.', enabled: false });
+  await save({ name: 'Other profile', text: 'Aurora launches in May.', profileId: 'global' });
+  const library = await reopen();
+  await library.add('schedule.md', 'Aurora launches on a Monday.', 'project');
+  await library.add('outdated.md', 'Aurora launches on a Sunday.', 'project', { enabled: false });
+  const query = 'What is the release date?';
+  const search = refine => retrieveKnowledge(library, null, query, refine, 'project');
+  assert.deepEqual(await search(), []);
+  assert.deepEqual(await search(async () => '["Aurora compaction"]'), []);
+  const matches = await search(async () => '["Aurora launches"]');
+  assert.deepEqual(matches.map(row => row.name).sort(), ['Launch', 'schedule.md']);
+  assert.equal(matches.find(row => row.name === 'Launch').memory, true);
 });

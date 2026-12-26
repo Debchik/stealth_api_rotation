@@ -165,15 +165,15 @@ function portableMaterials(data) {
   const item = row => {
     const profileId = record(row).profileId ?? 'global';
     check(ids.has(profileId));
-    return { profileId, name: string(row.name, 1024), text: string(row.text) };
+    return { profileId, name: string(row.name, 1024), text: string(row.text), enabled: row.enabled !== false };
   };
-  const context = list(data.context, 10000).map(row => ({ ...item(row), enabled: row.enabled !== false }));
+  const context = list(data.context, 10000).map(item);
   const documents = list(data.documents, 10000).map(row => {
     const document = item(row);
     check(document.text.trim());
     if (row.memory === true) {
       check(document.text.length <= MEMORY_LIMIT);
-      return { ...document, memory: true, enabled: row.enabled !== false };
+      return { ...document, memory: true };
     }
     return document;
   });

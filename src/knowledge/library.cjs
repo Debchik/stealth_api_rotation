@@ -13,13 +13,21 @@ const STOP_WORDS = new Set((
   'какие какой ко когда кто ли мне мы на над нам наш не него нее нет но ну о об он она они от по под при про с себя сколько со так там ' +
   'те то того тоже тот тут ты у уже чем что чтобы это этой этот я'
 ).split(' '));
-const RUSSIAN_ENDING = /^([а-я]{4,}?)(?:иями|ями|ами|ого|ему|ому|ыми|ими|ая|яя|ое|ее|ые|ие|ей|ой|ий|ый|ою|ею|ов|ев|ам|ям|ах|ях|ию|ия|ии|ь|а|я|ы|и|у|ю|е|о)$/u;
+const RUSSIAN_ENDING = /^([а-я]{4,}?)(?:иями|ями|ами|ого|ему|ому|ыми|ими|ием|ая|яя|ое|ее|ые|ие|ей|ой|ий|ый|ою|ею|ов|ев|ам|ям|ах|ях|ию|ия|ии|ь|а|я|ы|и|у|ю|е|о)$/u;
+const SHORT_NOUN = /^([а-я]{2}[бвгджзклмнпрстфхцчшщ])[аеуяыи]$/u;
+
+function tokens(text) {
+  return text.toLowerCase().match(/[\p{L}\p{N}]+[+#]*/gu) || [];
+}
+
+function stemOf(token) {
+  const word = token.replace(/(?<=[a-z])[ёе](?=[a-z])/gu, 'e').replaceAll('ё', 'е');
+  if (word.length <= 1 || STOP_WORDS.has(word)) return;
+  return word.replace(/^([a-z]{3,})ies$/, '$1y').replace(/^([a-z]{4,}[^isu])s$/, '$1').replace(RUSSIAN_ENDING, '$1');
+}
 
 function terms(text) {
-  const words = text.toLowerCase().replace(/(?<=[a-z])[ёе](?=[a-z])/gu, 'e').replaceAll('ё', 'е').match(/[\p{L}\p{N}]+[+#]*/gu) || [];
-  return words.filter(word => word.length > 1 && !STOP_WORDS.has(word))
-    .map(word => word.replace(/^([a-z]{3,})ies$/, '$1y').replace(/^([a-z]{4,}[^isu])s$/, '$1'))
-    .map(word => word.replace(RUSSIAN_ENDING, '$1'));
+  return tokens(text).map(stemOf).filter(Boolean);
 }
 
 // Drop conversational scaffolding only from queries, never from the stored passages.
@@ -27,17 +35,46 @@ const FILLERS = new Set(terms(
   'about tell show give explain describe please thanks thank hello hi much more detail think ' +
   'привет здравствуй спасибо пожалуйста давай хорошо понятно понял ладно ага дела ' +
   'скажи расскажи рассказать подскажи ответь объясни предложи опиши думаешь можешь подробнее поподробнее ' +
-  'такое таким почему каким каких каков которых который тебя нашему нашего нашем мои мой будет можно это еще'
+  'такое таким почему каким каких каков которых который нашему нашего нашем будет можно это еще'
 ));
 
+const CONTEXT_WORDS = new Set(terms('тебя тебе твой твоем сейчас контекст база базе базы знаний память памяти context knowledge base memory currently'));
+
+function queryTokens(query) {
+  // Keep the original inflection for embeddings, but count a repeated stem only once.
+  const unique = new Map();
+  const words = tokens(query);
+  for (const word of words) {
+    const stem = stemOf(word);
+    if (stem && !FILLERS.has(stem) && !unique.has(stem)) unique.set(stem, word);
+    if (unique.size === 256) break;
+  }
+  // Asking what the assistant already sees shouldn't inject new material.
+  if (words.some(word => ['тебя', 'тебе', 'твой', 'твоем', 'твоём', 'your'].includes(word)) &&
+    [...unique.keys()].every(word => CONTEXT_WORDS.has(word))) unique.clear();
+  return unique;
+}
+
 function queryTerms(query) {
-  const unique = new Set(terms(query).filter(term => !FILLERS.has(term)));
-  return [...unique].slice(0, 256);
+  return [...queryTokens(query).keys()];
 }
 
 function overlap(chunk, words) {
   let matches = 0;
   for (const word of words) if (chunk.frequencies.has(word)) matches++;
+  return matches;
+}
+
+// A three-letter stem is ambiguous. Use inflections as corroborating evidence
+// for a semantic hit, never as an independent BM25 or full-coverage match.
+function relatedForms(chunk, words) {
+  let matches = 0;
+  for (const word of words) {
+    if (chunk.frequencies.has(word)) continue;
+    const root = word.replace(SHORT_NOUN, '$1');
+    if (root.length !== 3 || !/^[а-я]+$/u.test(root)) continue;
+    if (['', 'а', 'е', 'у', 'я', 'ы', 'и'].some(ending => chunk.frequencies.has(root + ending))) matches++;
+  }
   return matches;
 }
 
@@ -52,8 +89,8 @@ function nearbyTerms(chunk, words) {
   return false;
 }
 
-function memoryFields({ memory, enabled, updatedAt } = {}) {
-  return memory === true ? { memory, enabled: enabled !== false, updatedAt } : {};
+function documentFields({ memory, enabled, updatedAt } = {}) {
+  return { enabled: enabled !== false, ...(memory === true && { memory, updatedAt }) };
 }
 
 function* excerpts(text) {
@@ -107,7 +144,7 @@ class KnowledgeBase {
 
   list() {
     return Array.from(this.documents.values(), ({ id, name, chars, profileId, ...document }) => ({
-      id, name, chars, profileId, ...memoryFields(document),
+      id, name, chars, profileId, ...documentFields(document),
     })).sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -117,21 +154,36 @@ class KnowledgeBase {
 
   async updateMemory(id, name, text, enabled) {
     const previous = this.documents.get(id);
-    if (!previous?.memory) throw new Error('Memory not found.');
+    if (!previous?.memory) throw new Error('Note not found.');
     return this.#store(id, name, text, previous.profileId, { memory: true, enabled });
   }
 
-  async #store(id, name, text, profileId, options) {
-    const metadata = memoryFields({ ...options, updatedAt: Date.now() });
-    if (metadata.memory && (!text.trim() || text.length > MEMORY_LIMIT)) throw new Error('Enter a memory of up to 1,200 characters.');
-    await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
+  async setEnabled(id, enabled, profileId) {
+    const document = this.documents.get(id);
+    if (!document || document.profileId !== profileId) throw new Error('Knowledge base item not found.');
+    if (typeof enabled !== 'boolean') throw new TypeError('Invalid search selection.');
+    if (document.enabled === enabled) return;
+    // Chunks overlap. Keep the saved text intact and reuse both search indexes.
+    const data = JSON.parse(await fs.readFile(path.join(this.directory, `${id}.json`), 'utf8'));
+    await this.#write(id, { ...data, enabled });
+    document.enabled = enabled;
+  }
+
+  async #write(id, data) {
     const temporary = path.join(this.directory, `${randomUUID()}.tmp`);
     try {
-      await fs.writeFile(temporary, JSON.stringify({ name, text, profileId, ...metadata }), { mode: 0o600 });
+      await fs.writeFile(temporary, JSON.stringify(data), { mode: 0o600 });
       await fs.rename(temporary, path.join(this.directory, `${id}.json`));
     } finally {
       await fs.rm(temporary, { force: true }).catch(() => {});
     }
+  }
+
+  async #store(id, name, text, profileId, options) {
+    const metadata = documentFields({ ...options, updatedAt: Date.now() });
+    if (metadata.memory && (!text.trim() || text.length > MEMORY_LIMIT)) throw new Error('Enter a note of up to 1,200 characters.');
+    await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
+    await this.#write(id, { name, text, profileId, ...metadata });
     this.#unindex(id);
     this.indexDocument(id, name, text, profileId, metadata);
     return id;
@@ -158,7 +210,8 @@ class KnowledgeBase {
   }
 
   indexDocument(id, name, text, profileId, metadata) {
-    const titleTerms = terms(metadata?.memory ? name : path.parse(name).name);
+    const searchTitle = metadata?.memory ? name : path.parse(name).name;
+    const titleTerms = terms(searchTitle);
     const chunks = [];
     let length = 0;
     for (const textChunk of excerpts(text)) {
@@ -174,7 +227,7 @@ class KnowledgeBase {
       length += chunk.length;
       chunks.push(chunk);
     }
-    this.documents.set(id, { id, name, chars: text.length, chunks, length, profileId, ...memoryFields(metadata) });
+    this.documents.set(id, { id, name, searchTitle, chars: text.length, chunks, length, profileId, ...documentFields(metadata) });
   }
 
   searchableIds(profileId) {
@@ -183,7 +236,7 @@ class KnowledgeBase {
       .map(doc => doc.id));
   }
 
-  rank(query, documentIds = this.searchableIds()) {
+  rank(query, documentIds = this.searchableIds(), alternatives) {
     if (!this.totalLength || !query) return [];
     let chunkCount = 0, totalLength = 0;
     for (const id of documentIds) {
@@ -213,7 +266,7 @@ class KnowledgeBase {
     }
     // Keep unknown words in the denominator. One generic hit in a multi-topic question
     // should not become a perfect match just because no other word was indexed.
-    const required = words.length === 1 ? 1 : Math.min(4, Math.max(2, Math.ceil(words.length * 0.45)));
+    const required = Math.min(4, Math.floor(words.length / 2) + 1);
     const candidates = Array.from(scores.keys()).filter(chunk => hits.get(chunk) >= required)
       .sort((a, b) => scores.get(b) - scores.get(a));
     const keywords = new Set(words);
@@ -224,6 +277,13 @@ class KnowledgeBase {
       ranked.push(chunk);
       if (ranked.length === 12) break;
     }
+    // Sparse matching is useful for proposing candidates to the pair model,
+    // but never qualifies a document or personal memory on its own.
+    if (alternatives && !ranked.length) {
+      const pairs = [...scores.keys()].filter(chunk => hits.get(chunk) >= 2 && !this.documents.get(chunk.documentId)?.memory);
+      pairs.sort((a, b) => scores.get(b) - scores.get(a));
+      alternatives.push(...pairs.slice(0, 4));
+    }
     return ranked;
   }
 
@@ -232,4 +292,4 @@ class KnowledgeBase {
   }
 }
 
-module.exports = { KnowledgeBase, GLOBAL_MATERIAL_PROFILE, MEMORY_LIMIT, queryTerms, overlap };
+module.exports = { KnowledgeBase, GLOBAL_MATERIAL_PROFILE, MEMORY_LIMIT, queryTerms, queryTokens, overlap, relatedForms };
