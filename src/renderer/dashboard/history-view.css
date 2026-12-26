@@ -1,4 +1,55 @@
-#history-timing { padding:12px 14px; }
+#history-timing, #history-usage { padding:12px 14px; }
+#history-usage { font-variant-numeric: tabular-nums; container-type: inline-size; }
+#usage-summary { margin-inline-start: auto; font-size: 12px; color: var(--muted); font-weight: 500; text-align: end; }
+#history-usage[open] #usage-summary { display: none; }
+.usage-toolbar { display: flex; align-items: center; gap: 16px; justify-content: space-between; }
+.usage-toolbar .hint { margin: 0; line-height: 1.4; }
+#usage-period { flex: none; padding-block: 5px; font-size: 12px; }
+#usage-data { margin-top: 14px; font-size: 12px; }
+.usage-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1.55fr;
+  margin: 0;
+  padding: 12px 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.usage-metrics div { padding-inline: 14px; }
+.usage-metrics div + div { border-inline-start: 1px solid var(--line); }
+.usage-metrics dt { color: var(--muted); }
+.usage-metrics dd { margin: 4px 0 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.usage-input { --segment: var(--accent); }
+.usage-output { --segment: var(--connected); }
+.usage-other { --segment: var(--muted); }
+.usage-bar { display: block; width: 100%; height: 7px; border-radius: 6px; margin: 16px 0 8px; }
+.usage-bar rect { fill: var(--segment); }
+.usage-legend { display: flex; gap: 6px 16px; flex-wrap: wrap; color: var(--muted); }
+.usage-legend b { margin-inline-start: 2px; color: var(--text); font-weight: 550; }
+.usage-legend [class]::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 5px;
+  background: var(--segment);
+  border-radius: 50%;
+}
+#usage-data table { table-layout: fixed; border-collapse: collapse; width: 100%; margin-top: 12px; }
+#usage-data :is(th,td) { text-align: end; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+#usage-data th:first-child { width: 36%; text-align: start; padding-inline-start: 0; }
+#usage-data thead th { color: var(--muted); font-weight: 450; }
+#usage-data tbody th { font-weight: 550; }
+#usage-data small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.usage-help { margin-top: 12px; }
+.usage-help summary { color: var(--muted); cursor: pointer; }
+.usage-help summary:hover { color: var(--accent); }
+.history-copy [data-usage-chat]:not(:empty)::before { content: " · "; }
+@container (width < 550px) {
+  .usage-metrics div { padding-inline: 10px; }
+  .usage-metrics dd { font-size: 17px; }
+  .usage-legend { column-gap: 12px; }
+  #usage-data th:first-child { width: 32%; }
+}
 #timing-data { font-size:12px; }
 #timing-data table { width:100%; table-layout:fixed; border-collapse:collapse; font-variant-numeric:tabular-nums; }
 #timing-data caption { text-align:left; color:var(--muted); margin-bottom:6px; }
@@ -29,12 +80,12 @@
 .history-open{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px;text-align:left}
 .history-pick{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:12px;cursor:pointer}
 .history-copy{display:grid;min-width:0;max-width:100%;gap:4px}
-.history-copy span,.history-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.history-copy span, .transfer-options .history-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-copy > span { font-weight: 600; }
-.history-copy small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.history-copy small { color: var(--muted); font-size: 12px; line-height: 1.4; text-wrap: pretty; }
 .history-external{flex:none;white-space:nowrap}
 
-#transfer-dialog {
+.transfer-dialog {
   width: min(500px, 90vw);
   max-height: 88vh;
   padding: 20px;
@@ -44,23 +95,23 @@
   border-radius: 14px;
   box-shadow: 0 16px 55px rgb(0 0 0 / .25);
 }
-#transfer-dialog[open] { display: flex; flex-direction: column; }
-#transfer-dialog::backdrop { background: rgb(0 0 0 / .45); }
-#transfer-dialog h2 { font-size: 17px; }
-#transfer-dialog .hint { margin: 0 0 12px; font-size: 12px; overflow-wrap: anywhere; }
+.transfer-dialog[open] { display: flex; flex-direction: column; }
+.transfer-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.transfer-dialog h2 { font-size: 17px; }
+.transfer-dialog .hint { margin: 0 0 12px; font-size: 12px; overflow-wrap: anywhere; }
 #transfer-file { flex: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#transfer-dialog .card-head { margin: 4px 0 10px; font-size: 12px; }
-#transfer-options {
+.transfer-dialog .card-head { margin: 4px 0 10px; font-size: 12px; }
+.transfer-options {
   min-height: 70px;
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--panel);
 }
-#transfer-options h3 { margin: 0; padding: 14px 12px 6px; color: var(--muted); font-size: 12px; }
-#transfer-dialog label { display: flex; gap: 10px; align-items: center; padding: 8px 12px; cursor: pointer; }
-#transfer-options label + label { border-top: 1px solid var(--line); }
-#transfer-options label:hover { background: rgb(var(--ink) / .05); }
+.transfer-options h3 { margin: 0; padding: 14px 12px 6px; color: var(--muted); font-size: 12px; }
+.transfer-dialog label { display: flex; gap: 10px; align-items: center; padding: 8px 12px; cursor: pointer; }
+.transfer-options label + label { border-top: 1px solid var(--line); }
+.transfer-options label:hover { background: rgb(var(--ink) / .05); }
 #transfer-files-row { margin-top: 4px; }
-#transfer-error { color: var(--danger); font-size: 12px; }
-#transfer-dialog .actions { justify-content: flex-end; margin-bottom: 0; }
+.transfer-error { color: var(--danger); font-size: 12px; }
+.transfer-dialog .actions { justify-content: flex-end; margin-bottom: 0; }

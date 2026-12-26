@@ -1,10 +1,40 @@
 const scenario = require('./helpers/app-scenario.cjs');
+const testDirectory = require('./helpers/test-directory.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const id = 'a273f9fa-37e8-4690-831a-dd00fded57ba';
 const plain = value => JSON.parse(JSON.stringify(value));
+
+test('hardware acceleration defaults to on and remembers an explicit opt-out across launches', async () => {
+  const app = scenario();
+  assert.equal(app.snapshot().preferences.hardwareAcceleration, true);
+  assert.equal(app.run("restorePreferences({ hardwareAcceleration: 'false' }).hardwareAcceleration"), true);
+  await app.action('preferences', { hardwareAcceleration: false });
+  await app.action('preferences', { hardwareAcceleration: 'true' });
+  assert.equal(await app.run('flush()'), true);
+  await app.run('restoreHistory({})');
+  assert.equal(app.snapshot().preferences.hardwareAcceleration, false);
+  await app.action('preferences', { hardwareAcceleration: true });
+  assert.equal(app.snapshot().preferences.hardwareAcceleration, true);
+});
+
+test('opening the UI fixture preserves the restored chat and reuses an unchanged preview', async () => {
+  const messages = [{ role: 'user', text: 'My question' }];
+  const h = scenario();
+  await h.historyStore.write({ activeId: 'original', sessions: [{ id: 'original', title: 'Saved chat', messages }] });
+  for (let launch = 0; launch < 2; launch++) {
+    await h.run('restoreHistory({})');
+    h.run('restoreActiveSession(); seedPreview()');
+    assert.equal(h.chat().messages[0].text, require('../src/conversation/preview.json').question);
+    assert.equal(await h.run('flush()'), true);
+    const saved = await h.historyStore.load({});
+    assert.deepEqual(saved.sessions.find(chat => chat.id === 'original').messages, messages);
+    assert.equal(saved.sessions.length, 2);
+    assert.notEqual(saved.activeId, 'original');
+  }
+});
 
 test('the recent chats submenu can open the full history when there are no saved chats', async () => {
   let items;
@@ -72,13 +102,16 @@ test('the recent chats submenu switches to a saved chat in the floating window',
   assert.equal((await recentItems())[0].checked, true);
 });
 
-test('history deletion waits for confirmation and removes only unreferenced local images after saving', async () => {
+test('history deletion waits for confirmation and removes only unreferenced local images after saving', async t => {
   const operations = [];
   const h = scenario({fileSystem: {
-    writeFile: async (_file, content) => operations.push(JSON.parse(content)),
-    rename: async () => operations.push('commit'),
     rm: async file => operations.push(file),
   }});
+  const write = h.historyStore.write.bind(h.historyStore);
+  t.mock.method(h.historyStore, 'write', async (...args) => {
+    await write(...args);
+    operations.push('commit');
+  });
   h.run(`
     const shared = {path: path.join(dataDir, 'images', 'shared.png')};
     const unused = {path: path.join(dataDir, 'images', 'unused.png')};
@@ -100,18 +133,23 @@ test('history deletion waits for confirmation and removes only unreferenced loca
   const result = await h.run('deleteActive()');
   assert.notEqual(result.session.id, h.run('removed.id'));
   assert.deepEqual(plain(result.sessions.map(chat => chat.title)), ['Keep me']);
-  assert.equal(operations[0].activeId, result.session.id);
-  assert.equal(operations[0].sessions.some(chat => chat.title === 'Delete me'), false);
-  assert.deepEqual(operations.slice(1), ['commit', h.run('unused.path')]);
+  const saved = await h.historyStore.load({});
+  assert.equal(saved.activeId, result.session.id);
+  assert.equal(saved.sessions.some(chat => chat.title === 'Delete me'), false);
+  assert.deepEqual(operations, ['commit', h.run('unused.path')]);
 });
 
-test('failed history writes keep the current chat and its files', async () => {
-  const h = scenario({fileSystem:{writeFile:async () => { throw new Error('disk full'); }}});
+test('failed history writes keep the current chat and its files', async t => {
+  const rm = t.mock.fn(async () => {});
+  const h = scenario({ fileSystem: { rm } });
+  t.mock.method(h.historyStore, 'write', async () => { throw new Error('disk full'); });
   h.run("const chat = active(); chat.title = 'Keep after error';");
+  h.run("chat.attachments = [{ path: path.join(dataDir, 'images', 'keep.png') }]");
   h.electron.dialog.showMessageBox = async () => ({response:1});
   await assert.rejects(h.run("action('delete-history', [chat.id])"), /Could not delete chats/);
   assert.equal(h.run('active() === chat'), true);
   assert.equal(h.run('snapshot().sessions[0].title'), 'Keep after error');
+  assert.equal(rm.mock.callCount(), 0);
   h.run('listening = true;');
   await assert.rejects(h.run("action('delete-history', [chat.id])"), /stop recording/);
 });
@@ -199,28 +237,76 @@ test('large inactive chats stay out of window updates and remain searchable on d
     newSession();`);
   const summary = h.run('snapshot()');
   assert.ok(JSON.stringify(summary).length < 100000);
+  assert.equal(await h.run('flush()'), true);
   for (const q of ['forecast', 'БЮДЖЕТ', 'quarterly', 'Tallinn']) {
     assert.deepEqual(plain(await h.run(`action('search-history', '${q}')`)), [summary.sessions[0].id]);
   }
   assert.deepEqual(plain(await h.run("action('search-history', 'Replacement')")), []);
 });
 
-test('a read error stays visible and prevents both autosave and the final flush', async () => {
-  const writes = [];
-  let reason = 'EACCES';
-  const h = scenario({ fileSystem: {
-    readFile: async () => { throw Object.assign(new Error('read failed'), { code: reason }); },
-    writeFile: async file => writes.push(file),
-  } });
+test('indexed history search keeps profile boundaries and matches across fields before and after a save', async t => {
+  const h = scenario({ preserveTimers: true });
+  t.after(() => h.run('closeHistory()'));
+  h.run(`materialProfiles.push({ id: 'alpha', name: 'Alpha' });
+    active().notes = 'Срок отчёта';
+    const report = newSession();
+    Object.assign(report, { title: 'Пятница', materialProfileId: 'alpha', notes: 'Срок [[T1]]',
+      transcript: [{ id: 'line', text: 'Подготовка отчёта', at: 5 }] });
+    newSession();`);
+  const search = (query, profileId = 'alpha') => h.action('search-history', { query, profileId });
+  const expected = [{ id: h.run('report.id'), source: 'speech', snippet: 'Подготовка отчёта', transcriptEntry: 'line' }];
+  assert.deepEqual(plain(await search('отчет срок')), expected);
+  assert.equal(await h.run('flush()'), true);
+  assert.deepEqual(plain(await search('отчет срок')), expected);
+  assert.deepEqual(plain(await search('отчет пятница')), expected);
+  assert.equal((await search('отчет срок', '')).length, 2);
+  assert.equal((await search('отчет срок', 'unknown')).length, 0);
+  assert.equal((await search('[[T1]]')).length, 0);
+  assert.equal((await search('ёт')).length, 1);
+  t.mock.method(h.historyStore, 'candidates', async () => { throw new Error('Index unavailable'); });
+  assert.deepEqual(plain(await search('отчет срок')), expected);
+});
+
+test('a late transcription stays searchable in its original chat across a restart', async t => {
+  const dataDir = await testDirectory(t, 'late-speech');
+  const h = scenario({ dataDir, preserveTimers: true });
+  const original = h.chat();
+  h.speak('Final decision', { at: 20 });
+  h.run('newSession()');
+  assert.equal(await h.run('flush()'), true);
+
+  const search = app => app.action('search-history', { query: 'ОТЧЕТ', profileId: '' });
+  assert.deepEqual(plain(await search(h)), []);
+  const text = 'Срок сдачи отчёта перенесли на пятницу.';
+  h.audio.emit('transcript', { sessionId: original.id, source: 'Computer', at: 10, text });
+  const hit = { id: original.id, source: 'speech', snippet: text, transcriptEntry: original.transcript[0].id };
+  assert.deepEqual(plain(await search(h)), [hit]);
+  assert.equal(await h.run('flush()'), true);
+  await h.historyStore.close();
+
+  const next = scenario({ dataDir });
+  await next.run('restoreHistory({})');
+  assert.equal(next.chat().id, h.chat().id);
+  assert.equal(next.chat().transcript.length, 0);
+  assert.deepEqual(plain(next.run('sessions[1].transcript.map(entry => entry.text)')), [text, 'Final decision']);
+  assert.deepEqual(plain(await search(next)), [hit]);
+});
+
+test('a read error stays visible and prevents both autosave and the final flush', async t => {
+  const h = scenario();
+  const writes = t.mock.method(h.historyStore, 'write');
+  const load = t.mock.method(h.historyStore, 'load', async () => {
+    throw Object.assign(new Error('read failed'), { code: 'EACCES' });
+  });
   await h.run('restoreHistory({})');
   await h.run("action('rename-session', 'Unsaved chat')");
   assert.match(h.run('snapshot().problem'), /Saving is disabled/);
   assert.match((await h.action('dismiss-error')).problem, /Saving is disabled/);
   assert.equal(h.run('saveTimer'), undefined);
   assert.equal(await h.run('flush()'), false);
-  assert.deepEqual(writes, []);
-  reason = 'ENOENT';
+  assert.equal(writes.mock.callCount(), 0);
+  load.mock.restore();
   await h.run('restoreHistory({})');
   assert.equal(await h.run('flush()'), true);
-  assert.equal(writes.length, 1);
+  assert.equal(writes.mock.callCount(), 1);
 });
