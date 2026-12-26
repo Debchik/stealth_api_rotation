@@ -239,25 +239,26 @@ test('message actions create separate branches and the picker returns to each sa
     { role: 'user', text: 'Later question' }, { role: 'assistant', state: 'failed', text: 'Incomplete' });
   window.artemio.action = async (name, payload) => ({ ok: true, value: await main.action(name, payload) });
   window.artemio.saveDraft = draft => main.ipc.get('save-draft')({}, draft);
-  const picker = byId('chat-branch');
-  // linkedom exposes a read-only select value.
-  Object.defineProperty(picker, 'value', { writable: true });
+  const picker = byId('branch-picker');
+  const list = byId('chat-branch');
+  list.hidePopover = () => {};
   const render = () => {
     context.view = main.snapshot();
     run('render(view)');
   };
   const clickBranch = index => byId('messages').onclick({ target: find(`[data-branch="${index}"] svg`) });
   render();
-  assert.ok(byId('branch-picker').hidden);
+  assert.ok(picker.hidden);
   assert.equal(find('[data-branch="3"]'), null);
   assert.equal(find('[data-branch="1"]').getAttribute('aria-label'), 'Создать ветку отсюда');
   await clickBranch(1);
   const child = main.chat();
   assert.equal(byId('messages').children.length, 2);
   assert.equal(field.value, '');
-  assert.equal(byId('branch-picker').hidden, false);
-  assert.equal(picker.value, child.id);
-  assert.equal(picker.options.length, 2);
+  assert.equal(picker.hidden, false);
+  assert.equal(find('.open-branch[aria-current]').title, child.title);
+  assert.equal(list.children.length, 2);
+  assert.equal(list.firstElementChild.textContent, original.title);
   assert.equal(find('.branch-origin').textContent, 'Ветка чата «Чат <пример>»');
   field.value = 'Alternative draft';
   field.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -270,10 +271,9 @@ test('message actions create separate branches and the picker returns to each sa
   assert.equal(byId('messages').children.length, 4);
   await clickBranch(0);
   assert.equal(byId('messages').children.length, 1);
-  assert.equal(picker.options.length, 3);
+  assert.equal(list.children.length, 3);
   assert.notEqual(main.chat().title, child.title);
-  picker.value = child.id;
-  await picker.onchange();
+  await list.children[1].querySelector('.open-branch').onclick();
   assert.equal(field.value, child.draft);
   main.run('busy = true');
   render();
@@ -285,8 +285,50 @@ test('message actions create separate branches and the picker returns to each sa
   main.chat().messages.push({ role: 'user', text: 'Private question' });
   render();
   assert.equal(find('[data-branch]'), null);
-  assert.equal(picker.options.length, 0);
+  assert.equal(list.children.length, 0);
   assert.equal(await main.action('branch-chat', { sessionId: main.chat().id, messageIndex: 0 }), false);
+});
+
+test('the branch picker confirms the named chat and can delete an inactive or active branch without deleting the original', async () => {
+  const { window, byId, run, field, context } = panelFixture({ compact: false });
+  const main = scenario();
+  main.run("preferences.uiLocale = 'ru'; compact = false");
+  const original = main.chat();
+  original.draft = 'Original draft';
+  original.messages.push({ role: 'user', text: '2+2' });
+  for (let i = 0; i < 2; i++) {
+    await main.action('session', original.id);
+    await main.action('branch-chat', { sessionId: original.id, messageIndex: 0 });
+  }
+  const current = main.chat();
+  const list = byId('chat-branch');
+  list.hidePopover = () => {};
+  window.artemio.action = async (name, payload) => ({ ok: true, value: await main.action(name, payload) });
+  context.view = main.snapshot();
+  run('render(view)');
+  assert.equal(list.firstElementChild.querySelector('.delete-branch'), null);
+  const remove = list.querySelector('.delete-branch');
+  assert.equal(remove.title, 'Удалить ветку');
+  assert.equal(remove.getAttribute('aria-label'), 'Удалить ветку · Ветка 1 · 2+2');
+  let prompt;
+  main.electron.dialog.showMessageBox = async (_window, options) => {
+    prompt = options;
+    return { response: 0 };
+  };
+  await remove.onclick();
+  assert.equal(prompt.message, 'Удалить ветку «Ветка 1 · 2+2»?');
+  assert.equal(prompt.defaultId, prompt.cancelId);
+  assert.equal(main.chat(), current);
+  assert.equal(list.children.length, 3);
+  main.electron.dialog.showMessageBox = async () => ({ response: 1 });
+  await remove.onclick();
+  assert.equal(main.chat(), current);
+  assert.equal(byId('branch-count').textContent, '2 / 2');
+  await list.querySelector('.delete-branch').onclick();
+  assert.equal(main.chat(), original);
+  assert.equal(field.value, 'Original draft');
+  assert.equal(byId('branch-picker').hidden, true);
+  assert.equal(list.children.length, 0);
 });
 
 test('panel recovery waits for the initial chat before resuming Live and ignores a different session', async () => {

@@ -1239,7 +1239,7 @@ document.addEventListener('close', event => {
 }, true);
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
-  if (event.key === 'Escape' && (chatMessages.timingOpen || connectionInfo.open)) return;
+  if (event.key === 'Escape' && (chatMessages.timingOpen || connectionInfo.open || $('branch-picker').getAttribute('aria-expanded') === 'true')) return;
   if (event.key === 'Escape' && !$('quick-settings').hidden) {
     if (quickSettings.cancelDisplayPreview()) return;
     event.preventDefault();

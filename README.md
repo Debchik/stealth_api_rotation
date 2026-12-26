@@ -514,6 +514,7 @@ In **Quick settings → Always use screen context**, select one or more monitors
 - Click a screenshot thumbnail to open a larger preview. Under any finished response, use the copy button or choose **Retry request** from the **···** menu. Repeating an earlier request sends it at the end of the chat. Repeating the latest request adds an answer version.
 - **Conversation branches.** Click **Branch from here** to the left of a question or below a finished answer. A separate chat opens with the conversation up to and including that message. If an answer has several versions, the branch keeps the one on screen. Ask a new question to continue. The original chat stays unchanged.
 - Switch branches in the list above the conversation or click the parent chat’s title at the branch point. Each branch appears in **History**. It includes only messages available in Artёmio and the attachments sent with them. Drafts, notes, session transcripts and project folder access stay with the original chat. Branching is unavailable in incognito chats.
+- To delete a branch, click the trash icon next to its name in the list and confirm. Its child branches move up one level and keep their messages. If you delete the open branch, Artёmio returns to its parent chat.
 
 </details>
 

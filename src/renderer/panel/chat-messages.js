@@ -116,7 +116,7 @@ window.createArtemioChatMessages = function createChatMessages({
       remove.type = 'button';
       remove.className = 'delete-branch';
       remove.title = t('Delete branch');
-      remove.setAttribute('aria-label', t('Delete {name}', { name: title }));
+      remove.setAttribute('aria-label', remove.title + ' · ' + title);
       remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></svg>';
       remove.onclick = () => {
         branchList.hidePopover();
@@ -136,8 +136,9 @@ window.createArtemioChatMessages = function createChatMessages({
     if (key !== branchKey) {
       branchKey = key;
       branchList.replaceChildren(...branches.map(item => branchRow(item, session.id)));
-      $('branch-count').textContent = (branches.findIndex(item => item.id === session.id) + 1) + ' / ' + branches.length;
-      window.ArtemioControls.labelButton(picker, key ? t('Switch branch') + ' · ' + ArtemioI18n.sessionTitle(t, session) : t('Switch branch'));
+      const position = branches.findIndex(item => item.id === session.id) + 1;
+      $('branch-count').textContent = picker.hidden ? '' : position + ' / ' + branches.length;
+      window.ArtemioControls.labelButton(picker, picker.hidden ? t('Switch branch') : t('Switch branch') + ' · ' + ArtemioI18n.sessionTitle(t, session));
     }
     return branches.find(item => item.id === session.branch?.sessionId);
   }

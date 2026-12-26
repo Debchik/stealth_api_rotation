@@ -596,8 +596,8 @@ details summary { padding: 8px 0; cursor: pointer; }
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   font-weight: 600;
 }
-#branch-picker {
-  position: relative;
+#view-nav #branch-picker {
+  anchor-name: --branch-picker;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -619,19 +619,52 @@ details summary { padding: 8px 0; cursor: pointer; }
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
 }
-/* The native list shows full chat titles, even when only a counter fits. */
-#chat-branch {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
+#view-nav #branch-picker:is(:enabled:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, currentColor 15%, transparent);
 }
-#branch-picker:has(:focus-visible) { outline: 2px solid var(--focus); }
-#branch-picker:has(:disabled) { opacity: .55; }
-#chat-branch:disabled { cursor: default; }
-#branch-picker:has(:enabled:hover) { background: color-mix(in srgb, currentColor 15%, transparent); }
+#branch-picker[aria-expanded="true"]::after { transform: translateY(3px) rotate(225deg); }
+#chat-branch {
+  position: fixed;
+  position-anchor: --branch-picker;
+  position-area: bottom span-all;
+  position-try-fallbacks: flip-block;
+  position-try-order: most-height;
+  place-self: start anchor-center;
+  inset: auto;
+  margin: 5px 8px;
+  width: max-content;
+  min-width: min(208px, 100vw - 16px);
+  max-width: min(350px, 100vw - 16px);
+  max-height: min(360px, 100% - 13px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  background: var(--popover);
+  color: var(--answer-text);
+  border: 1px solid rgb(var(--ink) / .15);
+  border-radius: 12px;
+  box-shadow: 0 8px 26px #0003;
+  -webkit-app-region: no-drag;
+}
+#chat-branch > div { display: flex; align-items: center; gap: 2px; }
+#chat-branch button { height: 32px; border-radius: 7px; }
+.open-branch {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  padding-inline: 8px;
+  white-space: pre;
+  text-align: start;
+}
+.open-branch::before { content: ''; flex: 0 0 18px; }
+.open-branch[aria-current] { color: var(--active-text, var(--accent)); font-weight: 600; }
+.open-branch[aria-current]::before { content: '✓'; }
+.open-branch span { color: var(--muted); }
+.open-branch bdi { overflow: hidden; text-overflow: ellipsis; }
+.delete-branch { display: grid; place-items: center; width: 32px; color: var(--muted); }
+.delete-branch svg { width: 15px; height: 15px; }
+.delete-branch:is(:enabled:hover, :focus-visible) { color: var(--danger); background: color-mix(in srgb, currentColor 12%, transparent); }
 @media (width < 620px) {
   #branch-picker:not([hidden]) ~ #prompter-toggle span { display: none; }
 }
