@@ -1,0 +1,1 @@
+Write each agreed action item on its own Markdown checklist line starting with "- [ ] ". Include the owner and deadline on that line only when stated. Keep all other content outside the checklist. If there are no agreed tasks, leave the checklist empty. Preserve any required transcript source markers.

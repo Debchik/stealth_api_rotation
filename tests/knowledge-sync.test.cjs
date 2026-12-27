@@ -45,6 +45,155 @@ async function eventually(predicate) {
   assert.fail('Expected background update within five seconds');
 }
 
+test('Obsidian indexes only visible Markdown notes and keeps the vault local to its profile', async t => {
+  const { app, root, put, temp } = await fixture(t);
+  const note = await put('Курс/План.MD', 'Зачёт назначен на пятницу. [[Конспект]]');
+  await put('Конспект.md', 'Другие сведения.');
+  await put('audio.mp3', 'Attachment.');
+  await put('export.txt', 'Text.');
+  await put('notes.canvas', 'Canvas.');
+  await put('.trash/Удалено.md', 'Deleted.');
+  await put('.obsidian/plugins/README.md', 'Settings.');
+  if (process.platform !== 'win32') {
+    const outside = path.join(temp, 'outside.md');
+    await fs.writeFile(outside, 'Outside.');
+    await fs.symlink(outside, path.join(root, 'link.md'));
+  }
+  const extract = t.mock.fn(app.run('extractDocument'));
+  app.run('fn => { extractDocument = fn; }')(extract);
+  app.run("materialProfiles = [{id:'course', name:'Course'}]");
+  app.electron.dialog.showOpenDialog = async (_, options) => {
+    assert.deepEqual(Array.from(options.properties), ['openDirectory']);
+    assert.match(options.title, /Obsidian/);
+    return { filePaths: [root] };
+  };
+  await app.action('connect-obsidian', 'course');
+  await app.action('connect-obsidian', 'course');
+  assert.equal(extract.mock.callCount(), 2);
+  assert.equal(list(app).length, 2);
+  assert.ok(list(app).every(doc => doc.obsidian && doc.linked && doc.profileId === 'course'));
+  assert.ok(!JSON.stringify(list(app)).includes(temp));
+  assert.doesNotMatch(JSON.stringify(list(app)), /пятницу|fileIdentity|folderKey/);
+  assert.doesNotMatch((await app.send('Зачёт')).text, /пятницу/);
+  app.complete({text:'Unknown'});
+  await app.action('material-profile', 'course');
+  for (const question of ['Зачёт', 'Когда сдавать экзамен по [[План]]?']) {
+    const request = await app.send(question);
+    assert.match(request.text, /пятницу/);
+    assert.doesNotMatch(request.text, /Другие сведения/);
+    assert.equal(app.chat().messages.at(-2).context.knowledgeSources[0].name, 'матан/Курс/План.MD');
+    app.complete({ text:'Friday' });
+  }
+  // A retry reconstructed from saved history still knows which text the user entered.
+  delete app.chat().lastPreparedRequest;
+  await app.action('retry');
+  assert.match(app.calls.at(-1).text, /пятницу/);
+  app.complete({text:'Friday'});
+  const removed = list(app).find(doc => doc.name === 'Конспект.md');
+  await app.action('remove-knowledge-document', removed.id);
+  await app.action('connect-obsidian', 'course');
+  assert.deepEqual(list(app).map(doc => doc.name), ['План.MD']);
+  await app.action('widget-preferences', {knowledgeSearch:false});
+  assert.doesNotMatch((await app.send('[[План]]')).text, /пятницу/);
+  app.complete({text:'Unknown'});
+  await app.action('widget-preferences', {knowledgeSearch:true});
+  await app.action('mode', 'plain');
+  assert.doesNotMatch((await app.send('[[План]]')).text, /пятницу/);
+  app.complete({text:'Unknown'});
+  await app.action('remove-knowledge-folder', { profileId:'course', folderPath:'матан' });
+  await put('new.md', 'After disconnect.');
+  await refresh(app);
+  assert.deepEqual(list(app), []);
+  assert.equal(await fs.readFile(note, 'utf8'), 'Зачёт назначен на пятницу. [[Конспект]]');
+});
+
+test('a vault stays Markdown-only after restart and unavailable notes cannot enter search or a pending preview', async t => {
+  t.mock.method(SemanticIndex.prototype, 'refresh', () => {});
+  const { app, open, put, root } = await fixture(t);
+  const original = await put('old.md', 'Saffron receipt.');
+  await app.action('connect-obsidian');
+  const [{ id }] = list(app);
+  await app.run('closeMaterials()');
+  await fs.rename(original, path.join(root, 'moved.md'));
+  await put('attachment.txt', 'Unwanted.');
+  await put('other.md', 'Other.');
+  const next = open();
+  await next.run('loadMaterials()');
+  await eventually(() => list(next).length === 2 && !next.snapshot().importingKnowledge);
+  const library = next.run('knowledgeBase');
+  const find = (question, guard) => retrieveKnowledge(library, null, question, null, 'global', guard);
+  assert.ok(list(next).every(doc => doc.obsidian && doc.linked));
+  assert.equal(library.documents.get(id).name, 'moved.md');
+  for (const q of ['Saffron', '[[moved]]', 'folder tree']) assert.deepEqual(await find(q, {includeMemory:false}), []);
+  const keyword = {}, reference = {};
+  assert.equal((await find('Saffron', keyword)).length, 1);
+  assert.equal((await find('[[moved]]', reference)).length, 1);
+  await fs.unlink(path.join(root, 'moved.md'));
+  await refresh(next);
+  assert.equal(keyword.current(), false);
+  assert.equal(reference.current(), false);
+  assert.deepEqual(await find('[[moved]]'), []);
+  assert.deepEqual(await find('Saffron'), []);
+  assert.doesNotMatch((await find('folder tree'))[0].text, /moved/);
+  await put('moved.md', 'Updated receipt.');
+  await refresh(next);
+  assert.equal((await find('[[moved]]'))[0].text, 'Updated receipt.');
+  await next.action('set-knowledge-folder-enabled', change('матан', false));
+  await put('new.md', 'Saffron.');
+  await refresh(next);
+  assert.deepEqual(await find('[[new]]'), []);
+  assert.deepEqual(await find('Saffron'), []);
+});
+
+test('typed wikilinks select unambiguous enabled notes by title or path without following embedded links', async () => {
+  const library = new KnowledgeBase('unused');
+  const add = (id, folderPath, text, enabled = true) => library.indexDocument(id, 'Plan.md', text, 'work', { folderPath, obsidian:true, enabled });
+  add('a', 'Vault/Team', 'Introduction. '.repeat(120) + '\n# Launch\nMay 10.');
+  add('b', 'Vault/Archive', 'Archived.', false);
+  library.indexDocument('c', 'Brief.md', 'See [[Plan]].', 'work', { folderPath:'Vault', obsidian:true });
+  library.indexDocument('d', 'Brief.md', 'Other profile.', 'personal', { folderPath:'Vault', obsidian:true });
+  library.indexDocument('e', 'Plan.md', 'Ordinary file.', 'work', { folderPath:'Folder' });
+  const find = question => retrieveKnowledge(library, null, question, null, 'work');
+  for (const question of ['[[Plan]]', '[[Archive/Plan]]', '[[Folder/Plan]]', '[[../Plan]]', '[[missing]]']) {
+    assert.deepEqual(await find(question), []);
+  }
+  const notes = await find('Compare [[team/plan.md#Launch|milestone]] and [[Brief]]');
+  assert.deepEqual(notes.map(item => item.name), ['Vault/Team/Plan.md', 'Vault/Brief.md']);
+  assert.match(notes[0].text, /May 10/);
+  assert.deepEqual((await find('[[Brief]]')).map(row => row.text), ['See [[Plan]].']);
+  assert.deepEqual((await find('[[Vault/Team/Plan]] only in folder Archive')), []);
+});
+
+test('only typed links request a note directly, subject to the same five-excerpt budget', async () => {
+  const app = scenario();
+  const library = app.run('knowledgeBase');
+  for (let i = 0; i < 6; i++) {
+    library.indexDocument(String(i), i + '.md', 'Secret ' + i, 'global', { folderPath:'Vault', obsidian:true });
+  }
+  const links = '[[0]] [[1]] [[2]] [[3]] [[4]] [[5]]';
+  const screen = await app.send({ text:'', screenText:links });
+  assert.doesNotMatch(screen.text, /Secret/);
+  app.complete({text:'Unknown'});
+  const typed = await app.send(links);
+  assert.equal(typed.text.match(/Secret/g).length, 5);
+  assert.doesNotMatch(typed.text, /Secret 5/);
+  app.complete({text:'Done'});
+});
+
+test('Obsidian rejects attachment-only folders and never silently switches an existing folder to a different source type', async t => {
+  const { app, put } = await fixture(t);
+  await put('attachment.txt', 'Private attachment.');
+  await app.action('connect-obsidian');
+  assert.match(app.snapshot().problem, /No Markdown notes/);
+  assert.deepEqual(list(app), []);
+  await put('Note.md', 'Note body.');
+  await app.action('connect-obsidian');
+  await app.action('add-knowledge-folder');
+  assert.match(app.snapshot().problem, /already connected/);
+  assert.deepEqual(list(app).map(doc => doc.name), ['Note.md']);
+  assert.equal(app.snapshot().importingKnowledge, false);
+});
+
 test('restart picks up edits, renames and additions, then watches ongoing changes without import actions', async t => {
   t.mock.method(SemanticIndex.prototype, 'refresh', () => {});
   const { app, open, root, put, dataDir, temp } = await fixture(t);

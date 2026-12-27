@@ -2,6 +2,7 @@ const { prompt } = require('../prompts/registry.cjs');
 const { queryTerms } = require('./library.cjs');
 const { rerank } = require('./rerank.cjs');
 const { supportsFact, needsConfirmation } = require('./evidence.cjs');
+const { referencedNotes } = require('./obsidian.cjs');
 const RESULT_LIMIT = 5;
 const RANK_OFFSET = 20;
 const MIN_LOCAL_MATCHES = 2;
@@ -24,14 +25,8 @@ async function refineQuery(query, complete) {
 
 async function retrieveKnowledge(library, semantic, question, complete, profileId, guard) {
   const authorized = () => guard?.authorized?.() !== false;
-  if (!authorized() || !question?.trim() || !library.documents.size || !queryTerms(question).length) return [];
-  const searchPlan = () => {
-    const plan = library.searchPlan(profileId, question);
-    if (guard?.includeMemory === false) {
-      for (const id of plan.documentIds) if (library.documents.get(id)?.memory) plan.documentIds.delete(id);
-    }
-    return plan;
-  };
+  if (!authorized() || !question?.trim() || !library.documents.size) return [];
+  const searchPlan = () => library.searchPlan(profileId, question, guard);
   const { documentIds, query, strict } = searchPlan();
   if (!documentIds.size) return [];
   // A background sync can move a file without replacing its chunks. Reapply
@@ -43,6 +38,20 @@ async function retrieveKnowledge(library, semantic, question, complete, profileI
     // A vanished folder name must not turn a restricted search into an unrestricted one.
     return strict && !plan.strict ? new Set() : plan.documentIds;
   };
+  if (guard?.noteLinks !== false && question.includes('[[')) {
+    const resolve = () => referencedNotes(library, profileId, currentIds(), question, RESULT_LIMIT);
+    const notes = resolve();
+    if (notes) {
+      const results = notes.map(({ name, number, text }) => ({ name, number, text }));
+      if (guard && results.length) guard.current = () => {
+        if (!authorized()) return false;
+        const current = resolve();
+        return current?.length === notes.length && current.every((chunk, i) => chunk === notes[i] && chunk.name === results[i].name);
+      };
+      return results;
+    }
+  }
+  if (!queryTerms(question).length) return [];
   const listing = library.folderListing(question, documentIds, RESULT_LIMIT);
   if (listing.length) {
     if (guard) guard.current = () => {

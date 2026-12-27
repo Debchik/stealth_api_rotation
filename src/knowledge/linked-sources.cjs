@@ -3,6 +3,7 @@ const { watch } = require('node:fs');
 const { createHash, randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { scanFolder, inspect, locate, relativeName, inside, matchFiles } = require('./folders.cjs');
+const { noteText } = require('./obsidian.cjs');
 
 const keyOf = doc => doc.folderKey ?? doc.id;
 const belongs = (source, doc) => !doc.memory && doc.profileId === source.profileId && keyOf(doc) === source.key;
@@ -46,7 +47,8 @@ class LinkedSources {
       source && typeof source.path === 'string' && path.isAbsolute(source.path) && path.basename(source.path) &&
       typeof source.key === 'string' && typeof source.folder === 'boolean' &&
       Array.isArray(source.ignored) && Array.isArray(source.disabled) &&
-      this.documents(source).some(doc => Boolean(doc.folderPath) === source.folder));
+      (source.obsidian === true && source.folder && typeof source.label === 'string' ||
+        this.documents(source).some(doc => Boolean(doc.folderPath) === source.folder)));
     this.saved = JSON.stringify(this.sources);
     this.markLinked();
   }
@@ -58,7 +60,8 @@ class LinkedSources {
 
   async save() {
     const active = new Set([...this.library.documents.values()].map(doc => doc.profileId + ':' + keyOf(doc)));
-    this.sources = this.sources.filter(source => active.has(source.profileId + ':' + source.key));
+    // A newly created vault may be a meeting destination before its first note.
+    this.sources = this.sources.filter(source => source.obsidian || active.has(source.profileId + ':' + source.key));
     const data = JSON.stringify(this.sources);
     if (data !== (this.saved ?? '[]')) {
       await this.library.store.setSources(this.sources);
@@ -73,30 +76,38 @@ class LinkedSources {
     const taken = new Set([...this.library.documents.values()]
       .filter(doc => doc.folderPath && doc.profileId === source.profileId && !belongs(source, doc))
       .map(doc => doc.folderPath.split('/', 1)[0]));
+    for (const other of this.sources) {
+      if (other !== source && other.obsidian && other.profileId === source.profileId) taken.add(other.label);
+    }
     let label = base;
     for (let i = 2; taken.has(label); i++) label = base + ' (' + i + ')';
     return label;
   }
 
-  async select(selected, folder, profileId, reconnectId) {
+  async select(selected, profileId, { folder, reconnectId, obsidian = false }) {
     const file = await fs.realpath(selected);
     if (!path.basename(file)) throw new Error('Choose a project folder instead of an entire drive.');
     const { identity } = await inspect(file, folder);
     const existing = this.sources.find(source => source.profileId === profileId && source.folder === folder &&
       (source.path === file || (identity && source.identity === identity)));
     if (existing) {
+      if (!!existing.obsidian !== obsidian) {
+        throw new Error('This folder is already connected. Remove it from the knowledge base before changing how it is connected.');
+      }
       if (reconnectId && existing.key !== reconnectId) throw new Error('This file is already linked.');
       if (folder && existing.path !== file) existing.label = this.labelFor(existing, file);
       existing.path = file;
+      if (identity !== existing.identity) delete existing.meetingOutput;
       existing.paused = false;
-      existing.ignored = [];
+      if (!obsidian) existing.ignored = [];
       return existing;
     }
     const source = { path: file, identity, folder, profileId, ignored: [], disabled: [] };
+    if (obsidian) source.obsidian = true;
     if (folder) {
       // The first folder importer persisted only this path hash.
       const legacy = createHash('sha256').update(file).digest('hex');
-      const old = [...this.library.documents.values()].find(doc => doc.profileId === profileId && doc.folderKey === legacy);
+      const old = obsidian ? undefined : [...this.library.documents.values()].find(doc => doc.profileId === profileId && doc.folderKey === legacy);
       source.key = old ? legacy : randomUUID();
       source.label = old?.folderPath.split('/', 1)[0] || this.labelFor(source, file);
     } else if (reconnectId) {
@@ -121,6 +132,7 @@ class LinkedSources {
     const identity = this.branches.get(source)?.get(branch);
     if (enabled === undefined) {
       if (branch) source.ignored.push({ path: branch, identity });
+      else if (source.obsidian) this.sources = this.sources.filter(item => item !== source);
       return;
     }
     source.disabled = source.disabled.filter(item => !inside(item.path, branch));
@@ -131,7 +143,7 @@ class LinkedSources {
     const docs = this.documents(source);
     const original = manual ? await inspect(source.path, source.folder) : await locate(source);
     if (!original) {
-      for (const doc of docs) doc.unavailable = true;
+      for (const doc of docs) this.library.setUnavailable(doc, true);
       return;
     }
     if (source.folder && original.file !== source.path) source.label = this.labelFor(source, original.file);
@@ -145,7 +157,7 @@ class LinkedSources {
       if (stopped()) return;
       this.branches.set(source, branches);
       for (const missing of matchFiles(files, docs)) {
-        missing.unavailable = true;
+        this.library.setUnavailable(missing, true);
         if (manual && !missing.fileIdentity) legacy.push(missing);
       }
     } else {
@@ -167,7 +179,7 @@ class LinkedSources {
             await this.library.relabelFile(entry, enabledAfterSync(source, entry));
           }
           if (source.folder && !this.sources.includes(source)) this.sources.push(source);
-          previous.unavailable = false;
+          this.library.setUnavailable(previous, false);
           this.originals.set(previous, file);
           continue;
         }
@@ -183,7 +195,7 @@ class LinkedSources {
         // A long PDF extraction can separate enumeration and reading by minutes.
         const current = await inspect(file);
         if (current.identity !== identity || current.stamp !== stamp) throw new Error('The file changed during import.');
-        const { text } = await this.extract(file).catch(error => {
+        const { text: extracted } = await this.extract(file).catch(error => {
           // Unreadable formats in a code tree can be numerous. Retry once
           // their metadata changes, on manual import, or after a restart.
           if (!error.code && !previous) failures.set(file, stamp);
@@ -192,6 +204,8 @@ class LinkedSources {
         if (stopped()) return;
         const after = await inspect(file);
         if (after.stamp !== stamp || after.identity !== identity) throw new Error('The file changed during import.');
+        const text = source.obsidian ? noteText(extracted) : extracted;
+        if (!text.trim()) throw new Error('No readable text found.');
         if (!previous && legacy.length) {
           const match = this.library.matchLegacyFile(legacy, text);
           if (match) {
@@ -200,7 +214,7 @@ class LinkedSources {
           }
         }
         const id = await this.library.importFile(entry, text, source.profileId, source.folder ? source.key : undefined,
-          enabledAfterSync(source, entry));
+          enabledAfterSync(source, entry), source.obsidian);
         this.originals.set(this.library.documents.get(id), file);
         this.changed = true;
         if (!source.folder) source.key = id;
@@ -211,7 +225,7 @@ class LinkedSources {
         }
         if (entry.previous) await this.invalidate(id);
       } catch (error) {
-        if (previous) previous.unavailable = true;
+        if (previous) this.library.setUnavailable(previous, true);
         failed(entry.label, error);
         if (error.code === 'ENOSPC' || error.code === 'EDQUOT') throw error;
       } finally {
@@ -233,7 +247,19 @@ class LinkedSources {
         if (error.code === 'ENOSPC' || error.code === 'EDQUOT') throw error;
       }
     }
-    if (manual && !files.length && !stopped()) failed(source.label, new Error('No files found in this folder or its subfolders.'));
+    if (manual && !files.length && !stopped()) {
+      if (source.obsidian && this.branches.get(source)?.has('')) {
+        const entries = await fs.readdir(source.path, { withFileTypes: true });
+        if (entries.every(entry => entry.name.startsWith('.')) ||
+            entries.some(entry => entry.name === '.obsidian' && entry.isDirectory())) {
+          if (!this.sources.includes(source)) this.sources.push(source);
+          return;
+        }
+      }
+      failed(source.label, new Error(source.obsidian
+        ? 'No Markdown notes found. Choose an Obsidian vault or a subfolder with .md files.'
+        : 'No files found in this folder or its subfolders.'));
+    }
   }
 
   // Notifications are hints. Rescan on startup and periodically as well, for

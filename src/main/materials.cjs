@@ -8,6 +8,7 @@ const { KnowledgeBase, GLOBAL_MATERIAL_PROFILE, MEMORY_LIMIT } = require('../kno
 const { memoryKey, memoryKeys, extractMemories } = require('../knowledge/profile-memory.cjs');
 const { LinkedSources } = require('../knowledge/linked-sources.cjs');
 const { inspect } = require('../knowledge/folders.cjs');
+const { saveMeeting, selectedMeetingFolder, defaultMeetingFolder } = require('./obsidian-meetings.cjs');
 
 const { compileVocabulary, prepareVocabulary } = require('../speech/vocabulary.cjs');
 const { SemanticIndex } = require('../knowledge/semantic-index.cjs');
@@ -80,7 +81,115 @@ function createMaterials(environment, parts) {
 
   function displayMaterialProfiles() {
     const profiles = [{ id: GLOBAL_MATERIAL_PROFILE, name: parts.presentation.ui('Global'), builtIn: true }, ...materialsState.materialProfiles];
-    return profiles.map(profile => memoryPolicy(profile.id)?.automatic === true ? { ...profile, automaticMemory: true } : profile);
+    return profiles.map(profile => {
+      const vaults = profileVaults(profile.id).map(source => ({
+        id: source.key, name: source.label, paused: !!source.paused, saveMeetings: savesMeetings(source),
+        ...(savesMeetings(source) && {
+          notesFolder: source.meetingOutput.notes?.relative ?? defaultMeetingFolder,
+          customNotesFolder: !!source.meetingOutput.notes,
+          tasksFolder: source.meetingOutput.tasks?.relative,
+          individualTasks: source.meetingOutput.individualTasks === true,
+        }),
+      }));
+      return { ...profile, ...(memoryPolicy(profile.id)?.automatic && { automaticMemory: true }),
+        ...(vaults.length && { obsidianVaults: vaults }) };
+    });
+  }
+
+  const profileVaults = id => links.sources.filter(source => source.obsidian && source.folder && source.profileId === id);
+  const savesMeetings = source => !source.paused && !!source.identity &&
+    source.meetingOutput?.identity === source.identity && source.meetingOutput.enabled !== false;
+
+  function setMeetingVault({ profileId, vaultId }) {
+    if (!profileId || typeof vaultId !== 'string') throw new Error('Invalid search selection.');
+    return changeKnowledge(profileId, async () => {
+      const vaults = profileVaults(profileId);
+      const target = vaults.find(source => source.key === vaultId);
+      if (vaultId && (!target || target.paused || !target.identity ||
+        (await inspect(target.path, true)).identity !== target.identity)) throw new Error('The folder could not be found.');
+      const previous = vaults.map(source => source.meetingOutput);
+      for (const source of vaults) {
+        const output = source.meetingOutput?.identity === source.identity ? source.meetingOutput : undefined;
+        if (source === target) source.meetingOutput = { ...output, identity: source.identity, enabled:true };
+        else if (output?.notes || output?.tasks || output?.individualTasks) source.meetingOutput = { ...output, enabled:false };
+        else delete source.meetingOutput;
+      }
+      try { await links.save(); }
+      catch (error) {
+        vaults.forEach((source, i) => { source.meetingOutput = previous[i]; });
+        throw error;
+      }
+    }, false);
+  }
+
+  function changeMeetingOutput({ profileId, vaultId }, update) {
+    if (!profileId || !vaultId) throw new Error('Invalid search selection.');
+    return changeKnowledge(profileId, async () => {
+      const source = profileVaults(profileId).find(item => item.key === vaultId && savesMeetings(item));
+      if (!source || (await inspect(source.path, true)).identity !== source.identity) {
+        throw new Error('The folder could not be found.');
+      }
+      const previous = source.meetingOutput;
+      const output = await update({ ...previous }, source.path);
+      if (!output || lifecycleState.quitting) return;
+      if ((await inspect(source.path, true)).identity !== source.identity) throw new Error('The folder could not be found.');
+      // Replacing the grant also cancels pending saves for the old destinations.
+      source.meetingOutput = output;
+      try { await links.save(); }
+      catch (error) {
+        source.meetingOutput = previous;
+        throw error;
+      }
+    }, false);
+  }
+
+  function setMeetingFolder(payload) {
+    const { kind, reset = false } = payload;
+    if (!['notes', 'tasks'].includes(kind) || typeof reset !== 'boolean') throw new Error('Invalid search selection.');
+    return changeMeetingOutput(payload, async (output, root) => {
+      if (reset) delete output[kind];
+      else {
+        parts.presentation.update();
+        const { canceled, filePaths } = await dialog.showOpenDialog(parts.windows.dialogParent(), {
+          title: parts.presentation.ui(kind === 'notes' ? 'Choose a folder for meeting notes' : 'Choose a folder for tasks'),
+          defaultPath: root, properties: ['openDirectory', 'createDirectory'],
+        });
+        if (canceled || !filePaths.length) return;
+        output[kind] = await selectedMeetingFolder(root, filePaths[0]);
+      }
+      return output;
+    });
+  }
+
+  function setTaskNotes(payload) {
+    if (typeof payload.enabled !== 'boolean') throw new Error('Invalid search selection.');
+    return changeMeetingOutput(payload, output => ({ ...output, individualTasks:payload.enabled }));
+  }
+
+  let meetingWrites = Promise.resolve();
+  function prepareMeetingSave(session, tasksOnly) {
+    if (session.incognito || lifecycleState.quitting || parts.persistence.state.readOnly) return;
+    const profileId = activeMaterialProfileId(session);
+    const source = profileVaults(profileId).find(savesMeetings);
+    if (!source) return;
+    // Capture the grant at submission. Switching vaults or toggling the setting
+    // off and back on cannot redirect an answer that is already in flight.
+    const grant = source.meetingOutput;
+    const current = () => links.sources.includes(source) && grant === source.meetingOutput && savesMeetings(source) &&
+      materialProfileExists(profileId) && activeMaterialProfileId(session) === profileId && !session.incognito;
+    return text => {
+      if (!current() || session !== parts.sessions.active() || !text.trim()) return;
+      const ui = parts.presentation.ui;
+      const title = session.title && !session.titleFromTranscript && !session.titleKey &&
+        session.title !== 'New conversation' && session.title !== session.messages[0]?.text?.slice(0, 65)
+        ? session.title.replace(/[\r\n]/g, ' ').slice(0, 120) : undefined;
+      const meeting = { root:source.path, output:grant, current, sessionId:session.id, profileId,
+        createdAt:session.createdAt, title, notesHeading:ui('Meeting notes'), taskHeading:ui('Meeting tasks'), text, tasksOnly };
+      meetingWrites = meetingWrites.then(() => saveMeeting(meeting))
+        .catch(error => parts.presentation.report(error.notice ??
+          'Could not save to Obsidian. Check the vault, file permissions and any changes to the meeting file.'))
+        .then(() => links.schedule());
+    };
   }
 
   const contextChars = items => items.reduce((n,c)=>n+c.text.length,0);
@@ -289,7 +398,7 @@ function createMaterials(environment, parts) {
       try {
         await links.sync(source, { stopped, failed() {} });
       } catch (error) {
-        for (const doc of links.documents(source)) doc.unavailable = true;
+        for (const doc of links.documents(source)) knowledgeBase.setUnavailable(doc, true);
         if (error.code === 'ENOSPC' || error.code === 'EDQUOT') throw error;
       }
     }
@@ -300,7 +409,7 @@ function createMaterials(environment, parts) {
     }
   }
 
-  async function importKnowledgeDocuments(profileId, folder = false, reconnectId) {
+  async function importKnowledgeDocuments(profileId, { folder = false, obsidian = false, reconnectId } = {}) {
     if (refreshing) await refreshing;
     requireMaterialProfile(profileId);
     if (materialsState.importingKnowledgeProfileId || materialsState.deletingMaterialProfile) return;
@@ -309,7 +418,8 @@ function createMaterials(environment, parts) {
     try {
       const { canceled, filePaths } = folder || reconnectId
         ? await dialog.showOpenDialog(parts.windows.dialogParent(), {
-          title: parts.presentation.ui(folder ? 'Choose a folder for the knowledge base' : 'Choose the original file'),
+          title: parts.presentation.ui(obsidian ? 'Choose an Obsidian vault or subfolder'
+            : folder ? 'Choose a folder for the knowledge base' : 'Choose the original file'),
           properties: [folder ? 'openDirectory' : 'openFile'],
         })
         : await parts.windows.chooseFiles('Choose documents to import');
@@ -335,9 +445,13 @@ function createMaterials(environment, parts) {
       for (const file of filePaths) {
         if (stopped()) break;
         try {
-          const source = await links.select(file, folder, profileId, reconnectId);
+          const source = await links.select(file, profileId, { folder, obsidian, reconnectId });
           await links.sync(source, { manual: true, stopped, failed, progress, advance });
-          if (stopped()) source.paused = true;
+          if (stopped()) {
+            source.paused = true;
+            delete source.meetingOutput;
+            if (source.obsidian) for (const doc of links.documents(source)) knowledgeBase.setUnavailable(doc, true);
+          }
         } catch (error) {
           if (error.code === 'ENOSPC' || error.code === 'EDQUOT') throw error;
           failed(path.basename(file), error);
@@ -436,6 +550,10 @@ function createMaterials(environment, parts) {
       throw new Error('Could not delete the materials profile.');
     }
     if (activePreview?.profileId === id) closePreview();
+    if (profileVaults(id).length) {
+      links.sources = links.sources.filter(source => source.profileId !== id);
+      await links.save();
+    }
     if (!await finishKnowledgeRemovals()) parts.presentation.report(knowledgeRemovalError);
     parts.presentation.update();
     return true;
@@ -613,9 +731,16 @@ function createMaterials(environment, parts) {
     'set-knowledge-enabled': ({ id, enabled, profileId }) =>
       changeKnowledge(profileId, () => knowledgeBase.setEnabled(id, enabled, profileId)),
     'add-knowledge-files': async (payload) => { await importKnowledgeDocuments(requireMaterialProfile(payload)); return parts.presentation.snapshot(); },
-    'add-knowledge-folder': async (payload) => { await importKnowledgeDocuments(requireMaterialProfile(payload), true); return parts.presentation.snapshot(); },
+    'add-knowledge-folder': async (payload) => { await importKnowledgeDocuments(requireMaterialProfile(payload), { folder: true }); return parts.presentation.snapshot(); },
+    'connect-obsidian': async profileId => {
+      await importKnowledgeDocuments(requireMaterialProfile(profileId), { folder: true, obsidian: true });
+      return parts.presentation.snapshot();
+    },
+    'obsidian-meeting-vault': setMeetingVault,
+    'obsidian-meeting-folder': setMeetingFolder,
+    'obsidian-task-notes': setTaskNotes,
     'link-knowledge-file': async ({ profileId, id }) => {
-      await importKnowledgeDocuments(requireMaterialProfile(profileId), false, id);
+      await importKnowledgeDocuments(requireMaterialProfile(profileId), { reconnectId: id });
       return parts.presentation.snapshot();
     },
     'stop-knowledge-import': () => {
@@ -646,6 +771,7 @@ function createMaterials(environment, parts) {
       presentationState.problem ||= 'Could not open the knowledge base.';
     }
     materialsState.semanticIndex = new SemanticIndex({
+      hardwareAcceleration: parts.settings.state.preferences.hardwareAcceleration,
       documents: knowledgeBase.documents, store: knowledgeBase.store, directory: path.join(dataDir, 'knowledge', 'semantic'), onChange: parts.presentation.update,
     });
     if (!await finishKnowledgeRemovals()) presentationState.problem ||= knowledgeRemovalError;
@@ -657,11 +783,12 @@ function createMaterials(environment, parts) {
     closePreview();
     links.close();
     materialsState.semanticIndex?.close();
-    return knowledgeBase.close();
+    return Promise.all([meetingWrites, knowledgeBase.close()]);
   }
 
   return {
-    loadMaterials, closeMaterials, closePreview, refreshKnowledge, correctSpeech, vocabularyFor,
+    loadMaterials, closeMaterials, closePreview, refreshKnowledge, correctSpeech, vocabularyFor, prepareMeetingSave,
+    flushMeetingWrites: () => meetingWrites,
     enabledContext, contextChars, removeKnowledgeDocument, finishKnowledgeRemovals, refreshContext, knowledgeBase,
     displayMaterialProfiles, activeMaterialProfileId, materialProfileOf, materialProfileExists, answerContext,
     contextSummary, knowledgeRemovalError, actions, prepareMemory, invalidateKnowledge, knowledgeVersion: () => version,

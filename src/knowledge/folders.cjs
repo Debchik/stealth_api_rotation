@@ -106,6 +106,7 @@ async function scanFolder(source, { dataDir, stopped, failed, branches }) {
       if (entry.isDirectory()) {
         if (!name.toLowerCase().endsWith('.app')) pending.push({ directory: file, prefix: relative });
       } else if (entry.isFile()) {
+        if (source.obsidian && path.extname(name).toLowerCase() !== '.md') continue;
         const label = folderPath + '/' + name;
         try {
           const info = await inspect(file);

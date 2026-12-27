@@ -166,10 +166,11 @@ function searchTitle({ name, memory }) {
   return memory ? name : path.parse(name).name;
 }
 
-function documentFields({ memory, automatic, enabled, updatedAt, folderPath, folderKey, fileStamp, fileIdentity } = {}) {
+function documentFields({ memory, automatic, enabled, updatedAt, folderPath, folderKey, fileStamp, fileIdentity, obsidian } = {}) {
   if (memory === true) return { memory, enabled: enabled !== false, updatedAt, ...(automatic === true && { automatic }) };
   if (folderPath && !validFolderPath(folderPath)) throw new Error('Invalid knowledge folder');
-  return { enabled: enabled !== false, ...(folderPath && { folderPath, folderKey }), ...(fileStamp && { fileStamp, fileIdentity }) };
+  return { enabled: enabled !== false, ...(folderPath && { folderPath, folderKey }), ...(fileStamp && { fileStamp, fileIdentity }),
+    ...(obsidian === true && { obsidian: true }) };
 }
 
 function* excerpts(text) {
@@ -212,6 +213,8 @@ class KnowledgeBase {
     this.revision++;
     for (const { id, revision, data } of records) {
       this.indexDocument(id, data.name, data.text, data.profileId, data, revision);
+      // Vault notes must be verified against the original after a restart.
+      if (data.obsidian) this.documents.get(id).unavailable = true;
     }
     return unreadable;
   }
@@ -220,9 +223,10 @@ class KnowledgeBase {
   close() { return this.store.close(); }
 
   list() {
-    return Array.from(this.documents.values(), ({ id, name, chars, profileId, folderPath, memory, automatic, enabled, updatedAt, linked, unavailable }) => ({
+    return Array.from(this.documents.values(), ({ id, name, chars, profileId, folderPath, memory, automatic, enabled, updatedAt, linked, unavailable, obsidian }) => ({
       id, name, chars, profileId, enabled, ...(folderPath && { folderPath }), ...(memory && { memory, updatedAt }),
       ...(automatic && { automatic }), ...(linked && { linked: true }), ...(unavailable && { unavailable: true }),
+      ...(obsidian && { obsidian: true }),
     })).sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -241,13 +245,18 @@ class KnowledgeBase {
     if (matches.length === 1) return matches[0];
   }
 
-  async importFile({ previous, name, folderPath, stamp, identity }, text, profileId, folderKey, enabled) {
+  async importFile({ previous, name, folderPath, stamp, identity }, text, profileId, folderKey, enabled, obsidian) {
     if (previous && (previous.memory || this.documents.get(previous.id) !== previous ||
         previous.profileId !== profileId || previous.folderKey !== folderKey)) {
       throw new Error('Knowledge base item not found.');
     }
     return this.#store(previous?.id ?? randomUUID(), name, text, profileId,
-      { folderPath, folderKey, fileStamp: stamp, fileIdentity: identity, enabled });
+      { folderPath, folderKey, fileStamp: stamp, fileIdentity: identity, enabled, obsidian });
+  }
+
+  setUnavailable(doc, unavailable) {
+    if (doc.obsidian && !!doc.unavailable !== unavailable) this.revision++;
+    doc.unavailable = unavailable;
   }
 
   // The text, title and vectors are unchanged when just the containing
@@ -347,13 +356,15 @@ class KnowledgeBase {
     return this.searchPlan(profileId, query).documentIds;
   }
 
-  searchPlan(profileId, query) {
+  searchPlan(profileId, query, { includeMemory = true } = {}) {
     const ids = new Set(), matching = new Set(), labels = new Set();
     const { match, phrase, explicit, prefix } = folderScope(query);
     const matches = new Map();
     let best = 0;
     for (const doc of this.documents.values()) {
       if (profileId !== undefined && doc.profileId !== profileId) continue;
+      if (!includeMemory && (doc.memory || doc.obsidian)) continue;
+      if (doc.obsidian && doc.unavailable) continue;
       if (doc.enabled !== false) ids.add(doc.id);
       if ((!match && !phrase) || !doc.folderPath) continue;
       if (!matches.has(doc.folderPath)) {
