@@ -114,6 +114,96 @@ test('a restart preserves regions but never restores a window handle or falls ba
   assert.deepEqual(restorePreferences({ screenshotTarget: invalid }).screenshotTarget, { kind:'region' });
 });
 
+test('removing a region keeps the previous disconnected monitor without capturing a different screen', async () => {
+  const { run, snapshot, captures } = fixture();
+  run("preferences.displayId='42';preferences.screenshotTarget=preferences.contextTarget=" + JSON.stringify(region));
+  await run("action('widget-preferences',{displayId:'99'})");
+  assert.deepEqual(snapshot().preferences.screenshotTarget, region);
+  await run("action('widget-preferences',{displayId:'42'})");
+  const { preferences } = snapshot();
+  assert.equal(preferences.screenshotTarget, null);
+  assert.equal(preferences.displayId, '42');
+  assert.deepEqual(preferences.contextTarget, region);
+  await assert.rejects(run('captureScreen()'), /selected monitor is disconnected/);
+  assert.equal(captures(), 0);
+});
+
+test('named screen regions survive switching sources and a restart with independent active crops', async t => {
+  const { application, snapshot } = fixture();
+  const { state } = application.settings;
+  const change = (operation, fields, scope = 'screenshot') =>
+    application.actions.action('saved-region', { operation, scope, ...fields });
+  let refreshes = 0;
+  t.mock.method(application.screenContext, 'refresh', () => { refreshes++; });
+  state.preferences.screenshotTarget = region;
+  await change('save', { source: region, name: '  Editor  ' });
+  const first = snapshot().preferences.screenshotTarget;
+  const other = { ...region, rect: { ...region.rect, x: 440 } };
+  state.preferences.screenshotTarget = other;
+  await change('save', { source: other, name: 'Slides' });
+  const second = snapshot().preferences.screenshotTarget;
+  assert.notEqual(first.id, second.id);
+  assert.deepEqual(snapshot().preferences.savedRegions.map(item => item.name), ['Editor', 'Slides']);
+
+  await application.actions.action('widget-preferences', { displayId: '23' });
+  assert.equal(snapshot().preferences.screenshotTarget, null);
+  await change('select', { id: first.id });
+  assert.equal(refreshes, 0);
+  await change('select', { id: second.id }, 'context');
+  assert.equal(refreshes, 1);
+  const dir = await testDirectory(t, 'named-regions');
+  const store = new HistoryStore(dir);
+  t.after(() => store.close());
+  await store.write({ preferences: state.preferences });
+  state.preferences = (await store.load()).preferences;
+  assert.deepEqual(snapshot().preferences.screenshotTarget, first);
+  assert.deepEqual(snapshot().preferences.contextTarget, second);
+
+  await change('select', { id: second.id });
+  await change('rename', { id: second.id, name: 'Presentation' });
+  assert.equal(snapshot().preferences.screenshotTarget.name, 'Presentation');
+  assert.equal(snapshot().preferences.contextTarget.name, 'Presentation');
+  await change('delete', { id: second.id }, 'context');
+  assert.equal(refreshes, 2);
+  assert.deepEqual(snapshot().preferences.screenshotTarget, other);
+  assert.equal(snapshot().preferences.contextTarget, null);
+  await store.write({ preferences: state.preferences });
+  const restored = (await store.load()).preferences;
+  assert.deepEqual(restored.savedRegions, [first]);
+  assert.deepEqual(restored.screenshotTarget, other);
+});
+
+test('saved regions reject stale selections, duplicate names and arbitrary renderer coordinates', async () => {
+  const { application, ipc, snapshot, display, captures, run } = fixture();
+  const prefs = application.settings.state.preferences;
+  prefs.screenshotTarget = region;
+  const save = (name, source = region) => application.actions.action('saved-region', { operation: 'save', scope: 'screenshot', name, source });
+  assert.equal((await ipc.get('action')({ sender: {} }, 'saved-region', {})).ok, false);
+  assert.equal(await save('Changed', { ...region, displayId: '99' }), false);
+  for (const name of ['', '   ', 'x'.repeat(65)]) await assert.rejects(save(name), /another name/);
+  assert.deepEqual(snapshot().preferences.savedRegions, []);
+  await save('Код');
+  const { id } = prefs.screenshotTarget;
+  prefs.screenshotTarget = region;
+  await assert.rejects(save('  код '), /another name/);
+  const select = id => application.actions.action('saved-region', { operation: 'select', scope: 'screenshot', id });
+  const edit = () => application.actions.action('select-capture-target', { scope:'screenshot', kind:'region', id });
+  await assert.rejects(edit(), /unavailable/);
+  await assert.rejects(select('missing'), /unavailable/);
+  assert.deepEqual(snapshot().preferences.screenshotTarget, region);
+  display.size.width = 1000;
+  await select(id);
+  await assert.rejects(edit(), /unavailable/);
+  assert.equal(snapshot().capturing, false);
+  assert.deepEqual(prefs.savedRegions[0].rect, region.rect);
+  await assert.rejects(run('captureScreen()'), /selected region is unavailable/);
+  assert.equal(captures(), 0);
+  assert.deepEqual(restorePreferences({
+    savedRegions: [null, { kind:'window', id:'window:1:0' }, { ...region, id, name:'Code' }, ...prefs.savedRegions],
+    screenshotTarget: { ...region, id, rect: { ...region.rect, width: 130 } },
+  }).screenshotTarget, { ...region, rect: { ...region.rect, width: 130 } });
+});
+
 test('stopping screen context cancels a late window selection', async () => {
   const { run, electron, snapshot } = fixture();
   const pending = Promise.withResolvers();

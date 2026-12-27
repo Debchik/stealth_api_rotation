@@ -1,5 +1,5 @@
-const panelPages = ['chat', 'transcript', 'split'];
-const dashboardPages = ['start', 'history', 'materials', 'modes', 'general', 'appearance', 'account', 'shortcuts', 'guide'];
+const panelPages = ['chat', 'transcript', 'split', 'tracker'];
+const dashboardPages = ['start', 'history', 'materials', 'modes', 'general', 'appearance', 'account', 'mcp', 'shortcuts', 'guide'];
 
 // Keep only navigation metadata. In particular, never persist form values or credentials.
 function navigation(kind, value) {

@@ -2,7 +2,7 @@ const { copyRecord, markEdit, hasEdit } = require('../prompts/overrides.cjs');
 const { historySeconds } = require('./screen-buffer.cjs');
 const { isTheme, isAccent, normalizeCustomThemes, themeNameTaken } = require('../shared/themes.js');
 const { randomUUID } = require('node:crypto');
-const { defaultPreferences, DIARIZATION_ENGINES, WINDOWS_BACKDROPS, mergeShortcuts } = require('./preferences.cjs');
+const { defaultPreferences, DIARIZATION_ENGINES, WINDOWS_BACKDROPS, mergeShortcuts, PROCESS_NAME_MODES, windowTitle } = require('./preferences.cjs');
 const { isDirectProvider } = require('../providers/catalog.cjs');
 const { linkedChatProvider } = require('../providers/chat-routing.cjs');
 const { hasLocale, modeName } = require('../shared/i18n.js');
@@ -153,6 +153,7 @@ function createSettings(environment, parts) {
     const next = [...customThemes];
     if (index < 0) next.push(theme);
     else next[index] = theme;
+    if (index >= 0 && input.activate === false) return setAppearance({ customThemes: next });
     return setAppearance({ customThemes: next, theme: id, accentColor: '' });
   }
 
@@ -181,6 +182,8 @@ function createSettings(environment, parts) {
     'save-custom-theme': saveCustomTheme,
     'delete-custom-theme': deleteCustomTheme,
     'accent-color': accentColor => isAccent(accentColor) ? setAppearance({ accentColor }) : parts.presentation.snapshot(),
+    'kde-blur': kdeBlur => environment.desktop === 'kde' && typeof kdeBlur === 'boolean'
+      ? setAppearance({ kdeBlur }) : parts.presentation.snapshot(),
     'windows-backdrop': windowsBackdrop => windowsState.supportsBackdrop && WINDOWS_BACKDROPS.includes(windowsBackdrop)
       ? setAppearance({ windowsBackdrop }) : parts.presentation.snapshot(),
     'widget-preferences': async (payload) => {
@@ -220,10 +223,13 @@ function createSettings(environment, parts) {
           parts.answers.stopAnswerVoice();
         }
       }
-      if (typeof payload.displayId==='string' && (!payload.displayId || parts.attachments.screenshotDisplay(payload.displayId))) {
+      // Removing a region can restore a monitor that is currently disconnected.
+      const { displayId } = payload;
+      if (typeof displayId === 'string' && (!displayId || displayId === settingsState.preferences.displayId ||
+          parts.attachments.screenshotDisplay(displayId))) {
         parts.attachments.cancelCapturePicker('screenshot');
-        settingsState.preferences.displayId=payload.displayId;
-        settingsState.preferences.screenshotTarget=null;
+        settingsState.preferences.displayId = displayId;
+        settingsState.preferences.screenshotTarget = null;
       }
       for (const [key,min,max] of [['panelOpacity',35,100],['answerFontSize',12,24]]) {
         if (Number.isFinite(payload[key])) settingsState.preferences[key]=Math.max(min,Math.min(max,Math.round(payload[key])));
@@ -238,6 +244,8 @@ function createSettings(environment, parts) {
       if (shortcuts) await parts.shortcuts.saveShortcuts(shortcuts);
       const next = copyRecord(settingsState.preferences);
       copyFlags(next, payload, SETTINGS_FLAGS);
+      if (PROCESS_NAME_MODES.includes(payload.processNameMode)) next.processNameMode = payload.processNameMode;
+      if (typeof payload.customWindowTitle === 'string') next.customWindowTitle = windowTitle(payload.customWindowTitle);
       for (const key of ['echoSuppression', 'diarization', 'diarizationEngine', 'refineSpeakers']) {
         const valid = key === 'diarizationEngine' ? DIARIZATION_ENGINES.includes(payload[key]) : typeof payload[key] === 'boolean';
         if (!valid || payload[key] === settingsState.preferences[key]) continue;

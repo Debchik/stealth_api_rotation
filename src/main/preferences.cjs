@@ -1,5 +1,6 @@
 const { DEFAULT_HISTORY_SECONDS, historySeconds } = require('./screen-buffer.cjs');
-const { savedTarget } = require('./capture-target.cjs');
+const { savedCaptureSources } = require('./capture-target.cjs');
+const { savedWorkspaces } = require('./windows/named-workspaces.cjs');
 const { digest } = require('../prompts/registry.cjs');
 const legacy = require('../prompts/legacy-defaults.json');
 const { SHARED_PROMPT_DEFAULTS } = require('../conversation/mode-presets.cjs');
@@ -36,7 +37,7 @@ function shortcutDefaults(apple) {
   for (let slot = 1; slot <= QUICK_REPLY_PROMPTS.length; slot++) {
     commands['quickReply' + slot] = primary + '+' + slot;
   }
-  bind('Control+Alt', { focus: 'P', visibility: 'Space', listen: 'L', screenTranscript: '\\', transcribeMode: 'T', new: 'N' });
+  bind('Control+Alt', { focus: 'P', visibility: 'Space', notepad: 'M', listen: 'L', screenTranscript: '\\', transcribeMode: 'T', new: 'N' });
   bind(shifted, { moveUp: 'Up', moveDown: 'Down' });
   return commands;
 }
@@ -44,11 +45,19 @@ function shortcutDefaults(apple) {
 const DEFAULT_SHORTCUTS = shortcutDefaults(macOS);
 const DEFAULT_THEME = 'dark';
 const WINDOWS_BACKDROPS = ['none', 'mica', 'tabbed', 'acrylic'];
+const PROCESS_NAME_MODES = ['default', 'custom', 'random'];
+
+function windowTitle(value) {
+  if (typeof value !== 'string') return '';
+  return value.slice(0, 60).toWellFormed().replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, '').trim();
+}
+
 function defaultPreferences() {
   return {
     autoUpdates: true, previewRequests: false, conversationVersion: 2, speechToText: 'gigaam', whisperLanguage: 'auto', microphoneBrowser: '', screenUse: false, transcribeMode: false, smart: false,
-    language: 'Auto', uiLocale: 'en', theme: DEFAULT_THEME, customThemes: [], accentColor: '', autoNotes: false, autoNotesVersion: 1, contentProtection: false, noFocusWhenPrivate: false,
-    windowsBackdrop: 'none',
+    language: 'Auto', uiLocale: 'en', theme: DEFAULT_THEME, customThemes: [], accentColor: '', kdeBlur: false, autoNotes: false, autoNotesVersion: 1, contentProtection: false, noFocusWhenPrivate: false,
+    windowsBackdrop: 'none', processNameMode: 'default', customWindowTitle: '',
+    workspaces: [], savedRegions: [], krunnerSearch: false,
     permissionsOnboardingComplete: false, replyPace: 'off', liveVoice: '', speechCompletion: false, speechCompletionRepair: true, speechCompletionQuestion: false,
     hardwareAcceleration: true, diarizationEngine: 'community-1', refineSpeakers: false,
     ...SHARED_PROMPT_DEFAULTS,
@@ -109,9 +118,10 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
     shortcuts: mergeShortcuts(saved?.shortcuts, saved?.shortcutDefaultsVersion !== SHORTCUT_DEFAULTS_VERSION),
   };
   delete preferences.knowledgeBase;
+  preferences.workspaces = savedWorkspaces(saved?.workspaces);
+  preferences.krunnerSearch = saved?.krunnerSearch === true;
   preferences.screenHistorySeconds = historySeconds(saved?.screenHistorySeconds);
-  preferences.screenshotTarget = savedTarget(saved?.screenshotTarget);
-  preferences.contextTarget = savedTarget(saved?.contextTarget);
+  Object.assign(preferences, savedCaptureSources(preferences));
   preferences.contextDisplays = !saved?.contextTarget && Array.isArray(saved?.contextDisplays)
     ? [...new Set(saved.contextDisplays.filter(value => typeof value === 'string' && value))] : [];
   if (!DIARIZATION_ENGINES.includes(preferences.diarizationEngine)) preferences.diarizationEngine = defaults.diarizationEngine;
@@ -137,7 +147,10 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
   preferences.customThemes = normalizeCustomThemes(saved?.customThemes);
   if (!isTheme(preferences.theme, preferences.customThemes)) preferences.theme = DEFAULT_THEME;
   if (!isAccent(preferences.accentColor)) preferences.accentColor = defaults.accentColor;
+  preferences.kdeBlur = saved?.kdeBlur === true;
   if (!WINDOWS_BACKDROPS.includes(preferences.windowsBackdrop)) preferences.windowsBackdrop = defaults.windowsBackdrop;
+  if (!PROCESS_NAME_MODES.includes(preferences.processNameMode)) preferences.processNameMode = defaults.processNameMode;
+  preferences.customWindowTitle = windowTitle(saved?.customWindowTitle);
   if (!REPLY_PACES.includes(preferences.replyPace)) preferences.replyPace = defaults.replyPace;
   if (saved?.conversationVersion !== 2) {
     preferences.screenUse = false;
@@ -160,4 +173,4 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
   return preferences;
 }
 
-module.exports = { defaultPreferences, restorePreferences, DEFAULT_SHORTCUTS, THEMES, WINDOWS_BACKDROPS, DIARIZATION_ENGINES, shortcutKey, mergeShortcuts };
+module.exports = { defaultPreferences, restorePreferences, DEFAULT_SHORTCUTS, THEMES, WINDOWS_BACKDROPS, DIARIZATION_ENGINES, shortcutKey, mergeShortcuts, PROCESS_NAME_MODES, windowTitle };

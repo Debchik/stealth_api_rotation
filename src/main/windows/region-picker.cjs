@@ -1,4 +1,5 @@
 const path = require('node:path');
+const { UiError } = require('../../shared/errors.cjs');
 
 const displayEvents = ['display-added', 'display-removed', 'display-metrics-changed'];
 
@@ -13,7 +14,7 @@ function displayRect(rect, content, bounds) {
   return { x: left, y: top, width, height };
 }
 
-function pickRegion({ BrowserWindow, ipcMain, screen, root, hint, signal }) {
+function pickRegion({ BrowserWindow, ipcMain, screen, root, hint, signal, edit }) {
   const page = path.join(root, 'src', 'renderer', 'region-picker');
   const macOS = process.platform === 'darwin';
   return new Promise((resolve, reject) => {
@@ -49,13 +50,13 @@ function pickRegion({ BrowserWindow, ipcMain, screen, root, hint, signal }) {
     }
 
     async function open() {
-      const displays = screen.getAllDisplays();
+      const displays = screen.getAllDisplays().filter(display => !edit || display.id === edit.displayId);
       if (signal?.aborted || !displays.length) return cancel();
       signal?.addEventListener('abort', cancel);
       ipcMain.on('region-selected', select);
       ipcMain.on('region-switch-display', switchDisplay);
       for (const event of displayEvents) screen.on(event, cancel);
-      const active = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const active = edit ? displays[0] : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
       const loads = [];
       for (const display of displays) {
         const window = new BrowserWindow({
@@ -77,7 +78,21 @@ function pickRegion({ BrowserWindow, ipcMain, screen, root, hint, signal }) {
         if (macOS) window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
         else window.removeMenu();
         if (process.platform === 'win32') window.setContentProtection(true);
-        loads.push(window.loadFile(path.join(page, 'index.html'), { query: { hint } }));
+        const query = { hint };
+        if (edit) {
+          // Invert the transform used on confirmation. Keep drags inside the visible part of the display.
+          const content = window.getContentBounds();
+          const rect = displayRect(edit.rect, display.bounds, content);
+          if (!rect) throw new UiError('The selected region is unavailable. Select a region again.');
+          const x = display.bounds.x - content.x, y = display.bounds.y - content.y;
+          const limits = {
+            left: Math.max(0, x), top: Math.max(0, y),
+            right: Math.min(content.width, x + display.bounds.width),
+            bottom: Math.min(content.height, y + display.bounds.height),
+          };
+          query.edit = JSON.stringify({ rect, limits, offset: { x, y }, save: edit.save, cancel: edit.cancel });
+        }
+        loads.push(window.loadFile(path.join(page, 'index.html'), { query }));
       }
       await Promise.all(loads);
       if (done) return;

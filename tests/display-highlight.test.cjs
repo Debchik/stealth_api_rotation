@@ -7,8 +7,13 @@ class Border extends EventEmitter {
   constructor(options) {
     super();
     this.bounds = options;
+    this.webContents = { send: (channel, rect) => {
+      assert.equal(channel, 'highlight-region');
+      this.rect = rect;
+    } };
     this.protected = false;
   }
+  getContentBounds() { return this.bounds; }
   setIgnoreMouseEvents(value) { this.ignoresMouse = value; }
   setAlwaysOnTop() {}
   setContentProtection(value) { this.protected = value; }
@@ -18,6 +23,51 @@ class Border extends EventEmitter {
   isDestroyed() { return this.destroyed; }
   destroy() { this.destroyed = true; }
 }
+
+test('region previews track saved bounds on the correct monitor without taking a screenshot or changing sources', async t => {
+  const { run, electron, application, captures, snapshot, ipc } = harness({ BrowserWindow: Border });
+  const size = { width: 1920, height: 1080 };
+  const display = { id: 21, size, bounds: { x: -1920, y: -400, ...size }, scaleFactor: 2 };
+  electron.screen.getAllDisplays = () => [display];
+  const source = { kind: 'region', displayId: '21', size: { ...size }, rotation: 0 };
+  const first = { ...source, name: 'Code', id: 'one', rect: { x: 144, y: 120, width: 660, height: 500 } };
+  const second = { ...source, name: 'Line', id: 'two', rect: { x: 1917, y: 0, width: 3, height: 531 } };
+  Object.assign(application.settings.state.preferences, { savedRegions: [first, second], screenshotTarget: second });
+  const before = snapshot().preferences;
+  const highlight = application.windows.displayHighlight;
+  t.after(() => highlight.hide());
+  const preview = hover => application.actions.action('preview-display', { hover });
+  await preview('region:one');
+  const border = highlight.window;
+  assert.equal(border.bounds.x, -1920);
+  assert.deepEqual(border.rect, first.rect);
+  assert.equal(border.ignoresMouse, true);
+  assert.equal(highlight.timer, undefined);
+  await preview('region:two');
+  assert.equal(highlight.window, border);
+  assert.deepEqual(border.rect, second.rect);
+  await preview('21');
+  assert.equal(border.rect, null);
+  border.getContentBounds = () => ({ ...display.bounds, y: -375 });
+  await preview('region:one');
+  assert.deepEqual(border.rect, { ...first.rect, y: 95 });
+  await preview('region:missing');
+  assert.equal(border.destroyed, true);
+  display.rotation = 90;
+  await preview('region:one');
+  assert.equal(highlight.window, undefined);
+  display.rotation = 0;
+  run('win.isVisible = () => false; dashboard = { ...win, webContents: {}, isVisible: () => true }');
+  const hover = sender => ipc.get('action')({ sender }, 'preview-display', { hover: 'region:one' });
+  assert.equal((await hover({})).ok, false);
+  assert.equal((await hover(run('dashboard.webContents'))).ok, true);
+  assert.deepEqual(highlight.window.rect, first.rect);
+  electron.screen.getAllDisplays = () => [];
+  await preview('region:one');
+  assert.equal(highlight.window, undefined);
+  assert.equal(captures(), 0);
+  assert.deepEqual(snapshot().preferences, before);
+});
 
 test('macOS hover is visible to USB display drivers and the border is destroyed before capture', async t => {
   const { run, electron } = harness({ BrowserWindow: Border });
@@ -50,12 +100,16 @@ test('macOS selection follows the display UUID when the driver reuses a temporar
   });
   const size = { width: 1920, height: 1200 };
   electron.screen.getAllDisplays = () => Object.keys(identities).map(id => ({ id: Number(id), label: 'USB', size }));
-  await run("preferences.displayId='20';refreshDisplayIds()");
+  await run(`preferences.displayId='20';
+    preferences.savedRegions=[{kind:'region',id:'code',name:'Editor',displayId:'21',rotation:0,
+      size:{width:1920,height:1200},rect:{x:10,y:15,width:800,height:640}}];
+    refreshDisplayIds()`);
   assert.equal(snapshot().preferences.displayId, snapshot().displays[0].id);
   await run("action('widget-preferences', { displayId: snapshot().displays[1].id })");
   identities = { 21: 'right', 29: 'left' };
   await run('refreshDisplayIds()');
   assert.equal(run('screenshotDisplay(preferences.displayId).id'), 29);
+  assert.equal(run('screenshotDisplay(preferences.savedRegions[0].displayId).id'), 29);
   assert.equal(snapshot().preferences.displayId, snapshot().displays[1].id);
   let captured;
   electron.desktopCapturer.getSources = async () => ['21', '29'].map(id => ({
