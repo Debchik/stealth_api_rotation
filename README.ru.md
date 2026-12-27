@@ -6,6 +6,7 @@
 </p>
 <h1 align="center">Artёmio</h1>
 <p align="center">
+  <a href="https://github.com/avslyv/artemio/tags"><img src="https://raw.githubusercontent.com/avslyv/artemio/readme-splash/ru.svg" alt="Последняя версия Artёmio на GitHub"></a><br>
   <a href="#требования-для-macos"><img src="docs/icons/macos.svg" width="24" height="24" alt="macOS"></a>&nbsp;&nbsp;
   <a href="#windows"><img src="docs/icons/windows.svg" width="24" height="24" alt="Windows"></a>&nbsp;&nbsp;
   <a href="#linux"><img src="docs/icons/linux.svg" width="24" height="24" alt="Linux"></a>
