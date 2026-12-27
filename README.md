@@ -33,7 +33,8 @@
   <strong><a href="https://avslyv.github.io/getartemio/#start">Guides</a></strong> ·
   <strong><a href="https://github.com/avslyv/artemio/releases">Changelog</a></strong> ·
   <strong><a href="https://github.com/avslyv/artemio/issues/new">Report a bug</a></strong><br>
-  <strong>English</strong> · <a href="README.ru.md" lang="ru">Русский</a>
+  <strong><img src="docs/icons/flag-gb.svg" width="21" height="14" align="absmiddle" alt="">&nbsp;English</strong> ·
+  <a href="README.ru.md" lang="ru"><img src="docs/icons/flag-ru.svg" width="21" height="14" align="absmiddle" alt="">&nbsp;Русский</a>
 </p>
 
 **“How does that work in our project?”** Ask out loud or type your question. Artёmio draws on the conversation, your project materials, and any screenshot you share. The answer appears right over your editor or meeting window.
@@ -778,12 +779,25 @@ Artёmio transcribes saved WAV segments from the pending queue locally and adds 
   <img alt="Electron" src="docs/badges/electron.svg">
   <img alt="JavaScript" src="docs/badges/javascript.svg">
   <img alt="Node.js" src="docs/badges/nodejs.svg">
-  <img alt="Swift" src="docs/badges/swift.svg">
-  <img alt="Python" src="docs/badges/python.svg">
-  <img alt=".NET" src="docs/badges/dotnet.svg">
-  <img alt="C#" src="docs/badges/csharp.svg">
+  <img alt="SQLite" src="docs/badges/sqlite.svg">
   <img alt="HTML5" src="docs/badges/html5.svg">
   <img alt="CSS" src="docs/badges/css.svg">
+  <img alt="Quill" src="docs/badges/quill.svg">
+  <img alt="WebRTC" src="docs/badges/webrtc.svg">
+  <img alt="MCP" src="docs/badges/mcp.svg">
+  <img alt="n8n" src="docs/badges/n8n.svg">
+</p>
+<p align="center">
+  <img alt="Swift" src="docs/badges/swift.svg">
+  <img alt="Objective-C" src="docs/badges/objective-c.svg">
+  <img alt="C" src="docs/badges/c.svg">
+  <img alt="C++" src="docs/badges/cpp.svg">
+  <img alt="Python" src="docs/badges/python.svg">
+  <img alt="NumPy" src="docs/badges/numpy.svg">
+  <img alt=".NET" src="docs/badges/dotnet.svg">
+  <img alt="C#" src="docs/badges/csharp.svg">
+  <img alt="WebAssembly" src="docs/badges/webassembly.svg">
+  <img alt="Docker" src="docs/badges/docker.svg">
 </p>
 <p align="center">
   <img alt="GigaAM v4" src="docs/badges/gigaam.svg">
@@ -796,16 +810,29 @@ Artёmio transcribes saved WAV segments from the pending queue locally and adds 
 
 | Area | Technologies |
 | --- | --- |
-| Desktop | Electron, Chromium, Node.js, JavaScript, HTML, CSS, Geist, Electron IPC and `safeStorage` |
-| Audio | Swift, Core Audio and AVFoundation on macOS · C# / .NET 9, NAudio and WASAPI on Windows · PulseAudio or PipeWire through `pipewire-pulse` on Linux |
-| Speech | GigaAM v4, OpenAI Whisper large-v3-turbo, NVIDIA Parakeet TDT 0.6B v3, sherpa-onnx, Python 3.12 with MLX (`mlx-whisper`, `parakeet-mlx`), pyannote and WeSpeaker |
-| Voice and browser | GPT Live over WebRTC, macOS speech synthesis, Chromium Manifest V3, AudioWorklet and Native Messaging |
-| Models | Codex App Server, Claude Code CLI and Claude Agent SDK, Antigravity CLI over ACP, OpenAI-compatible Chat Completions, Anthropic Messages, `gpt-tokenizer` |
-| Search and documents | BM25, multilingual E5-small, mMARCO MiniLM, Hugging Face Tokenizers, ONNX Runtime, reciprocal rank fusion, PDFKit, Vision, pypdf, Tesseract, Poppler |
-| Answers | Marked, DOMPurify, KaTeX, Prism Code Editor, highlight.js, Dagre, SVG, Material Icon Theme |
-| Build and quality | npm, Make, Electron Packager, NSIS, dpkg-deb, Node test runner, Swift tests, Oxlint, Stylelint, HTML Validate, Ruff, Stryker, GitHub Actions |
+| Desktop | Electron, Chromium, Node.js, JavaScript, HTML, CSS, Geist, Electron IPC, `worker_threads`, `safeStorage` |
+| macOS | Swift, Objective-C (Node-API), C++, AppKit, App Intents, ScreenCaptureKit, Accessibility API, Core Audio, AVFoundation |
+| Windows | C#, .NET 9, NAudio, WASAPI, UI Automation |
+| Linux | PulseAudio or PipeWire via `pipewire-pulse`, Wayland, X11 with AT-SPI, PyGObject, Libadwaita, KWin, KRunner over D-Bus |
+| Local storage | SQLite via `node:sqlite` for chat history and the knowledge base, FTS5 for full-text search, `sqlite-vec` for vector search |
+| Optional sync | Client-side AES-256-GCM via `node:crypto`, [self-hosted Node.js server](scripts/sync-server.cjs) |
+| Speech recognition | GigaAM v4, OpenAI Whisper large-v3-turbo, NVIDIA Parakeet TDT 0.6B v3 via sherpa-onnx · Python 3.12, NumPy and MLX (`mlx-whisper`, `parakeet-mlx`) on Apple silicon |
+| Speaker diarization | Pyannote Community-1 via `diarization-js`, sherpa-onnx with pyannote segmentation and WeSpeaker, FluidAudio with Core ML on Apple silicon |
+| Voice and echo control | GPT Live over WebRTC, online Codex dictation, macOS speech synthesis, [echo detection](native/echo-search.c) in C compiled to WebAssembly with SIMD |
+| Browser extension | Chromium Manifest V3, Web Audio API, AudioWorklet, Native Messaging |
+| CLI and agents | `artemio-cli` (Unix domain sockets or Windows named pipes), Codex App Server, Claude Code CLI and Claude Agent SDK, Antigravity CLI over ACP |
+| Model APIs | OpenAI-compatible Chat Completions (OpenAI, Gemini, OpenRouter, Ollama, LM Studio), Anthropic Messages, Server-Sent Events, `gpt-tokenizer` |
+| Integrations | Model Context Protocol (MCP) via `@modelcontextprotocol/sdk` (stdio and Streamable HTTP), [n8n webhooks](docs/n8n.md), Obsidian vaults |
+| Search | BM25, multilingual E5-small, reciprocal rank fusion (RRF), mMARCO mMiniLMv2, Hugging Face Tokenizers |
+| Local inference | ONNX Runtime on CPU or with [hardware acceleration](src/shared/onnx-device.cjs) via Core ML, DirectML, CUDA or WebGPU when supported by the build and device |
+| Documents and OCR | PDFKit and Vision on macOS, pypdf and Tesseract on Windows and Linux, Poppler for PDF rendering, optional LibreOffice for converting Office files to PDF |
+| Notes and diagrams | Quill, Canvas 2D, OffscreenCanvas, Dagre, SVG, Lucide, Feather |
+| Answers and code | Marked, DOMPurify, KaTeX, Prism Code Editor, highlight.js, Material Icon Theme. [Running code blocks](src/main/code-runner.cjs) requires Docker and local images. |
+| Build and packaging | npm, Make, Electron Packager, Swift Package Manager, Clang, `pkgbuild`, `hdiutil`, `adm-zip`, NSIS, `dpkg-deb` |
+| Releases and updates | GitHub Releases, `@electron/osx-sign`, `@electron/notarize`, Electron `autoUpdater` on macOS |
+| Tests and checks | Node.js test runner, LinkeDOM, Swift tests, Stryker (TAP), Oxlint, Stylelint, HTML Validate, Ruff, .NET analyzers, GitHub Actions |
 
-[JavaScript dependencies](package.json) · [Locked npm versions](package-lock.json) · [Python environment](requirements.lock) · [Windows capture](native/windows/Capture.csproj)
+[JavaScript dependencies](package.json) · [Locked npm versions](package-lock.json) · [Python environment](requirements.lock) · [macOS diarization](native/diarize/Package.swift) · [Windows capture](native/windows/Capture.csproj)
 
 ## Development and tests
 

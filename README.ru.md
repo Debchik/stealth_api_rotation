@@ -33,7 +33,8 @@
   <strong><a href="https://avslyv.github.io/getartemio/ru/#start">Инструкции</a></strong> ·
   <strong><a href="https://github.com/avslyv/artemio/releases">История версий</a></strong> ·
   <strong><a href="https://github.com/avslyv/artemio/issues/new">Сообщить об ошибке</a></strong><br>
-  <a href="README.md" lang="en">English</a> · <strong>Русский</strong>
+  <a href="README.md" lang="en"><img src="docs/icons/flag-gb.svg" width="21" height="14" align="absmiddle" alt="">&nbsp;English</a> ·
+  <strong><img src="docs/icons/flag-ru.svg" width="21" height="14" align="absmiddle" alt="">&nbsp;Русский</strong>
 </p>
 
 **«А как это работает у нас в проекте?»** Задайте вопрос голосом или текстом. Artёmio учтёт последние реплики на созвоне, материалы проекта и приложенный скриншот. Подсказка появится прямо поверх редактора кода или окна встречи.
@@ -770,12 +771,25 @@ Artёmio обработает локально сохранённые фрагм
   <img alt="Electron" src="docs/badges/electron.svg">
   <img alt="JavaScript" src="docs/badges/javascript.svg">
   <img alt="Node.js" src="docs/badges/nodejs.svg">
-  <img alt="Swift" src="docs/badges/swift.svg">
-  <img alt="Python" src="docs/badges/python.svg">
-  <img alt=".NET" src="docs/badges/dotnet.svg">
-  <img alt="C#" src="docs/badges/csharp.svg">
+  <img alt="SQLite" src="docs/badges/sqlite.svg">
   <img alt="HTML5" src="docs/badges/html5.svg">
   <img alt="CSS" src="docs/badges/css.svg">
+  <img alt="Quill" src="docs/badges/quill.svg">
+  <img alt="WebRTC" src="docs/badges/webrtc.svg">
+  <img alt="MCP" src="docs/badges/mcp.svg">
+  <img alt="n8n" src="docs/badges/n8n.svg">
+</p>
+<p align="center">
+  <img alt="Swift" src="docs/badges/swift.svg">
+  <img alt="Objective-C" src="docs/badges/objective-c.svg">
+  <img alt="C" src="docs/badges/c.svg">
+  <img alt="C++" src="docs/badges/cpp.svg">
+  <img alt="Python" src="docs/badges/python.svg">
+  <img alt="NumPy" src="docs/badges/numpy.svg">
+  <img alt=".NET" src="docs/badges/dotnet.svg">
+  <img alt="C#" src="docs/badges/csharp.svg">
+  <img alt="WebAssembly" src="docs/badges/webassembly.svg">
+  <img alt="Docker" src="docs/badges/docker.svg">
 </p>
 <p align="center">
   <img alt="GigaAM v4" src="docs/badges/gigaam.svg">
@@ -788,16 +802,29 @@ Artёmio обработает локально сохранённые фрагм
 
 | Компонент | Технологии |
 | --- | --- |
-| Настольное приложение | Electron, Chromium, Node.js, JavaScript, HTML, CSS, Geist, Electron IPC и `safeStorage` |
-| Запись звука | Swift, Core Audio и AVFoundation в macOS · C# / .NET 9, NAudio и WASAPI в Windows · PulseAudio или PipeWire через `pipewire-pulse` в Linux |
-| Распознавание речи | GigaAM v4, OpenAI Whisper large-v3-turbo, NVIDIA Parakeet TDT 0.6B v3, sherpa-onnx, Python 3.12 с MLX (`mlx-whisper`, `parakeet-mlx`), pyannote и WeSpeaker |
-| Голос и браузер | GPT Live через WebRTC, синтез речи macOS, Chromium Manifest V3, AudioWorklet и Native Messaging |
-| Модели | Codex App Server, Claude Code CLI и Claude Agent SDK, Antigravity CLI по протоколу ACP, совместимый с OpenAI API Chat Completions, Anthropic Messages, `gpt-tokenizer` |
-| Поиск и документы | BM25, multilingual E5-small, mMARCO MiniLM, Hugging Face Tokenizers, ONNX Runtime, объединение рангов (RRF), PDFKit, Vision, pypdf, Tesseract, Poppler |
-| Отображение ответов | Marked, DOMPurify, KaTeX, Prism Code Editor, highlight.js, Dagre, SVG, Material Icon Theme |
-| Сборка и проверки | npm, Make, Electron Packager, NSIS, dpkg-deb, тесты Node.js и Swift, Oxlint, Stylelint, HTML Validate, Ruff, Stryker, GitHub Actions |
+| Настольное приложение | Electron, Chromium, Node.js, JavaScript, HTML, CSS, Geist, Electron IPC, `worker_threads`, `safeStorage` |
+| macOS | Swift, Objective-C (Node-API), C++, AppKit, App Intents, ScreenCaptureKit, Accessibility API, Core Audio, AVFoundation |
+| Windows | C#, .NET 9, NAudio, WASAPI, UI Automation |
+| Linux | PulseAudio или PipeWire через `pipewire-pulse`, Wayland, X11 с AT-SPI, PyGObject, Libadwaita, KWin, KRunner через D-Bus |
+| Локальное хранение | SQLite через `node:sqlite` для истории чатов и базы знаний, FTS5 для полнотекстового поиска, `sqlite-vec` для векторного поиска |
+| Синхронизация | Шифрование на устройстве по алгоритму AES-256-GCM (`node:crypto`), [свой сервер на Node.js](scripts/sync-server.cjs). По умолчанию синхронизация выключена. |
+| Распознавание речи | GigaAM v4, OpenAI Whisper large-v3-turbo, NVIDIA Parakeet TDT 0.6B v3 через sherpa-onnx · Python 3.12, NumPy и MLX (`mlx-whisper`, `parakeet-mlx`) на Mac с чипом Apple |
+| Разделение по говорящим | Pyannote Community-1 через `diarization-js`, sherpa-onnx с моделями pyannote и WeSpeaker, FluidAudio с Core ML на Mac с чипом Apple |
+| Голос и подавление эха | GPT Live через WebRTC, онлайн-диктовка Codex, синтез речи в macOS, [обнаружение эха](native/echo-search.c) на C (WebAssembly с поддержкой SIMD) |
+| Расширение браузера | Chromium Manifest V3, Web Audio API, AudioWorklet, Native Messaging |
+| CLI и агенты | `artemio-cli` (Unix-сокеты или именованные каналы Windows), Codex App Server, Claude Code CLI и Claude Agent SDK, Antigravity CLI по протоколу ACP |
+| API моделей | API с поддержкой OpenAI Chat Completions (OpenAI, Gemini, OpenRouter, Ollama, LM Studio), Anthropic Messages, Server-Sent Events, `gpt-tokenizer` |
+| Интеграции | Model Context Protocol (MCP) через `@modelcontextprotocol/sdk` (stdio и Streamable HTTP), [вебхуки n8n](docs/n8n.ru.md), хранилища Obsidian |
+| Поиск | BM25, multilingual E5-small, объединение рангов (RRF), mMARCO mMiniLMv2, Hugging Face Tokenizers |
+| Локальный запуск моделей | ONNX Runtime на процессоре или с [аппаратным ускорением](src/shared/onnx-device.cjs) через Core ML, DirectML, CUDA или WebGPU, если их поддерживают сборка и устройство |
+| Документы и OCR | PDFKit и Vision в macOS, pypdf и Tesseract в Windows и Linux, Poppler для отображения PDF. Для преобразования файлов Office в PDF можно установить LibreOffice. |
+| Заметки и схемы | Quill, Canvas 2D, OffscreenCanvas, Dagre, SVG, Lucide, Feather |
+| Ответы и код | Marked, DOMPurify, KaTeX, Prism Code Editor, highlight.js, Material Icon Theme. Для [запуска кода из ответов](src/main/code-runner.cjs) нужны Docker и локальные образы. |
+| Сборка и упаковка | npm, Make, Electron Packager, Swift Package Manager, Clang, `pkgbuild`, `hdiutil`, `adm-zip`, NSIS, `dpkg-deb` |
+| Релизы и обновления | GitHub Releases, `@electron/osx-sign`, `@electron/notarize`, Electron `autoUpdater` в macOS |
+| Тесты и проверки | Тесты Node.js и Swift, LinkeDOM, Stryker (TAP), Oxlint, Stylelint, HTML Validate, Ruff, анализаторы .NET, GitHub Actions |
 
-[Зависимости JavaScript](package.json) · [Версии пакетов npm](package-lock.json) · [Окружение Python](requirements.lock) · [Захват звука в Windows](native/windows/Capture.csproj)
+[Зависимости JavaScript](package.json) · [Версии пакетов npm](package-lock.json) · [Окружение Python](requirements.lock) · [Разделение по говорящим в macOS](native/diarize/Package.swift) · [Захват звука в Windows](native/windows/Capture.csproj)
 
 ## Разработка и тесты
 
