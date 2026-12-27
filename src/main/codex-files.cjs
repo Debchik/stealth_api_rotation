@@ -1,16 +1,14 @@
+const { reviewWindow } = require('./review-window.cjs');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { prompt } = require('../prompts/registry.cjs');
 const { UiError } = require('../shared/errors.cjs');
+const { hasTypedMessage } = require('../conversation/session-request.cjs');
 
 function requestSource(prepared) {
   if (prepared.transcriptEntry || !['assist', 'screen', 'screen-transcript', 'latest', 'auto-reply'].includes(prepared.kind)) return;
-  // Historical requests have a display label with transcript offsets instead of a separate input flag.
-  const { transcriptLabel, label, labelKey, context } = prepared;
-  const typed = prepared.hasUserText ?? (!labelKey && !context.screenTranscription &&
-    (transcriptLabel ? transcriptLabel.offset > 0 : Boolean(label?.trim())));
-  if (typed && prepared.kind !== 'auto-reply') return 'text';
-  if (transcriptLabel?.lines?.at(-1)?.source === 'Me') return 'microphone';
+  if (hasTypedMessage(prepared) && prepared.kind !== 'auto-reply') return 'text';
+  if (prepared.transcriptLabel?.lines?.at(-1)?.source === 'Me') return 'microphone';
 }
 
 function changeDescription({ path: file, kind }, ui) {
@@ -82,47 +80,10 @@ function createCodexFiles(parts, { dialog, BrowserWindow }) {
     return session.codexProject;
   }
 
-  async function review(session, source, { title, apply, changes }, signal) {
-    if (!active(session) || signal.aborted) return false;
-    const { ui } = parts.presentation;
-    const { uiLocale, contentProtection } = parts.settings.state.preferences;
-    const owner = parts.windows.dialogParent();
-    const directory = path.resolve(__dirname, '../renderer/codex-review');
-    const window = new BrowserWindow({
-      ...(owner?.isVisible() && owner.isFocusable?.() !== false && { parent: owner, modal: true }),
-      width: 720, height: 510, minWidth: 430, minHeight: 280, show: false, autoHideMenuBar: true,
-      title: ui(title),
-      webPreferences: { preload: path.join(directory, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
-    });
-    const view = window.webContents;
-    const result = Promise.withResolvers();
-    const cancel = () => result.resolve(false);
-    try {
-      parts.windows.bindDialogTheme(window);
-      if (contentProtection) window.setContentProtection(true);
-      signal.addEventListener('abort', cancel, { once: true });
-      window.once('closed', cancel);
-      view.once('render-process-gone', cancel);
-      view.once('preload-error', cancel);
-      view.on('will-navigate', event => event.preventDefault());
-      view.setWindowOpenHandler(() => ({ action: 'deny' }));
-      view.ipc.once('review-ready', () => {
-        if (signal.aborted || !active(session)) return cancel();
-        view.ipc.once('review-decision', (_, accepted) => result.resolve(accepted === true));
-        window.show();
-      });
-      await window.loadFile(path.join(directory, 'index.html'));
-      if (window.isDestroyed() || signal.aborted) return false;
-      view.send('review', {
-        locale: uiLocale, title: ui(title),
-        source: ui(source === 'text' ? 'Typed request' : 'Voice message'),
-        decline: ui('Decline'), apply: ui(apply), changes,
-      });
-      return await result.promise && active(session) && !signal.aborted;
-    } finally {
-      signal.removeEventListener('abort', cancel);
-      if (!window.isDestroyed()) window.destroy();
-    }
+  function review(session, source, options, signal) {
+    return reviewWindow(parts, BrowserWindow, {
+      ...options, source: parts.presentation.ui(source === 'text' ? 'Typed request' : 'Voice message'),
+    }, signal, () => active(session));
   }
 
   function projectFolders(project) {
@@ -133,14 +94,14 @@ function createCodexFiles(parts, { dialog, BrowserWindow }) {
     return folders.length ? prompt('system/codex-folders', 'en', { folders: JSON.stringify(folders) }) : '';
   }
 
-  async function access(session, prepared, mode) {
+  async function access(session, prepared, mode, { requireReview = false } = {}) {
     if (!active(session) || prepared.kind === 'notes') return {};
     const source = requestSource(prepared);
     const project = await currentProject(session);
     const folders = projectFolders(project);
     const context = folderContext(folders);
     if (!source) return { instructions: context, options: { projectFolders: folders } };
-    const withoutConfirmation = !!folders.length && project.withoutConfirmation === true && !prepared.fromHistory;
+    const withoutConfirmation = !requireReview && !!folders.length && project.withoutConfirmation === true && !prepared.fromHistory;
     const instructions = (mode.id !== 'plain' || folders.length) && [
       prompt('system/codex-local-search', 'en', {
         source: source === 'text' ? "the user's typed message" : 'the latest Me utterance directed to you',

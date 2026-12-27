@@ -19,6 +19,10 @@ runtime.json
 !.env.example
 api-connections.json
 api-connections.json.tmp
+mcp.json
+mcp.json.*
+webhooks.json
+webhooks.json.*
 artemio-cli.json
 artemio-cli.json.*.tmp
 identity.json

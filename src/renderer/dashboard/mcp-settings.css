@@ -1,0 +1,26 @@
+.settings-tabs [data-settings="mcp"] { flex: 0 0 48px; }
+#mcp-settings {
+  #mcp-status { color: var(--accent); }
+  #mcp-status.failed { color: var(--danger); }
+  #mcp-form { scroll-margin-block: 86px; }
+  #mcp-form textarea { resize: vertical; font-family: ui-monospace, monospace; }
+  #mcp-servers {
+    .card-head label, .mcp-catalog label { display: flex; align-items: flex-start; gap: 9px; }
+    label { cursor: pointer; min-width: 0; }
+    label span, .hint { overflow-wrap: anywhere; }
+    .card-head label { font-size: 15px; font-weight: 600; }
+    .card-head input { margin-top: 2px; }
+    .mcp-catalog {
+      max-height: 280px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      label { line-height: 1.4; padding: 10px 4px; border-top: 1px solid var(--line); }
+      label:hover { background: rgb(var(--ink) / .04); }
+      small { display: block; color: var(--muted); margin-top: 3px; white-space: pre-wrap; font-size: 12px; }
+    }
+  }
+  #webhook-templates button { flex-shrink: 0; }
+  #webhook-form select { min-width: 0; max-width: 70%; }
+  #webhook-status, #webhook-export-status { color: var(--accent); }
+  #webhook-status.failed, #webhook-export-status.failed { color: var(--danger); }
+}
