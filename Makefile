@@ -114,7 +114,10 @@ mutation-dry-run: ## Check the Stryker sandbox and baseline tests before running
 
 check: lint test ## Run the default linters and offline tests on macOS.
 
-lint: lint-js lint-css lint-html lint-python lint-swift ## Lint app sources and type-check Swift on macOS.
+lint: lint-js lint-css lint-html lint-python ## Lint sources and tests, including Swift on macOS.
+ifeq ($(shell uname -s),Darwin)
+lint: lint-swift
+endif
 
 lint-js: ## Run Oxlint on the application, scripts and tests.
 	$(NPM) run lint:js
@@ -125,8 +128,8 @@ lint-css: ## Check the renderer stylesheets with Stylelint.
 lint-html: ## Validate renderer markup and accessibility with HTML Validate.
 	$(NPM) run lint:html
 
-lint-python: $(RUFF) ## Run Ruff on the Python workers.
-	"$(RUFF)" check src scripts
+lint-python: $(RUFF) ## Run Ruff on Python workers, scripts and tests.
+	"$(RUFF)" check src scripts tests
 
 $(RUFF):
 	@if [ -x "$(VENV_PYTHON)" ]; then "$(VENV_PYTHON)" -m venv "$(RUFF_ENV)"; \

@@ -35,10 +35,10 @@
     "test": "node --test tests/*.test.cjs",
     "test:antigravity:live": "node --test tests/smoke/antigravity-live.cjs",
     "test:native": "node scripts/test-native.cjs",
+    "lint": "npm run lint:js && npm run lint:css && npm run lint:html",
     "lint:js": "oxlint src scripts tests",
     "lint:css": "stylelint \"src/renderer/**/*.css\"",
-    "lint:html": "html-validate \"src/renderer/**/*.html\"",
-    "mutation": "stryker run"
+    "lint:html": "html-validate \"src/renderer/**/*.html\""
   },
   "keywords": [],
   "author": "Artem Vasilyev",

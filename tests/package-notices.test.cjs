@@ -45,9 +45,13 @@ test('each target carries component, icon and runtime notices separately from pr
       '.github/workflows/test.yml', '.github/workflows/release.yml', 'docs/release-notes.md',
       'assets/artemio.png', 'assets/artemio.icns', 'assets/artemio.ico',
       'scripts/build.cjs', 'scripts/build-linux.cjs', 'scripts/build-windows.cjs', 'scripts/package-source.cjs',
-      'scripts/package-runtime.cjs', 'scripts/bundle-python.py',
+      'scripts/package-runtime.cjs', 'scripts/bundle-python.py', 'scripts/compile-window-focus.cjs',
       'src/speech/echo-search.wasm', 'native/echo-search.c',
-      'src/main/about.cjs', 'native/macos/Entry.swift', 'native/windows/Capture.csproj']) {
+      'native/macos/DesktopIntents.swift', 'native/macos/DesktopMain.cc', 'scripts/compile-intents.cjs',
+      'src/main/windows/linux-desktop.py', 'src/renderer/detached/preload.cjs',
+      'src/main/krunner.py', 'src/main/windows/named-workspaces.cjs', 'src/main/background-tasks.cjs',
+      'src/prompts/system/background-task.md', 'src/renderer/shared/fluent.css', 'src/renderer/detached/toolbar.html',
+      'src/main/about.cjs', 'native/macos/Entry.swift', 'native/macos/WindowFocus.m', 'native/windows/Capture.csproj']) {
       assert.deepEqual(archive.readFile(file), await fs.readFile(join(root, file)), file);
     }
     for (const { entryName } of archive.getEntries()) {
