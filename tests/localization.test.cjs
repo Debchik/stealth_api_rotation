@@ -15,8 +15,9 @@ const ru = translator('ru');
 const en = translator('en');
 
 test('all pages switch text and accessible labels between every bundled locale and back', () => {
-  for (const page of ['about', 'dashboard', 'panel']) {
-    const { document } = parseHTML(fs.readFileSync(require.resolve(`../src/renderer/${page}/index.html`), 'utf8'));
+  for (const page of ['about', 'dashboard', 'panel', 'detached']) {
+    const html = page === 'detached' ? 'notepad.html' : 'index.html';
+    const { document } = parseHTML(fs.readFileSync(require.resolve(`../src/renderer/${page}/${html}`), 'utf8'));
     const fields = [...document.querySelectorAll('[data-i18n], [data-i18n-attrs]')].flatMap(element => {
       const fields = element.hasAttribute('data-i18n') ? [() => element.textContent.trim()] : [];
       for (const attr of (element.getAttribute('data-i18n-attrs') || '').split(',').filter(Boolean)) {

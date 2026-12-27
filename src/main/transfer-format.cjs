@@ -1,5 +1,6 @@
 const { validSuggestions } = require('../shared/answer-voice.js');
 const { randomUUID } = require('node:crypto');
+const path = require('node:path');
 const { chatMessageText, sessionTitle } = require('../shared/i18n.js');
 const { UiError } = require('../shared/errors.cjs');
 const { THEME_NAME_LIMIT, themeNameKey } = require('../shared/themes.js');
@@ -14,6 +15,7 @@ const { compileVocabulary } = require('../speech/vocabulary.cjs');
 const { MEMORY_LIMIT } = require('../knowledge/library.cjs');
 const { ensureAgendaIds } = require('./meeting-tracker.cjs');
 const { validFolderPath } = require('../knowledge/folders.cjs');
+const { noteFile, canvasImageIds } = require('../conversation/note-files.cjs');
 
 const FORMAT = 'artemio';
 const VERSION = 1;
@@ -78,7 +80,7 @@ function portableTeleprompter(input) {
   if (text.trim()) return { text, open: input.open === true };
 }
 
-function chatData(chat, image, ui) {
+function chatData(chat, image, ui, withDocuments = false) {
   record(chat);
   const transcript = list(chat.transcript ?? []).map(line => {
     check(['Me', 'Computer'].includes(record(line).source));
@@ -115,6 +117,11 @@ function chatData(chat, image, ui) {
     if (item.live === true) row.live = true;
     if (item.transcriptQuote === true) row.transcriptQuote = true;
     if (item.codeVersions) row.codeVersions = codeHistory(item.codeVersions);
+    if (withDocuments && item.role === 'user' && item.sentDocuments?.length) {
+      row.sentDocuments = list(item.sentDocuments, 1000).map(doc =>
+        ({ name: string(record(doc).name, 1024), text: string(doc.text, ATTACHED_TEXT_LIMIT) }));
+      check(row.sentDocuments.reduce((sum, doc) => sum + doc.text.length, 0) <= ATTACHED_TEXT_LIMIT);
+    }
     if (item.images?.length) {
       row.images = files(item.images, image);
       check(row.images.every(file => file.kind === 'image'));
@@ -142,6 +149,11 @@ function chatData(chat, image, ui) {
     }))),
     transcriptReplies: list(chat.transcriptReplies ?? []).map(item => message(item)),
     notes: string(chat.notes ?? ''), draft: string(chat.draft ?? ''),
+    noteFiles: list(chat.noteFiles ?? []).map(value => {
+      const file = noteFile(value, { mapImage: id => image({ kind: 'canvas', image: id }) });
+      check(file);
+      return file;
+    }),
     teleprompter: portableTeleprompter(chat.teleprompter),
     notesTranscriptKeys: list(ui ? coveredNotesKeys(chat) : chat.notesTranscriptKeys ?? []).map(key => string(key, 65536)),
     attachments: files(chat.attachments, image),
@@ -177,9 +189,9 @@ function portableChats(source, image, ui) {
 }
 
 function portableSettings(input) {
-  const result = strings(record(input), ['theme', 'accentColor', 'windowsBackdrop', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'questionFilter', 'replyPace', 'diarizationEngine'], 60);
+  const result = strings(record(input), ['theme', 'accentColor', 'windowsBackdrop', 'processNameMode', 'customWindowTitle', 'uiLocale', 'language', 'speechToText', 'whisperLanguage', 'liveVoice', 'questionFilter', 'replyPace', 'diarizationEngine'], 60);
   if (input.customThemes !== undefined) result.customThemes = list(input.customThemes);
-  for (const flag of ['autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes',
+  for (const flag of ['autoUpdates', 'previewRequests', 'screenUse', 'transcribeMode', 'smart', 'autoNotes', 'kdeBlur',
     'contentProtection', 'noFocusWhenPrivate', 'alwaysOnTop', 'interactiveButtons', 'autoReply', 'autoSuggestions', 'micQuestions', 'questionContext', 'ignoreLogistics', 'speakFirstTwo', 'speechCompletion', 'speechCompletionRepair', 'speechCompletionQuestion', 'speakAnswers', 'echoSuppression', 'diarization', 'refineSpeakers',
     'systemContext', 'knowledgeSearch', 'knowledgeAgent', 'multiScreenshot', 'showRequestDetails']) {
     if (typeof input[flag] === 'boolean') result[flag] = input[flag];
@@ -305,7 +317,8 @@ function previewData({ chats, profile }) {
     repliesFiles: profile?.replies.reduce((n, slot) => n + slot.attachments.length, 0) || 0,
     materials: materials ? materials.context.length + materials.documents.length : 0,
     chats: chats.map(chat => ({
-      title: chat.title, createdAt: chat.createdAt, messages: chat.messages.length, files: count(chat),
+      title: chat.title, createdAt: chat.createdAt, messages: chat.messages.length,
+      files: count(chat) + canvasImageIds(chat.noteFiles).length,
     })),
   };
 }
@@ -394,6 +407,13 @@ function importChat(chat, sessionRecord, modeIds, profileIds, attachments) {
     ...session, title: chat.title, createdAt: chat.createdAt, listenedMs: chat.listenedMs, codeLanguage: chat.codeLanguage,
     agenda: chat.agenda?.map(row => ({ ...row, source: keys.get(row.source) })),
     notes: chat.notes, draft: chat.draft, materialProfileId: profileIds.get(chat.materialProfileId) ?? 'global',
+    noteFiles: chat.noteFiles.map(file => file.format !== 'canvas' ? file : {
+      ...file, shapes: file.shapes.flatMap(shape => {
+        if (shape.tool !== 'image') return [shape];
+        const [stored] = attachments([{ kind: 'image', image: shape.image }]);
+        return stored ? [{ ...shape, image: path.basename(stored.path, '.png') }] : [];
+      }),
+    }),
     teleprompter: chat.teleprompter,
     messages: chat.messages.map(restore), transcriptReplies: chat.transcriptReplies.map(restore),
     sentTranscriptKeys: session.transcript.map(line => line.id),
@@ -413,4 +433,4 @@ function importChats(chats, indices, sessionRecord, modeIds, profileIds, attachm
   return sessions.filter(Boolean);
 }
 
-module.exports = { check, exportData, readData, previewData, importCustomThemes, importPrompts, importMaterials, importChats, builtinIds };
+module.exports = { portableMaterials, portableSettings, check, chatData, exportData, readData, previewData, importCustomThemes, importPrompts, importMaterials, importChats, builtinIds };

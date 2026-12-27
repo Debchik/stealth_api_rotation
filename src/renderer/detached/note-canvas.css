@@ -1,0 +1,90 @@
+#new-canvas { color: var(--accent); }
+#copy-canvas:not(.copied) svg:last-child, #copy-canvas.copied svg:first-child { display: none; }
+#copy-canvas.copied { color: var(--accent); }
+#draw-tools {
+  flex: none;
+  padding: 5px 9px;
+  background: color-mix(in srgb, var(--bg) 72%, var(--panel));
+  border-bottom: 1px solid var(--line);
+}
+.draw-row, #inks, #weights { display: flex; gap: 2px; align-items: center; }
+.draw-row + .draw-row { margin-top: 4px; }
+.draw-row button, #fit {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  width: 30px;
+  padding: 0;
+  color: rgb(var(--ink) / .79);
+}
+.draw-row button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+#draw-undo, #draw-delete, #fit { margin-inline-start: auto; }
+#draw-delete:enabled:hover { color: var(--danger); }
+#inks button, #weights button { background: transparent; height: 26px; width: 26px; border-radius: 50%; }
+#inks button::before, #weights button::before {
+  content: '';
+  width: var(--dot, 16px);
+  height: var(--dot, 16px);
+  border-radius: 50%;
+  background: var(--paint, currentColor);
+}
+#inks button:hover, #weights button:hover { background: rgb(var(--ink) / .07); }
+#inks button[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--paint); }
+#weights { border-inline: 1px solid var(--line); padding-inline: 5px; margin-inline: 6px; }
+#weights button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+#fit { width: 24px; height: 20px; color: var(--muted); }
+#fit svg { width: 15px; }
+#board {
+  position: absolute;
+  inset: 0;
+  zoom: 1;
+  background-image: radial-gradient(circle, rgb(var(--ink) / .16) 1px, transparent 1.2px);
+}
+#sheet { display: block; width: 100%; height: 100%; outline: 0; touch-action: none; cursor: crosshair; }
+#sheet[data-tool="select"] { cursor: default; }
+#sheet[data-tool="text"] { cursor: text; }
+#sheet[data-tool="hand"] { cursor: grab; }
+#sheet[data-tool="hand"]:active { cursor: grabbing; }
+#sheet[data-tool="eraser"] { cursor: cell; }
+#paste-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  pointer-events: none;
+}
+#paste-key {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font: inherit;
+}
+#canvas-label {
+  position: absolute;
+  padding: 0;
+  font: normal 18px Helvetica, Arial, sans-serif;
+  background: var(--panel);
+  border-radius: 2px;
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  user-select: text;
+}
+body[data-format="canvas"] #name { margin-inline-end: 6px; }
+body[data-format="canvas"] #length { display: none; }
+@media (width < 420px) {
+  #draw-tools { padding-inline: 5px; }
+  .draw-row, #inks, #weights { gap: 0; }
+  .draw-row button { width: 25px; }
+  #inks button, #weights button { width: 22px; }
+  #weights { padding-inline: 3px; margin-inline: 3px; }
+  #inks button::before { width: 13px; height: 13px; }
+}
+@media (width < 360px) {
+  header .icon-button { width: 23px; }
+  #draw-tools svg { width: 15px; }
+}

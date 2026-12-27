@@ -5,6 +5,7 @@ const { dialog, nativeImage } = require('electron');
 const { UiError } = require('../shared/errors.cjs');
 const { memoryKey, memoryKeys } = require('../knowledge/profile-memory.cjs');
 const { createThemeTransfer } = require('./theme-transfer.cjs');
+const { imageKey } = require('../shared/note-canvas.js');
 const { copyRecord } = require('../prompts/overrides.cjs');
 const { check, exportData, readData, previewData, importCustomThemes, importPrompts, importMaterials, importChats, builtinIds } = require('./transfer-format.cjs');
 
@@ -89,8 +90,9 @@ function createTransfer({ dataDir }, parts) {
     const documents = [];
     let used = 0;
     if (profile) {
-      for (const { id, profileId, name, memory, automatic, enabled, folderPath } of knowledgeBase.list()) {
-        if (materials.pendingKnowledgeRemovals.has(id)) continue;
+      for (const { id, profileId, name, memory, automatic, enabled, folderPath, obsidian } of knowledgeBase.list()) {
+        // A connected vault can contain an entire personal archive. Keep its index local.
+        if (obsidian || materials.pendingKnowledgeRemovals.has(id)) continue;
         check(/^[0-9a-f-]{36}$/.test(id));
         const record = await knowledgeBase.read(id);
         check(typeof record?.text === 'string');
@@ -103,6 +105,10 @@ function createTransfer({ dataDir }, parts) {
     }
     const sources = new Map();
     const data = exportData(parts, chats, item => {
+      if (item.kind === 'canvas') {
+        check(imageKey(item.image));
+        item = { path: path.join(imageDir, item.image + '.png') };
+      }
       if (item.inline) {
         check(typeof item.inline === 'string' && /^data:image\/(png|jpeg);base64,/.test(item.inline));
       } else if (!item.path || path.dirname(item.path) !== imageDir || !item.path.endsWith('.png')) {
@@ -271,6 +277,7 @@ function createTransfer({ dataDir }, parts) {
   };
   return {
     isBusy: () => busy,
+    writeExport, decodeImage,
     actions: {
       'export-themes': exclusive(themes.exportFile),
       'preview-theme-import': exclusive(themes.preview),
@@ -284,4 +291,4 @@ function createTransfer({ dataDir }, parts) {
   };
 }
 
-module.exports = { createTransfer };
+module.exports = { createTransfer, readFile, decodeImage };
