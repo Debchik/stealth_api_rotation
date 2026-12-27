@@ -28,6 +28,30 @@ async function sample(dataDir) {
   return { type: 'segment', source: 'Computer', path, at: 56, duration: 1, speechEndedAt: 56.9 };
 }
 
+test('a decomposed Artёmio path is accepted only when it names the same capture directory', async t => {
+  const root = await testDirectory(t, 'capture-unicode');
+  const dataDir = join(root, 'Artёmio');
+  const reportedDir = join(root, 'Artёmio'.normalize('NFD'));
+  await fs.mkdir(join(dataDir, 'audio-temp'), { recursive: true });
+  // On macOS the native helper can report ё as е followed by a combining diaeresis.
+  // Other filesystems can store two independent directories with these names.
+  const separate = await fs.mkdir(join(reportedDir, 'audio-temp'), { recursive: true });
+  const segment = await sample(reportedDir);
+  const h = await app(t, dataDir);
+  h.audio.queueSegment(segment, h.chat().id);
+  await h.audio.drain();
+  if (separate) {
+    assert.match(h.audio.lastError.message, /Audio capture stopped unexpectedly/);
+    assert.equal(h.chat().transcript.length, 0);
+    await fs.access(segment.path);
+  } else {
+    assert.ifError(h.audio.lastError);
+    assert.equal(h.chat().transcript.length, 1);
+    await assert.rejects(fs.access(segment.path), { code: 'ENOENT' });
+  }
+  assert.equal(h.chat().pendingAudio, undefined);
+});
+
 test('restart finishes an interrupted audio segment locally in its original chat only once', async t => {
   const dataDir = await testDirectory(t, 'recover-audio');
   const before = await app(t, dataDir);

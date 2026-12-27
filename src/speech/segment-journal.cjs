@@ -17,6 +17,19 @@ function identity(info) {
   return [info.dev, info.ino, info.birthtimeMs, info.mtimeMs, info.size].join('-');
 }
 
+async function inCaptureDirectory(file, directory) {
+  const parent = path.dirname(file);
+  if (parent.normalize('NFC') !== directory.normalize('NFC')) return false;
+  const expected = await fs.lstat(directory, { bigint: true });
+  if (!expected.isDirectory()) return false;
+  if (parent === directory) return true;
+
+  // macOS can decompose ё in Artёmio. Other filesystems may treat the two
+  // spellings as distinct directories, so verify their identity on disk.
+  const actual = await fs.lstat(parent, { bigint: true });
+  return actual.isDirectory() && actual.dev === expected.dev && actual.ino === expected.ino;
+}
+
 class SegmentJournal {
   constructor(directory, sessions, persistence) {
     this.directory = directory;
@@ -28,8 +41,7 @@ class SegmentJournal {
     const session = this.sessions.sessions.find(s => s.id === sessionId);
     const { source, at, duration, voicedDuration, speechEndedAt } = segment;
     const entry = { name: path.basename(segment.path), source, at, duration, voicedDuration, speechEndedAt, duringVoicePlayback };
-    if (valid(entry) && path.resolve(segment.path) === path.resolve(this.directory, entry.name) &&
-        (await fs.lstat(this.directory)).isDirectory()) {
+    if (valid(entry) && await inCaptureDirectory(segment.path, this.directory)) {
       entry.identity = identity(await fs.lstat(segment.path));
     }
     if (!entry.identity) throw new Error('Audio capture stopped unexpectedly.');
