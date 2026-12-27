@@ -11,7 +11,9 @@ const files = [
   '.gitattributes', '.gitignore', '.htmlvalidate.json', '.oxlintrc.json', '.stylelintrc.json',
   'ruff.toml', 'stryker.config.json', 'LICENSE', 'COPYRIGHT.md', 'LICENSE_FAQ.md',
   'TRADEMARK_POLICY.md', 'THIRD_PARTY_NOTICES.md', 'README.md', 'README.ru.md',
-  'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md', 'docs/media/meeting.mp4', 'docs/media/system-design.mp4',
+  'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md',
+  'docs/media/meeting.mp4', 'docs/media/system-design.mp4',
+  'docs/media/interview-en.mp4', 'docs/media/interview.mp4',
   'src/speech/echo-search.wasm',
 ];
 const folders = ['src', 'native', 'assets', 'scripts', 'licenses', 'tests', 'docs'];

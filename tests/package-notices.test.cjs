@@ -41,6 +41,9 @@ test('each target carries component, icon and runtime notices separately from pr
       assert.equal(archive.getEntry(fixture).header.fileAttr, 0o755, fixture);
     }
     assert.equal(archive.getEntry('package.json').header.fileAttr, 0o644);
+    for (const video of ['docs/media/interview-en.mp4', 'docs/media/interview.mp4']) {
+      assert.ok(archive.readFile(video)?.equals(await fs.readFile(join(root, video))), video);
+    }
     for (const file of ['package.json', 'package-lock.json', 'requirements.lock', 'Makefile', 'LICENSE',
       '.github/workflows/test.yml', '.github/workflows/release.yml', 'docs/release-notes.md',
       'assets/artemio.png', 'assets/artemio.icns', 'assets/artemio.ico',
