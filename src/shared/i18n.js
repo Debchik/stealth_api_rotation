@@ -211,7 +211,29 @@
     return changes.join('\n');
   }
 
+  const responseStageNames = {
+    transcript: 'Speech end to transcript',
+    pause: 'Wait after transcription',
+    waitAudio: 'Waiting for pending transcripts',
+    waitIntent: 'Waiting for question detection',
+    waitAnswer: 'Waiting for the previous answer',
+    preparation: 'Request preparation',
+    provider: 'Provider time to first words',
+    opened: 'Opening a new Codex chat',
+    resumed: 'Resuming a Codex chat',
+    reused: 'Reusing an open Codex chat',
+    instructions: 'Updating Codex instructions',
+    accepted: 'Waiting for Codex to start',
+    generation: 'Codex start to first words',
+    firstDisplay: 'First words to first display',
+    voiceSentence: 'Preparing the first sentence for speech',
+    voiceStart: 'Waiting for playback to start',
+    streaming: 'Receiving the rest of the answer',
+    finalDisplay: 'Final display update',
+  };
+
   const api = {
+    responseStageNames,
     interfaceLocales, hasLocale, hasMessage, resolveLocale, localeResponseLanguage, translator, localizeDocument,
     textMessage, isTextMessage, renderMessage, count, modeName, sessionTitle, audioLabel, transcriptSpeaker,
     transcriptLine, chatMessageText, reasoningEffortLabel, contextChanges,
