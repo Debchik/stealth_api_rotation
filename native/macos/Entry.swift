@@ -16,7 +16,13 @@ struct Entry {
     private static func run(_ options: CaptureOptions) async throws {
         switch options.operation {
         case .document:
-            emit(["text": try DocumentOCR.read(options.value, knowledge: options.knowledge)])
+            let pages = try DocumentOCR.read(options.value, knowledge: options.knowledge, slides: options.slides)
+            if options.slides { emit(["slides": pages]) }
+            else { emit(["text": pages.joined(separator: "\n\n")]) }
+        case .slideImage:
+            let data = try DocumentOCR.slideImage(options.value, page: Int(options["--page"]) ?? 0,
+                                                  count: Int(options["--pages"]) ?? 0)
+            FileHandle.standardOutput.write(data)
         case .windowText:
             emit(WindowText.read(options))
         case .shortcuts:

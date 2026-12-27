@@ -23,7 +23,11 @@ const api = {
   snapshot: () => ipc.invoke('snapshot'),
   action: (name, value) => ipc.invoke('action', name, value),
   attachFiles: async (sessionId, files) => ipc.invoke('attach-files', sessionId, await Promise.all(Array.from(files, droppedFile))),
-  readTeleprompterFile: async (sessionId, file) => ipc.invoke('read-teleprompter-file', sessionId, await droppedFile(file)),
+  readTeleprompterFile: async (sessionId, file, source = false) => {
+    const dropped = await droppedFile(file);
+    if (source === true) dropped.speechSource = true;
+    return ipc.invoke('read-teleprompter-file', sessionId, dropped);
+  },
   saveDraft: text => ipc.invoke('save-draft', text),
   commitEdits: () => ipc.invoke('commit-edits'),
   onFlushEdits(callback) {

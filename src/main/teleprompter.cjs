@@ -1,10 +1,12 @@
 const fs = require('node:fs/promises');
 const { existsSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
+const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { SpeechTranscription } = require('../speech/transcription.cjs');
 const { writeWav, decodePcm } = require('../speech/pcm.cjs');
+const { formats, slideBatches } = require('./slide-images.cjs');
 
 const office = /\.(docx?|pptx?|xlsx?|od[tps]|rtf)$/i;
 const validId = id => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
@@ -36,7 +38,7 @@ function pageLayout(xml) {
   return { pages, text };
 }
 
-function createTeleprompter({ dataDir, runFile, macOS, windows }, parts) {
+function createTeleprompter({ dataDir, runFile, macOS, windows, captureBinary }, parts) {
   const directory = path.join(dataDir, 'teleprompter');
   const pdf = id => path.join(directory, id + '.pdf');
   const pending = new Map();
@@ -67,9 +69,9 @@ function createTeleprompter({ dataDir, runFile, macOS, windows }, parts) {
     return pageLayout(stdout);
   }
 
-  async function convert(file, temp) {
+  async function convert(file, temp, signal) {
     const source = path.join(temp, 'speech' + path.extname(file));
-    await fs.copyFile(file, source);
+    if (file !== source) await fs.copyFile(file, source);
     const profile = path.join(temp, 'profile');
     await fs.mkdir(path.join(profile, 'user'), { recursive: true });
     // Isolate concurrent conversions from the user's office profile and disable macros.
@@ -78,11 +80,31 @@ function createTeleprompter({ dataDir, runFile, macOS, windows }, parts) {
       '<prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item></oor:items>');
     await runFile(program('soffice'), ['-env:UserInstallation=' + pathToFileURL(profile).href,
       '--headless', '--norestore', '--nologo', '--convert-to', 'pdf', '--outdir', temp, source],
-    { timeout: 60000, windowsHide: true });
+    { timeout: 60000, windowsHide: true, signal });
     return path.join(temp, 'speech.pdf');
   }
 
-  async function readDocument(file, sessionId) {
+  async function readSource(file, sessionId) {
+    // Keep source material out of the reader's saved page snapshots. Only
+    // legacy Office formats need a local conversion before text extraction.
+    const slides = formats.has(path.extname(file).slice(1).toLowerCase());
+    if (!/\.(ppt|doc|rtf|xls)$/i.test(file)) return parts.attachments.extractDocument(file, { slides });
+    await parts.attachments.checkImportFile(file);
+    const temp = await fs.mkdtemp(path.join(tmpdir(), 'artemio-speech-'));
+    try {
+      const source = await convert(file, temp);
+      if (!current(sessionId)) return null;
+      return await parts.attachments.extractDocument(source, { slides });
+    } catch (error) {
+      if (error.code === 'ENOENT') throw new Error('Install LibreOffice or save this file as a PDF and try again.');
+      throw error;
+    } finally {
+      await fs.rm(temp, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  async function readDocument(file, sessionId, speechSource = false) {
+    if (speechSource) return readSource(file, sessionId);
     const plain = async () => ({ text: (await parts.attachments.extractDocument(file)).text });
     // Page view keeps a PDF alongside the saved script.
     if (parts.sessions.active()?.incognito || (!office.test(file) && !/\.pdf$/i.test(file))) return plain();
@@ -200,7 +222,10 @@ function createTeleprompter({ dataDir, runFile, macOS, windows }, parts) {
     if (reader?.sessionId === session.id) stop();
     for (const doc of session.teleprompter?.documents || []) void remove(doc.id);
   }
-  return { readDocument, saveDocuments, discard, stop, actions: { 'teleprompter-page': page, 'teleprompter-voice': voice } };
+  function renderSlides(decks, signal) {
+    return slideBatches(decks, { runFile, macOS, captureBinary, program, convert, slideImage: parts.attachments.slideImage }, signal);
+  }
+  return { readDocument, renderSlides, saveDocuments, discard, stop, actions: { 'teleprompter-page': page, 'teleprompter-voice': voice } };
 }
 
 module.exports = { createTeleprompter, pageLayout };

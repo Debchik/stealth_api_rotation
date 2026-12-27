@@ -11,12 +11,20 @@ async function attachment(filename) {
   return { type: 'image', source };
 }
 
-async function encodeClaudeMessage({ text, images, sessionId }) {
+async function claudeMessage({ text, images, sessionId }) {
   const parts = text.trim().length ? [{ type: 'text', text }] : [];
   for (const filename of images) parts.push(await attachment(filename));
   if (parts.length === 0) throw new Error('Add a message, record speech or attach an image to send.');
   const message = { role: 'user', content: parts };
-  const envelope = { type: 'user', message, parent_tool_use_id: null, session_id: sessionId };
+  return { type: 'user', message, parent_tool_use_id: null, session_id: sessionId };
+}
+
+async function* claudeVisualPrompt(text, images) {
+  yield { ...await claudeMessage({ text, images }), client_composed: true };
+}
+
+async function encodeClaudeMessage(request) {
+  const envelope = await claudeMessage(request);
   const line = JSON.stringify(envelope) + '\n';
   if (Buffer.byteLength(line, 'utf8') <= 10 * 1024 ** 2) return line;
   throw new Error('Claude Code accepts up to 10 MB of text and images per request. Remove staged images or start another chat.');
@@ -62,4 +70,4 @@ function claudePrintArgs(options) {
   return args;
 }
 
-module.exports = { encodeClaudeMessage, writeClaudeInstructions, claudePrintArgs };
+module.exports = { encodeClaudeMessage, claudeVisualPrompt, writeClaudeInstructions, claudePrintArgs };

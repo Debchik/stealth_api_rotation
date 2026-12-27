@@ -35,7 +35,7 @@ function createMaterials(environment, parts) {
   const knowledgeBase = new KnowledgeBase(path.join(dataDir, 'knowledge'));
   const links = new LinkedSources({
     dataDir, library: knowledgeBase,
-    extract: file => parts.attachments.extractDocument(file, true),
+    extract: file => parts.attachments.extractDocument(file, { forKnowledgeBase: true }),
     invalidate: id => materialsState.semanticIndex?.remove(id),
   });
   const knowledgeRemovalError = 'Could not remove some knowledge base files. Artёmio will retry when you reopen it.';

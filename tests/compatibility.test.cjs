@@ -6,7 +6,7 @@ const { runInNewContext } = require('node:vm');
 const { createDictation } = require('../src/providers/codex/dictation.cjs');
 const { RpcProcess } = require('../src/providers/rpc-process.cjs');
 const { routeRequest, routeState, chatProvider } = require('../src/providers/chat-routing.cjs');
-const { encodeClaudeMessage } = require('../src/providers/claude/print-request.cjs');
+const { encodeClaudeMessage, claudeVisualPrompt } = require('../src/providers/claude/print-request.cjs');
 
 test('preload keeps its channel allowlist and passes only the payload to each listener', async () => {
   const ipc = new EventEmitter();
@@ -108,6 +108,17 @@ test('linked chat takes priority and legacy history belongs only to Codex', () =
   assert.deepEqual(routeState(session, 'claude'), { threadId: null, through: 0 });
   session.messages.push({ role: 'assistant', text: 'three' });
   assert.deepEqual(routeState(session, 'codex'), { threadId: 'old', through: 1 });
+});
+
+test('Claude generation includes slide images in the same order as the speech prompt', async () => {
+  const images = [Buffer.from([255, 216, 1]), Buffer.from([137, 80, 2])];
+  const messages = await Array.fromAsync(claudeVisualPrompt('Speech', images));
+  assert.equal(messages.length, 1);
+  assert.deepEqual(messages[0].message.content, [
+    { type: 'text', text: 'Speech' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: images[0].toString('base64') } },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: images[1].toString('base64') } },
+  ]);
 });
 
 test('Claude stream input preserves whitespace, UTF-8 limits and one complete JSON line', async () => {

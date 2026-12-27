@@ -11,7 +11,7 @@ const { estimateTokens } = require('../../conversation/context-budget.cjs');
 const { findClaude, claudeProfileEnv, configuredClaudeHome, profileOverrides } = require('./cli-environment.cjs');
 const { advertisedWindow, modelEntry, modelWindow } = require('./model-catalog.cjs');
 const { readJsonLines } = require('../../shared/json-lines.cjs');
-const { encodeClaudeMessage, writeClaudeInstructions, claudePrintArgs } = require('./print-request.cjs');
+const { encodeClaudeMessage, claudeVisualPrompt, writeClaudeInstructions, claudePrintArgs } = require('./print-request.cjs');
 const { ClaudeTurnStream, SIGN_IN } = require('./turn-stream.cjs');
 const { claudeLimits } = require('../usage-limits.cjs');
 const runFile = promisify(execFile);
@@ -169,7 +169,7 @@ class ClaudeClient extends EventEmitter {
     };
   }
   refineKnowledgeQuery(request) { return this.generateText(request); }
-  async generateText({ text, instructions, model, effort, signal, maxOutput, onDelta }) {
+  async generateText({ text, instructions, model, effort, signal, maxOutput, onDelta, images }) {
     this.#requireConnection();
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
     const controller = new AbortController();
@@ -178,7 +178,7 @@ class ClaudeClient extends EventEmitter {
     signal.addEventListener('abort', abort, { once: true });
     let session;
     try {
-      session = query({ prompt: text, options: {
+      session = query({ prompt: images?.length ? claudeVisualPrompt(text, images) : text, options: {
         ...this.sdkOptions(controller), systemPrompt: instructions, model, maxTurns: 1, ...(effort ? { effort } : {}),
         ...(onDelta && { includePartialMessages: true }),
       } });

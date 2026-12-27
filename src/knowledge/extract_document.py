@@ -34,7 +34,7 @@ def recognize(file, raster=None):
     return result.stdout.decode('utf-8').strip()
 
 
-def pdf_pages(file):
+def pdf_pages(file, slides=False):
     from pypdf import PdfReader
 
     document = PdfReader(file)
@@ -53,24 +53,29 @@ def pdf_pages(file):
             )
             text = recognize('stdin', raster.stdout)
         except ValueError:
-            if not embedded:
+            if not embedded and not slides:
                 raise
             text = embedded
         yield text or embedded
 
 
-def read_document(file, knowledge):
+def read_document(file, knowledge, slides=False):
     if file.stat().st_size > MAX_BYTES:
         raise ValueError('Select a file under 20 MB.')
     suffix = file.suffix.lower()
     separator = '\n\n'
     if suffix == '.pdf':
-        parts = pdf_pages(file)
+        parts = pdf_pages(file, slides)
     elif suffix[1:] in PARSERS:
-        parts = office_text(file)
+        parts = office_text(file, slides)
         separator = '\n'
     elif suffix in IMAGE_EXTENSIONS:
-        parts = [recognize(str(file))]
+        try:
+            parts = [recognize(str(file))]
+        except ValueError:
+            if not slides:
+                raise
+            parts = ['']
     else:
         parts = [file.read_text(encoding='utf-8-sig')]
     limit = 1_000_000 if knowledge else 100_000
@@ -78,7 +83,7 @@ def read_document(file, knowledge):
     length = 0
     for part in parts:
         part = part.strip()
-        if not part:
+        if not part and not slides:
             continue
         length += len(part.encode('utf-16le')) // 2 + (len(separator) if pages else 0)
         if length > limit:
@@ -86,13 +91,14 @@ def read_document(file, knowledge):
                 raise ValueError('Document exceeds 1,000,000 characters. Split the document before importing.')
             raise ValueError('This document is too long. Import an excerpt of up to 100,000 characters.')
         pages.append(part)
-    if not pages:
+    if not pages or (not slides and not any(pages)):
         raise ValueError('No readable text found.')
-    return separator.join(pages)
+    return pages if slides else separator.join(pages)
 
 
 if __name__ == '__main__':
     file = pathlib.Path(sys.argv[1]).absolute()
-    text = read_document(file, '--knowledge' in sys.argv[2:])
+    slides = '--slides' in sys.argv[2:]
+    text = read_document(file, '--knowledge' in sys.argv[2:], slides)
     sys.stdout.reconfigure(encoding='utf-8')
-    print(json.dumps({'name': file.name, 'text': text}, ensure_ascii=False))
+    print(json.dumps({'name': file.name, 'slides' if slides else 'text': text}, ensure_ascii=False))

@@ -87,7 +87,7 @@ test('the Python worker extracts ordered office and EPUB text from local package
   const s = `xmlns="${office}/spreadsheetml/2006/main"`;
   const p = `xmlns:p="${office}/presentationml/2006/main"`;
   const a = `xmlns:a="${office}/drawingml/2006/main"`;
-  const odf = prefix => `xmlns:${prefix}="urn:oasis:names:tc:opendocument:xmlns:${prefix}:1.0"`;
+  const odf = (prefix, namespace = prefix) => `xmlns:${prefix}="urn:oasis:names:tc:opendocument:xmlns:${namespace}:1.0"`;
 
   const fixtures = {
     'notes.docx': {
@@ -105,6 +105,17 @@ test('the Python worker extracts ordered office and EPUB text from local package
       'ppt/slides/slide1.xml': `<p:sld ${p} ${a}><a:p><a:r><a:t>Итог</a:t></a:r></a:p></p:sld>`,
       'ppt/slides/slide2.xml': `<p:sld ${p} ${a}><a:p><a:r><a:t>План</a:t></a:r></a:p></p:sld>`,
     },
+    'slides.odp': {
+      'content.xml': `<office:document-content ${odf('office')} ${odf('text')} ${odf('draw', 'drawing')}><office:body><office:presentation>
+        <draw:page><text:p>Title</text:p><text:p>Details</text:p></draw:page><draw:page/><draw:page><text:p>End</text:p></draw:page>
+      </office:presentation></office:body></office:document-content>`,
+    },
+    'diagrams.odp': {
+      'content.xml': `<office:document-content ${odf('office')} ${odf('draw', 'drawing')} ${odf('presentation')} ${odf('text')}><office:body><office:presentation>
+        <draw:page><draw:rect/><presentation:notes><text:p>Notes</text:p></presentation:notes></draw:page>
+        <draw:page presentation:visibility="hidden"><text:p>Hidden</text:p></draw:page><draw:page><draw:ellipse/></draw:page>
+      </office:presentation></office:body></office:document-content>`,
+    },
     'report.odt': {
       'content.xml': `<office:document-content ${odf('office')} ${odf('text')}><office:body><office:text><text:h>Заголовок</text:h><text:p>План<text:s/>продаж</text:p></office:text></office:body></office:document-content>`,
     },
@@ -117,6 +128,10 @@ test('the Python worker extracts ordered office and EPUB text from local package
       'Book/A.xhtml': '<html><body><p>Эпилог</p></body></html>',
       'Book/B.xhtml': '<html><head><title>Hidden</title></head><body><h1>Глава 1</h1><p>События&nbsp;в июле</p></body></html>',
     },
+  };
+  const second = 'ppt/slides/slide2.xml';
+  fixtures['hidden.pptx'] = {
+    ...fixtures['slides.pptx'], [second]: fixtures['slides.pptx'][second].replace('<p:sld ', '<p:sld show="0" '),
   };
   execFileSync(command, [...args, '-c', `
 import json, pathlib, sys, zipfile
@@ -131,6 +146,11 @@ with zipfile.ZipFile(pathlib.Path(sys.argv[1]) / 'oversized.docx', 'w', zipfile.
   assert.equal(read('notes.docx'), 'Заметка');
   assert.equal(read('budget.XLSX'), 'Бюджет\nA1: Продажи июля\tC1: 42\tD1: тыс.');
   assert.equal(read('slides.pptx'), 'Slide 1: План\nSlide 2: Итог');
+  const slides = file => JSON.parse(execFileSync(command, [...args, '-B', script, path.join(directory, file), '--slides'], { encoding: 'utf8' })).slides;
+  assert.deepEqual(slides('slides.pptx'), ['План', 'Итог']);
+  assert.deepEqual(slides('hidden.pptx'), ['Итог']);
+  assert.deepEqual(slides('slides.odp'), ['Title\nDetails', '', 'End']);
+  assert.deepEqual(slides('diagrams.odp'), ['', '']);
   assert.equal(read('report.odt'), 'Заголовок\nПлан продаж');
   assert.equal(read('budget.ods'), 'Июль\nПродажи\t42');
   assert.equal(read('book.epub'), 'Глава 1\nСобытия\u00a0в июле\nЭпилог');
@@ -140,4 +160,23 @@ with zipfile.ZipFile(pathlib.Path(sys.argv[1]) / 'oversized.docx', 'w', zipfile.
   const formats = execFileSync(command, [...args, '-B', '-c', 'from office_text import PARSERS; print(" ".join(sorted(PARSERS)))'],
     { cwd: path.dirname(script), encoding: 'utf8' }).trim().split(' ');
   assert.deepEqual(formats, [...DOCUMENT_EXTENSIONS].sort());
+});
+
+test('PDF speech sources keep page boundaries and do not create saved page snapshots', async t => {
+  const directory = await temporaryDirectory(t);
+  const pages = ['Introduction\n\nOverview', '', 'Summary'];
+  const h = harness({
+    dataDir: directory, fileSystem: fs,
+    execFile(_command, args, _options, callback) {
+      assert.equal(args[0], '--read-document');
+      assert.equal(args.at(-1), '--slides');
+      callback(null, { stdout: JSON.stringify({ slides: pages }) });
+    },
+  });
+  const result = await h.ipc.get('read-teleprompter-file')({ sender: h.run('win.webContents') }, h.snapshot().session.id, {
+    name: 'deck.pdf', bytes: Buffer.from('PDF fixture'), speechSource: true,
+  });
+  assert.deepEqual(Array.from(result.slides), pages);
+  assert.deepEqual(await fs.readdir(directory), []);
+  assert.equal(h.snapshot().session.teleprompter, undefined);
 });

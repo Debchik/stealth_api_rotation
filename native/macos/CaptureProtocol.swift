@@ -25,6 +25,7 @@ func emit(_ fields: [String: Any]) {
 struct CaptureOptions {
     enum Operation: String, CaseIterable {
         case document = "--read-document"
+        case slideImage = "--slide-image"
         case windowText = "--window-text"
         case shortcuts = "--move-shortcuts"
         case fixture = "--test-wav"
@@ -59,6 +60,7 @@ struct CaptureOptions {
     var computerOnly: Bool { arguments.contains("--computer-only") }
     var echoReference: Bool { arguments.contains("--echo-reference") }
     var knowledge: Bool { arguments.contains("--knowledge") }
+    var slides: Bool { arguments.contains("--slides") }
     var selection: Bool { arguments.contains("--selection") }
     var document: Bool { arguments.contains("--document") }
 }

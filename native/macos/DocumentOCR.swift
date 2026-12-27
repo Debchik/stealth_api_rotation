@@ -6,7 +6,7 @@ import Vision
 enum DocumentOCR {
     private static let imageSize = 2800
 
-    static func read(_ file: String, knowledge: Bool) throws -> String {
+    static func read(_ file: String, knowledge: Bool, slides: Bool) throws -> [String] {
         let url = URL(fileURLWithPath: file)
         if url.pathExtension.lowercased() != "pdf" {
             let options = [
@@ -17,7 +17,7 @@ enum DocumentOCR {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil)
             else { throw AudioError.message("OCR could not read this file.") }
             let count = ["tif", "tiff"].contains(url.pathExtension.lowercased()) ? CGImageSourceGetCount(source) : 1
-            return try collect(count, knowledge: knowledge) { index in
+            return try collect(count, knowledge: knowledge, slides: slides) { index in
                 guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options)
                 else { throw AudioError.message("OCR could not read this file.") }
                 return try recognize(image)
@@ -27,7 +27,7 @@ enum DocumentOCR {
         guard let document = PDFDocument(url: url), !document.isLocked
         else { throw AudioError.message("Could not open the PDF. Check that it is readable and unlocked.") }
 
-        return try collect(document.pageCount, knowledge: knowledge) { index in
+        return try collect(document.pageCount, knowledge: knowledge, slides: slides) { index in
             guard let page = document.page(at: index)
             else { throw AudioError.message("OCR could not read this file.") }
             let embedded = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -41,18 +41,30 @@ enum DocumentOCR {
                 let text = try recognize(image)
                 return text.isEmpty ? embedded : text
             } catch {
-                if embedded.isEmpty { throw error }
+                if embedded.isEmpty && !slides { throw error }
                 return embedded
             }
         }
     }
 
-    private static func collect(_ count: Int, knowledge: Bool, page: (Int) throws -> String) throws -> String {
+    static func slideImage(_ file: String, page number: Int, count: Int) throws -> Data {
+        guard let document = PDFDocument(url: URL(fileURLWithPath: file)), !document.isLocked,
+              document.pageCount == count, number > 0, number <= count,
+              let page = document.page(at: number - 1)
+        else { throw AudioError.message("Could not read the slide.") }
+        let thumbnail = page.thumbnail(of: CGSize(width: 1440, height: 1440), for: .cropBox)
+        guard let image = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.88])
+        else { throw AudioError.message("Could not render the slide.") }
+        return jpeg
+    }
+
+    private static func collect(_ count: Int, knowledge: Bool, slides: Bool, page: (Int) throws -> String) throws -> [String] {
         var pages: [String] = []
         var length = 0
         for index in 0..<count {
             let text = try autoreleasepool { try page(index) }
-            guard !text.isEmpty else { continue }
+            guard slides || !text.isEmpty else { continue }
             length += text.utf16.count + (pages.isEmpty ? 0 : 2)
             if length > (knowledge ? 1_000_000 : 100_000) {
                 let message = knowledge
@@ -62,7 +74,7 @@ enum DocumentOCR {
             }
             pages.append(text)
         }
-        return pages.joined(separator: "\n\n")
+        return pages
     }
 
     static func screen(_ data: Data) throws -> String {

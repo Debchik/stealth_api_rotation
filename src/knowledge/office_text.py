@@ -8,7 +8,9 @@ MAX_EXPANDED_BYTES = 20 * 1024 * 1024
 OOXML = 'http://schemas.openxmlformats.org'
 STRICT_OOXML = 'http://purl.oclc.org/ooxml'
 ODF = {
+    'draw': 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0',
     'office': 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
+    'presentation': 'urn:oasis:names:tc:opendocument:xmlns:presentation:1.0',
     'table': 'urn:oasis:names:tc:opendocument:xmlns:table:1.0',
     'text': 'urn:oasis:names:tc:opendocument:xmlns:text:1.0',
 }
@@ -124,16 +126,27 @@ def sheet_text(archive):
                 yield '\t'.join(values)
 
 
-def slide_text(archive):
+def presentation_slides(archive, visible_only=False):
     name = 'ppt/presentation.xml'
     root = archive.xml(name)
     drawing_ns = ooxml_namespace(root, 'drawingml', 'main')
     slides = related_parts(root, 'main:sldIdLst/main:sldId', archive.relationships(name), name)
-    for number, (_, part) in enumerate(slides, 1):
-        for paragraph in archive.xml(part).iter(f'{{{drawing_ns}}}p'):
+    for _, part in slides:
+        slide = archive.xml(part)
+        if visible_only and slide.get('show') in ('0', 'false', 'off'):
+            continue
+        lines = []
+        for paragraph in slide.iter(f'{{{drawing_ns}}}p'):
             text = ''.join(node.text or '' for node in paragraph.iter(f'{{{drawing_ns}}}t'))
             if text.strip():
-                yield f'Slide {number}: {text}'
+                lines.append(text)
+        yield lines
+
+
+def slide_text(archive):
+    for number, lines in enumerate(presentation_slides(archive), 1):
+        for text in lines:
+            yield f'Slide {number}: {text}'
 
 
 def odf_paragraph(node):
@@ -234,9 +247,24 @@ PARSERS = {
 }
 
 
-def office_text(file):
+def office_text(file, slides=False):
     try:
         with zipfile.ZipFile(file) as document:
-            yield from PARSERS[file.suffix.lower()[1:]](Archive(document))
+            archive = Archive(document)
+            parser = PARSERS[file.suffix.lower()[1:]]
+            # Match the visible pages in the PDF exported by LibreOffice.
+            if slides and parser is slide_text:
+                for lines in presentation_slides(archive, visible_only=True):
+                    yield '\n'.join(lines)
+            elif slides and parser is odf_text:
+                root = archive.xml('content.xml')
+                for page in root.findall('office:body/office:presentation/draw:page', ODF):
+                    if page.get(tag('presentation', 'visibility')) == 'hidden':
+                        continue
+                    for notes in page.findall('presentation:notes', ODF):
+                        page.remove(notes)
+                    yield '\n'.join(odf_paragraphs(page))
+            else:
+                yield from parser(archive)
     except (AttributeError, KeyError, NotImplementedError, RuntimeError, UnicodeError, ET.ParseError, zipfile.BadZipFile) as error:
         raise ValueError('Could not open this document. Check that it is readable and unlocked.') from error

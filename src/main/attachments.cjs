@@ -1,6 +1,8 @@
 const electron = require('electron');
 const { desktopCapturer, screen, dialog, nativeImage } = electron;
 const { createCapturePicker } = require('./capture-picker.cjs');
+const { openNoteImages } = require('./note-images.cjs');
+const { canvasImageIds } = require('../conversation/note-files.cjs');
 const { createScreenReader } = require('./screen-reader.cjs');
 const { readWindowText } = require('./window-reader.cjs');
 const { documentBytes, documentStatus, sameVersion } = require('./local-document.cjs');
@@ -68,7 +70,7 @@ function createAttachments(environment, parts) {
       preferences.contextDisplays = preferences.contextDisplays.map(id => pending.get(id) || id);
       const upgraded = pending.get(preferences.displayId);
       if (upgraded) preferences.displayId = upgraded;
-      for (const target of [preferences.screenshotTarget, preferences.contextTarget]) {
+      for (const target of [preferences.screenshotTarget, preferences.contextTarget, ...preferences.savedRegions]) {
         if (target?.kind === 'region' && pending.has(target.displayId)) target.displayId = pending.get(target.displayId);
       }
     } catch {
@@ -124,7 +126,7 @@ function createAttachments(environment, parts) {
     const session = parts.sessions.active();
     attachmentsState.capturing=true;parts.presentation.update();
     const liveCapture = parts.live.liveStatus()?.phase === 'connected';
-    let transparentStyle, restoreDashboard;
+    let transparentStyle, restoreDashboard, restoreTabs;
     let focused=false;
     try {
       focused=windowsState.win.isFocused();
@@ -142,6 +144,7 @@ function createAttachments(environment, parts) {
       if (target && !display) throw new UiError('The selected region is unavailable. Select a region again.');
       if (!display) throw new Error('The selected monitor is disconnected. Choose another monitor.');
       restoreDashboard = parts.windows.hideDashboardForCapture();
+      restoreTabs = parts.windows.detached?.hideForCapture();
       // Hiding the panel ends the microphone session. Make it transparent
       // during this capture while preserving real hide/minimize events.
       if (liveCapture) {
@@ -175,6 +178,7 @@ function createAttachments(environment, parts) {
       parts.presentation.update();
       if (showPanel) parts.windows.showWindow({focus:focused});
       restoreDashboard?.();
+      restoreTabs?.();
     }
   }
 
@@ -187,6 +191,18 @@ function createAttachments(environment, parts) {
   }
 
   const imageDirectory = path.join(dataDir, 'images');
+
+  function slideImage(bytes, number, standalone) {
+    const image = scaleAttachment(nativeImage.createFromBuffer(bytes), 1440);
+    // The local page renderer already produces a scaled JPEG. Re-encode user
+    // images to strip metadata and preserve transparency in PNG diagrams.
+    const data = standalone ? (bytes[0] === 0x89 ? image.toPNG() : image.toJPEG(88)) : bytes;
+    return {
+      name: parts.presentation.ui('Slide {number}', { number }),
+      preview: scaleAttachment(image, 480).toDataURL(),
+      [imageBuffer]: data,
+    };
+  }
 
   async function storeImage(image, session) {
     // The preview stays in the chat. The full PNG is only read on request.
@@ -234,6 +250,7 @@ function createAttachments(environment, parts) {
     if (attachmentsState.quickReplyAttachments.some(contains)) return true;
     return sessionsState.sessions.some(session =>
       session.messages.some(message => contains(message.images)) ||
+      canvasImageIds(session.noteFiles).includes(path.basename(file, '.png')) ||
       contains(session.attachments) || contains(session.lastPreparedRequest?.images));
   }
 
@@ -257,7 +274,7 @@ function createAttachments(environment, parts) {
     return info;
   }
 
-  async function extractDocument(file, forKnowledgeBase = false) {
+  async function extractDocument(file, { forKnowledgeBase = false, slides = false } = {}) {
     const info = await checkImportFile(file);
     const name = path.basename(file);
     const extension = extensionOf(file);
@@ -273,11 +290,16 @@ function createAttachments(environment, parts) {
       ...(windows ? ['-3'] : []), macOS ? '-EsB' : '-B', path.join(root, 'src', 'knowledge', 'extract_document.py'), file,
     ];
     if (forKnowledgeBase) args.push('--knowledge');
+    if (slides) args.push('--slides');
     try {
       const output = await runFile(command, args, {
         timeout: takesOcr ? 180000 : 30000, maxBuffer: forKnowledgeBase ? 8000000 : 2000000, windowsHide: true,
       });
-      const { text } = JSON.parse(output.stdout);
+      const { text, slides: pages } = JSON.parse(output.stdout);
+      if (slides && Array.isArray(pages)) {
+        if (!pages.length || !pages.every(page => typeof page === 'string')) throw new Error('No readable text found.');
+        return { slides: pages };
+      }
       if (!text?.trim()) throw new Error('No readable text found.');
       return { name, text: text.trim(), mtimeMs: info.mtimeMs };
     } catch (error) {
@@ -589,8 +611,9 @@ function createAttachments(environment, parts) {
 
   return {
     cancelCapturePicker: capturePicker.cancel,
+    openNoteImages: session => openNoteImages(imageDirectory, session, parts),
     readWindowText: (target, options) => readWindowText(environment, target, options),
-    captureScreen, fileSearchDirectory, checkImportFile, extractDocument, readDocumentFile, reviewDocuments, deleteUnusedImage, imagesForRequest, restoreMessageImage,
+    captureScreen, fileSearchDirectory, checkImportFile, extractDocument, readDocumentFile, reviewDocuments, deleteUnusedImage, imagesForRequest, restoreMessageImage, slideImage,
     screenshotDisplay, displayKey, refreshDisplayIds, clearFileMentionSearch, startFileMentionSearch, attachFilesToChat, actions,
   };
 }
