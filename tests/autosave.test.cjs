@@ -97,3 +97,14 @@ test('shutdown accepts an acknowledgement only from the requested window', async
   assert.equal(await quit, false);
   assert.equal(await h.ipc.get('commit-edits')({ sender: {} }), false);
 });
+
+test('late IPC messages from a closed dashboard cannot read the destroyed window', async () => {
+  const h = scenario();
+  h.application.windows.state.dashboard = {
+    isDestroyed: () => true,
+    get webContents() { throw new Error('Object has been destroyed'); },
+  };
+  const event = { sender: {} };
+  assert.equal((await h.ipc.get('action')(event, 'search-history')).ok, false);
+  assert.equal(await h.ipc.get('commit-edits')(event), false);
+});
