@@ -51,8 +51,9 @@ test('the dashboard menu stays below the button when the window moves or zooms',
   assert.deepEqual(menus.map(({ x, y }) => [x, y]), [[732, 45], [886, 55]]);
   assert.equal(menus[0].window, app.run('dashboard'));
   assert.equal(menus[0].items[0].label, 'О программе Artёmio');
-  assert.equal(menus[0].items[1].type, 'separator');
-  assert.equal(menus[0].items[2].role, 'quit');
+  assert.deepEqual(Array.from(menus[0].items.slice(1, 3), item => item.label), ['Рабочие пространства', 'Фоновые задачи']);
+  assert.equal(menus[0].items.at(-2).type, 'separator');
+  assert.equal(menus[0].items.at(-1).role, 'quit');
 });
 
 function fixture(platform, contentProtection) {

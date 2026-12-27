@@ -39,7 +39,10 @@ function createIpc(parts) {
       if (!event.sender || (event.sender !== windowsState.dashboard?.webContents && event.sender !== windowsState.win?.webContents)) return false;
       return parts.persistence.commitEdits();
     });
-    ipcMain.handle('snapshot', () => parts.presentation.snapshot());
+    ipcMain.handle('snapshot', event => {
+      if (event?.sender === windowsState.win?.webContents) parts.presentation.resetPanelTranscript();
+      return parts.presentation.snapshot();
+    });
     ipcMain.handle('save-workspace', (event, state) => {
       if (lifecycleState.quitting || !event.sender) return;
       if (event.sender === windowsState.win?.webContents) parts.windows.rememberWorkspace('panel', state);
@@ -75,30 +78,44 @@ function createIpc(parts) {
         !lifecycleState.quitting && sessionId && parts.sessions.active()?.id === sessionId;
       if (!current()) return null;
       try {
-        const result = await parts.attachments.readDocumentFile(file, path => parts.teleprompter.readDocument(path, sessionId));
+        const result = await parts.attachments.readDocumentFile(file, path =>
+          parts.teleprompter.readDocument(path, sessionId, file.speechSource === true));
         return current() ? result : null;
       } catch (error) {
         return { notice: errorNotice(error, 'Could not read the file. Check that it is readable and try again.') };
       }
     });
     ipcMain.handle('action', async (event, name, payload) => {
-      if (['capture-windows', 'select-capture-target', 'window-text'].includes(name) &&
+      if (['mcp-settings', 'mcp-ask', 'mcp-describe', 'webhook-settings', 'share-answer', 'history-sync', 'background-task'].includes(name)) {
+        const dashboard = ['mcp-settings', 'webhook-settings', 'history-sync'].includes(name) ||
+          (name === 'background-task' && event.sender === windowsState.dashboard?.webContents);
+        const owner = dashboard ? windowsState.dashboard : windowsState.win;
+        if (!owner || event.sender !== owner.webContents || event.senderFrame !== owner.webContents.mainFrame || lifecycleState.quitting) {
+          return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
+        }
+      }
+      if (['detach-view', 'dock-view'].includes(name) &&
+          (!windowsState.win || event.sender !== windowsState.win.webContents)) {
+        return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
+      }
+      if (['capture-windows', 'select-capture-target', 'saved-region', 'preview-display', 'window-text', 'named-workspace'].includes(name) &&
           (!event.sender || (event.sender !== windowsState.win?.webContents && event.sender !== windowsState.dashboard?.webContents))) {
         return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
       }
-      if (['export-json', 'preview-import', 'import-json', 'cancel-import', 'preview-material',
-        'export-themes', 'preview-theme-import', 'import-themes', 'cancel-theme-import'].includes(name) &&
+      if (['export-json', 'preview-import', 'import-json', 'cancel-import', 'preview-material', 'connect-obsidian', 'obsidian-meeting-vault',
+        'obsidian-meeting-folder', 'obsidian-task-notes', 'export-themes', 'preview-theme-import', 'import-themes', 'cancel-theme-import'].includes(name) &&
           (!windowsState.dashboard || event.sender !== windowsState.dashboard.webContents)) {
         return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
       }
-      if (typeof name === 'string' && name.startsWith('live-') && (!windowsState.win || event.sender !== windowsState.win.webContents)) {
+      if (typeof name === 'string' && (name.startsWith('live-') || name.startsWith('teleprompter-')) &&
+          (!windowsState.win || event.sender !== windowsState.win.webContents)) {
         return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
       }
       if (['test-vocabulary', 'save-vocabulary', 'check-updates', 'install-update', 'open-releases', 'response-statistics', 'usage-statistics', 'search-history', 'configure-api', 'save-api-settings', 'setup-browser-microphone', 'export-browser-microphone'].includes(name) && event.sender !== windowsState.dashboard?.webContents) return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
-      if (['run-code', 'code-task', 'cancel-run-code', 'tracker-plan', 'tracker-mark', 'tracker-auto', 'tracker-check', 'pointer-region', 'lock-interaction', 'toggle-click-through', 'answer-painted', 'resolve-request-preview', 'quick-settings', 'resize-widget', 'preview-panel-opacity', 'preview-display', 'attach-file-mention', 'choose-file-search-directory', 'save-teleprompter', 'focus-teleprompter', 'teleprompter-page', 'teleprompter-voice', 'codex-project', 'check-audio', 'stop-audio-check'].includes(name) && event.sender !== windowsState.win?.webContents) return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
+      if (['run-code', 'code-task', 'cancel-run-code', 'tracker-plan', 'tracker-mark', 'tracker-auto', 'tracker-check', 'pointer-region', 'lock-interaction', 'toggle-click-through', 'answer-painted', 'resolve-request-preview', 'quick-settings', 'resize-widget', 'preview-panel-opacity', 'attach-file-mention', 'choose-file-search-directory', 'save-teleprompter', 'focus-teleprompter', 'codex-project', 'check-audio', 'stop-audio-check'].includes(name) && event.sender !== windowsState.win?.webContents) return { ok: false, error: parts.presentation.ui('Access was denied. Check your permissions and try again.') };
       try { return { ok: true, value: await parts.actions.action(name, payload) }; }
       catch (error) {
-        const notice = ['save-api-settings', 'save-vocabulary'].includes(name) ? errorNotice(error) : parts.presentation.report(error);
+        const notice = ['save-api-settings', 'save-vocabulary', 'teleprompter-generate', 'mcp-settings', 'webhook-settings', 'history-sync'].includes(name) ? errorNotice(error) : parts.presentation.report(error);
         return { ok: false, error: parts.presentation.showMessage(notice), notice };
       }
     });

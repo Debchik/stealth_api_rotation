@@ -12,6 +12,7 @@ const { editedValues } = require('../prompts/overrides.cjs');
 const { quickReplyPrompts } = require('../conversation/answer-actions.cjs');
 const { selectedAnswer, selectedAnswerIndex } = require('../conversation/answer-versions.cjs');
 const { groupTranscript } = require('../conversation/transcript-groups.cjs');
+const { createPanelTranscript } = require('./panel-transcript.cjs');
 const { YANDEX_BROWSER } = require('../speech/browser-microphone.cjs');
 
 function createPresentation(environment, parts) {
@@ -36,6 +37,7 @@ function createPresentation(environment, parts) {
 
   // Stream identities stay out of saved messages, version history and provider requests.
   const streams = new WeakMap();
+  const panelTranscript = createPanelTranscript();
   let nextStream = 0;
   let pendingChunk;
 
@@ -94,7 +96,8 @@ function createPresentation(environment, parts) {
   function presentSession(session) {
     // History queries aggregate these records in the main process. Don't
     // resend every notes/transcription measurement on each streaming update.
-    const { additionalUsage, ...view } = session;
+    const { additionalUsage, noteFiles, noteIndex: _index, ...view } = session;
+    if (noteFiles?.length) view.noteCount = noteFiles.length;
     if (additionalUsage) view.additionalUsageCount = additionalUsage.length;
     view.transcriptGroups = groupTranscript(session.transcript);
     view.messages = localizeOpeningSuggestions(session.messages.map(message => presentMessage(message, session)), settingsState.preferences.uiLocale);
@@ -109,7 +112,7 @@ function createPresentation(environment, parts) {
       runnableLanguages, updates: { ...parts.updates.state }, tracker: parts.tracker.trackerStatus(session),
       diarizationEngines: DIARIZATION_ENGINES,
       speakerProvider: recordingState.audio?.speakerProvider,
-      selectedProvider: providersState.selectedProvider, providers: PROVIDERS, windows, linux, wayland, nativeWayland: environment.nativeWayland, applicationAudio, ...selection, models: providersState.models, account: providersState.account,
+      selectedProvider: providersState.selectedProvider, providers: PROVIDERS, windows, linux, wayland, nativeWayland: environment.nativeWayland, waylandMask: !!environment.panelSurface, applicationAudio, ...selection, models: providersState.models, account: providersState.account,
       configuredProviderIds: parts.providers.configuredProviderIds(),
       apiConnection: isDirectProvider(providersState.selectedProvider) ? parts.providers.apiConnections.settings(providersState.selectedProvider) : undefined,
       reasoningEfforts: parts.providers.reasoningEfforts(selection.selectedModel || session?.codexTarget?.model),
@@ -134,6 +137,7 @@ function createPresentation(environment, parts) {
       sharedPromptDefaults: includeHistory ? sharedPromptDefaults(settingsState.preferences.uiLocale) : undefined,
       sharedPromptEdits: includeHistory ? Object.keys(editedValues(settingsState.preferences, SHARED_PROMPT_DEFAULTS)) : undefined,
       preferences: { ...settingsState.preferences, systemAccentColor: windowsState.systemAccentColor, ...parts.settings.sharedPrompts() },
+      supportsKdeBlur: environment.desktop === 'kde',
       backdropActive: windowsState.backdrop !== 'none',
       supportsBackdrop: windowsState.supportsBackdrop,
       briefReplyActive: parts.answers.briefReplyActive(), canRestartBriefly: parts.answers.canRestartBriefly(),
@@ -147,6 +151,11 @@ function createPresentation(environment, parts) {
         size: display.size, rotation: display.rotation ?? 0,
       })),
       compact: parts.panelLayout.state.compact, mini: parts.panelLayout.state.mini,
+      snapLayouts: environment.snapLayouts,
+      detachedViews: Array.from(windowsState.detachedTabs || []).filter(([, tab]) => !tab.hidden).map(([view]) => view),
+      backgroundTasks: !session?.incognito ? parts.backgroundTasks.status() : undefined,
+      mcp: parts.mcp.mcpSummary(),
+      historySync: parts.sync.syncStatus(), webhooks: parts.webhooks.status(),
       requesting: answersState.requesting, capturing: attachmentsState.capturing, captureStartedAt: recordingState.captureStartedAt, busy: answersState.busy, transcribing: !!answersState.transcription,
       status: attachmentsState.readingAttachments ? ui('Reading attachments…') : presentationState.status ? ui(...presentationState.status) : parts.providers.connectionStatus(), connected: providersState.connected, connecting: !!providersState.connecting,
       problem: showMessage([
@@ -169,7 +178,8 @@ function createPresentation(environment, parts) {
         id: chat.id, title: sessionTitle(ui, chat), depth,
       })),
       sessions: !includeHistory ? [] : sessionsState.sessions.filter(parts.sessions.hasHistory).map(s => ({
-        id: s.id, title: sessionTitle(ui, s), provider: chatProvider(s), createdAt: s.createdAt, hasNotes: !!s.notes,
+        id: s.id, title: sessionTitle(ui, s), provider: chatProvider(s), createdAt: s.createdAt, hasNotes: !!(s.notes || s.noteFiles?.length),
+        noteCount: s.noteFiles?.length || 0, syncLocalOnly: s.syncLocalOnly || undefined,
         hasTranscript: !!s.transcript.length, materialProfileId: parts.materials.activeMaterialProfileId(s),
         externalProviders: PROVIDERS.filter(({id, openInProvider}) => openInProvider && parts.sessions.externalThread(s, id)).map(({id}) => id),
       })),
@@ -252,6 +262,7 @@ function createPresentation(environment, parts) {
 
   return {
     snapshot, update, startStream, streamText, report, panelControls, cancelPendingUpdate,
+    resetPanelTranscript: panelTranscript.reset,
     ui, showMessage, actions,
   };
 }

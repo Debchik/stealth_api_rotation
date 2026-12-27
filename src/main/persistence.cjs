@@ -68,13 +68,14 @@ function createPersistence({ dataDir }, parts) {
     if (persistenceState.readOnly) return false;
     providersState.providerSelections[providersState.selectedProvider] = { selectedModel: providersState.selectedModel, selectedEffort: providersState.selectedEffort, selectedServiceTier: providersState.selectedServiceTier };
     try {
-      await historyStore.write({
+      const modified = await historyStore.write({
         recovery: parts.recovery.captureRecovery(),
         sessions: sessionsState.sessions, activeId: parts.sessions.historyActiveId(), selectedProvider: providersState.selectedProvider, providerSelections: providersState.providerSelections, selectedModel: providersState.selectedModel, selectedEffort: providersState.selectedEffort, selectedServiceTier: providersState.selectedServiceTier,
         microphone: recordingState.microphone, audioPid: recordingState.audioPid, preferences: settingsState.preferences, modes: settingsState.modes, modeId: settingsState.modeId, contextItems: materialsState.contextItems, materialProfiles: materialsState.materialProfiles, quickReplyAttachments: attachmentsState.quickReplyAttachments,
         pendingKnowledgeRemovals: materialsState.pendingKnowledgeRemovals,
         memoryPolicies: materialsState.memoryPolicies,
       }, { incremental: true });
+      parts.sessions.historyMeaning.refresh(modified);
       if (persistenceState.historyProblem) {
         persistenceState.historyProblem = undefined;
         parts.presentation.update();
@@ -91,6 +92,7 @@ function createPersistence({ dataDir }, parts) {
 
   async function closeHistory() {
     clearTimeout(persistenceState.saveTimer);
+    parts.sessions.historyMeaning.stop();
     await historyStore.close();
   }
 

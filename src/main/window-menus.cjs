@@ -1,15 +1,16 @@
-const { app, Menu, Tray, nativeImage } = require('electron');
+const { app, Menu, Tray, nativeImage, dialog } = require('electron');
 const path = require('node:path');
 const { APP_NAME } = require('../shared/branding.cjs');
 const { providerName, findProvider, isDirectProvider } = require('../providers/catalog.cjs');
 const { linkedChatProvider, chatProvider } = require('../providers/chat-routing.cjs');
+const { quickModel } = require('./provider-models.cjs');
 const { modeName, sessionTitle, formatShortcut, reasoningEffortLabel } = require('../shared/i18n.js');
 const { UiError } = require('../shared/errors.cjs');
-const { desktopActions, windowsTasks } = require('./desktop-actions.cjs');
+const { desktopActions, windowsTasks, isCommand } = require('./desktop-actions.cjs');
 
 const RECENT_CHAT_LIMIT = 8;
 
-function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, openDashboard, toggleWindow }) {
+function createWindowMenus({ linux, macOS, root, windows, launcherPath, desktop }, parts, { showAbout, openDashboard, toggleWindow }) {
   const answersState = parts.answers.state;
   const providersState = parts.providers.state;
   const recordingState = parts.recording.state;
@@ -23,7 +24,7 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
   const quitItem = () => ({ role: 'quit', label: parts.presentation.ui('Quit Artёmio') });
 
   function updateApplicationMenu() {
-    if (windows && app?.isPackaged) app.setUserTasks(windowsTasks(process.execPath, parts.presentation.ui));
+    if (windows && app?.isPackaged) app.setUserTasks(windowsTasks(launcherPath, parts.presentation.ui));
     const command=(role,label)=>({role,label:parts.presentation.ui(label)});
     Menu?.setApplicationMenu(Menu.buildFromTemplate([
       {label:APP_NAME,submenu:[
@@ -56,7 +57,7 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
     const { preferences } = settingsState;
     if (macOS && app?.dock) {
       const actions = preferences.contentProtection ? [] : desktopActions.map(({ page, label }) => ({
-        label: parts.presentation.ui(label), click: () => openDashboard(page),
+        label: parts.presentation.ui(label), click: () => isCommand(page) ? parts.lifecycle.navigate(page) : openDashboard(page),
       }));
       app.dock.setMenu(Menu.buildFromTemplate(actions));
     }
@@ -84,6 +85,9 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
       ['Show / hide Artёmio', toggleWindow],
       ['Type a question…', () => dispatch('type-question')],
     ];
+    for (const { page, label } of desktopActions) {
+      if (isCommand(page)) commands.push([label, () => parts.lifecycle.navigate(page)]);
+    }
     const items = commands.map(([caption, click]) => ({ label: ui(caption), click }));
     if (preferences.contextTarget || preferences.contextDisplays?.length) items.push({
       label: ui('Stop screen context'), click: () => dispatch('widget-preferences', { contextDisplays: [] }),
@@ -147,6 +151,37 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
     return [{ label: ui('Answer speed'), enabled: Boolean(model), submenu }];
   }
 
+  function desktopTools(window) {
+    if (parts.sessions.active()?.incognito || recordingState.permissionsOnboarding) return [];
+    return [
+      { label: parts.presentation.ui('Workspaces'), click: () => window.webContents.send('command', 'workspaces') },
+      { label: parts.presentation.ui('Background tasks'), click: () => window.webContents.send('command', 'tasks') },
+    ];
+  }
+
+  function runnerMenu(dashboard) {
+    if (desktop !== 'kde' || recordingState.permissionsOnboarding) return [];
+    const { ui } = parts.presentation;
+    const label = ui('Search chats in KRunner');
+    return [{
+      label, type: 'checkbox', checked: !!settingsState.preferences.krunnerSearch,
+      click: async item => {
+        if (item.checked) {
+          const { response } = await dialog.showMessageBox(dashboard, {
+            type: 'question', message: label,
+            detail: ui('Other apps on this desktop can search your saved chats and see matching titles.'),
+            buttons: [ui('Continue'), ui('Cancel')], defaultId: 1, cancelId: 1,
+          });
+          if (response !== 0 || parts.lifecycle.state.quitting) return;
+        }
+        settingsState.preferences.krunnerSearch = item.checked;
+        parts.lifecycle.updateRunner();
+        parts.persistence.save();
+        parts.presentation.update();
+      },
+    }];
+  }
+
   const actions = {
     'dashboard-menu': async anchor => {
       const { dashboard } = windowsState;
@@ -154,7 +189,7 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
       if (!Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) return;
       // Menu.popup uses window-relative points. macOS draws the menu slightly above its anchor.
       const zoom = dashboard.webContents?.getZoomFactor() ?? 1;
-      Menu.buildFromTemplate([aboutItem(), { type: 'separator' }, quitItem()]).popup({
+      Menu.buildFromTemplate([aboutItem(), ...desktopTools(dashboard), ...runnerMenu(dashboard), { type: 'separator' }, quitItem()]).popup({
         window: dashboard,
         x: Math.round(anchor.x * zoom),
         y: Math.ceil(anchor.y * zoom) + 8,
@@ -163,6 +198,7 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
     'choose-reply-pace': async () => {
       const { ui, report } = parts.presentation;
       const restart = parts.answers.briefRestartAction();
+      const quick = !linkedChatProvider(parts.sessions.active()) && quickModel(providersState, parts.providers.answerSettings());
       const option = (replyPace, label) => ({
         label: ui(label), type: 'radio', checked: settingsState.preferences.replyPace === replyPace,
         click: () => parts.actions.action('widget-preferences', { replyPace }).catch(report),
@@ -174,6 +210,7 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
         option('auto', 'Auto · During rapid exchanges or after a long wait'),
         option('always', 'Always answer briefly'),
         { type: 'separator' },
+        ...(quick ? [{ label: ui('Auto may use {model} for simple questions.', { model: quick.model }), enabled: false }] : []),
         { label: ui(linkedChatProvider(parts.sessions.active())
           ? 'Linked chats only use lower reasoning when available.'
           : 'Uses less reasoning when available. Keeps your speed setting.'), enabled: false },
@@ -187,6 +224,9 @@ function createWindowMenus({ linux, macOS, root, windows }, parts, { showAbout, 
       return popup([
         ...(settingsState.preferences.contentProtection && settingsState.preferences.noFocusWhenPrivate?[{label:parts.presentation.ui('Type a question…'),click:()=>parts.actions.action('type-question').catch(e=>parts.presentation.report(e))},{type:'separator'}]:[]),
         {label:paletteLabel,click:()=>windowsState.win.webContents.send('command','command-palette')},
+        ...desktopTools(windowsState.win),
+        {label:parts.presentation.ui('Floating toolbar'), type:'checkbox', checked:windowsState.detachedTabs.has('toolbar'),
+          click: item => void parts.actions.action(item.checked ? 'detach-view' : 'dock-view', 'toolbar').catch(parts.presentation.report)},
         {label:parts.presentation.ui('Quick Assist · send screen and speech'),enabled:providersState.connected && !answersState.busy && !answersState.requesting && !recordingState.audioBusy,click:()=>windowsState.win.webContents.send('command','screen-transcript')},
         {label:parts.presentation.ui('Transcript'),click:()=>navigate('transcript')},
         {label:parts.presentation.ui('Notes'),click:()=>navigate('notes')},

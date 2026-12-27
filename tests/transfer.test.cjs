@@ -181,6 +181,56 @@ test('a chat containing only a teleprompter script stays readable in history aft
   assert.ok(b.snapshot().sessions.some(session => session.id === chat.id));
 });
 
+test('personal notes travel with a chat without attachments or local paths', async t => {
+  const { a, file, target, preview, apply, read } = await setup(t);
+  const chat = a.run('newSession()');
+  const notes = [
+    { name: 'Plan', format: 'md', text: '## Decisions' }, { name: 'Next', format: 'txt', text: 'Call' },
+    { name: 'Ideas', format: 'rtf', text: 'Hello', styles: [{ start: 0, end: 5, bold: true }] },
+    { name: 'Sketch', format: 'canvas', text: '', shapes: [
+      { tool: 'ellipse', color: '#3869d4', weight: 4, points: [-10, 2, 140, 80], fill: true },
+    ] },
+  ];
+  chat.noteFiles = notes.map(note => ({ ...note, path: 'private-path' }));
+  await a.action('export-json', { scope: 'history', ids: [chat.id] });
+  const data = await read();
+  assert.deepEqual(data.chats[0].noteFiles, notes);
+  await apply(await preview('history'), { includeFiles: false });
+  assert.deepEqual((await readHistory(target)).sessions[0].noteFiles, notes);
+  data.chats[0].noteFiles[0].format = 'exe';
+  await fs.writeFile(file, JSON.stringify(data));
+  await assert.rejects(preview('history'), /Invalid Artёmio JSON/);
+});
+
+test('canvas screenshots travel through the image table only when files are included', async t => {
+  const { a, file, target, preview, apply, read } = await setup(t);
+  const chat = a.run('newSession()');
+  const image = await a.application.attachments.openNoteImages(chat).put(png);
+  const arrow = { tool: 'arrow', color: '#3869d4', weight: 2, points: [1, 2, 12, 14] };
+  chat.noteFiles = [{ name: 'Screenshot', format: 'canvas', text: '', shapes: [
+    { tool: 'image', image, points: [0, 0, 20, 20] }, arrow,
+  ] }];
+  await a.action('export-json', { scope: 'history', ids: [chat.id] });
+  const data = await read();
+  assert.ok(!JSON.stringify(data).includes(image));
+  assert.deepEqual(data.images, [png.toString('base64')]);
+  const shape = data.chats[0].noteFiles[0].shapes[0];
+  assert.equal(shape.image, 0);
+  const summary = await preview('history');
+  assert.equal(summary.chats[0].files, 1);
+  await apply(summary, { includeFiles: false });
+  assert.deepEqual((await readHistory(target)).sessions[0].noteFiles[0].shapes, [arrow]);
+  await apply(await preview('history'));
+  const [restored, line] = (await readHistory(target)).sessions
+    .find(chat => chat.noteFiles?.[0].shapes.length === 2).noteFiles[0].shapes;
+  assert.notEqual(restored.image, image);
+  assert.deepEqual(line, arrow);
+  assert.deepEqual(await fs.readFile(path.join(target, 'images', restored.image + '.png')), png);
+  shape.image = image;
+  await fs.writeFile(file, JSON.stringify(data));
+  await assert.rejects(preview('history'), /Invalid Artёmio JSON/);
+});
+
 test('profile import enforces the teleprompter length limit and ignores local document references', async t => {
   const { b, file, save, preview, apply, read } = await setup(t);
   await save();
@@ -475,6 +525,7 @@ test('mode actions, voice and window settings and follow-up suggestions survive 
   a.run(`
     modes.find(item => item.id === 'interview').quickActions = [{label:'Tradeoffs',prompt:'List tradeoffs.'}];
     modes.find(item => item.id === 'mine').quickPreset = 'meeting';
+    Object.assign(preferences, { processNameMode: 'random', customWindowTitle: 'Team meeting' });
     Object.assign(preferences, { autoSuggestions: false, speakFirstTwo: true, alwaysOnTop: false, interactiveButtons: false });
   `);
   a.chat().messages[1].suggestions = ['What next?'];
@@ -486,6 +537,8 @@ test('mode actions, voice and window settings and follow-up suggestions survive 
   assert.equal(stored.preferences.autoSuggestions, false);
   assert.equal(stored.sessions[0].messages[1].rawText, a.chat().messages[1].rawText);
   assert.equal(stored.preferences.interactiveButtons, false);
+  assert.equal(stored.preferences.processNameMode, 'random');
+  assert.equal(stored.preferences.customWindowTitle, 'Team meeting');
   assert.equal(stored.preferences.alwaysOnTop, false);
   assert.equal(levels.at(-1), false);
   assert.deepEqual(stored.sessions[0].messages[1].suggestions, ['What next?']);
@@ -496,6 +549,7 @@ test('mode actions, voice and window settings and follow-up suggestions survive 
 test('a profile carries original text and folder labels without exporting the local folder identity or restoring absolute paths', async t => {
   const { a, b, file, save, preview, apply, read } = await setup(t);
   const text = 'Limits and series.\n\n'.repeat(100).trimEnd();
+  await a.run('knowledgeBase').add('Diary.md', 'Private notes.', 'team', { folderPath:'Vault', folderKey:'vault-id', obsidian:true });
   await a.run('knowledgeBase').add('limits.md', text, 'team', {
     folderPath:'матан/лекции', folderKey:'local-folder-id', fileStamp:'private-stamp', fileIdentity:'private-file-id',
   });
@@ -504,7 +558,7 @@ test('a profile carries original text and folder labels without exporting the lo
   const [doc] = data.profile.materials.documents;
   assert.equal(doc.text, text);
   assert.equal(doc.folderPath, 'матан/лекции');
-  assert.doesNotMatch(JSON.stringify(data), /local-folder-id|private-stamp|private-file-id/);
+  assert.doesNotMatch(JSON.stringify(data), /local-folder-id|private-stamp|private-file-id|Diary\.md|Private notes|Vault|vault-id/);
   await apply(await preview());
   const [imported] = b.snapshot().knowledgeDocuments;
   assert.equal(imported.folderPath, 'матан/лекции');

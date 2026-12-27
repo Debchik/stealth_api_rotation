@@ -260,6 +260,7 @@ function createRecording(environment, parts) {
     },
     'end-session': async () => {
       if(answersState.requesting || recordingState.audioBusy) throw new Error('Wait for the current operation to finish, then end the session.');
+      const wasRunning = recordingState.sessionRunning || recordingState.listening;
       parts.answers.clearAutoReply();
       answersState.requesting=true;parts.presentation.update();
       try {
@@ -271,6 +272,7 @@ function createRecording(environment, parts) {
         if (!lifecycleState.quitting) await parts.persistence.flush();
         await recordingState.audio.finishRefinement?.(session.id, nextSpeaker(session.transcript));
         parts.persistence.save();
+        if (wasRunning) parts.webhooks.publish(session, 'session.ended');
       }
       finally {answersState.requesting=false;parts.presentation.update();}
       await parts.answers.updateNotesAfterSession();
@@ -279,9 +281,9 @@ function createRecording(environment, parts) {
     'start': async (payload) => {
       if (payload?.incognito === true) {
         await parts.actions.action('new-incognito');
-      } else if (payload?.newChat && !parts.sessions.isFreshChat()) {
+      } else if (payload?.newChat && (!parts.sessions.isFreshChat() || parts.sessions.hasHistory(parts.sessions.active()))) {
         const profile = parts.materials.activeMaterialProfileId();
-        await parts.actions.action('new');
+        await parts.actions.action('new', { force: true });
         if (parts.materials.materialProfileExists(profile)) parts.sessions.active().materialProfileId = profile;
         parts.persistence.save();
         parts.presentation.update();
@@ -294,6 +296,9 @@ function createRecording(environment, parts) {
       if (payload?.transcriptEntry || payload?.notes) windowsState.win.webContents.send('state', parts.presentation.snapshot({ includeHistory:false }));
       if (typeof payload?.transcriptEntry === 'string') windowsState.win.webContents.send('navigate', { transcriptEntry: payload.transcriptEntry });
       else if (payload?.notes) windowsState.win.webContents.send('navigate', 'notes');
+      else if (payload?.noteSessionId && payload.noteSessionId === parts.sessions.active()?.id) {
+        await parts.windows.detached.detach('notepad', undefined, payload.noteIndex);
+      }
       if(!providersState.connected && !providersState.connecting) void parts.providers.connect();
       return parts.presentation.snapshot();
     },

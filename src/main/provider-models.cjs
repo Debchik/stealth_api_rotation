@@ -25,6 +25,20 @@ function briefEffort(options, selected) {
   return selected;
 }
 
+// Only use a visible, text-capable Mini advertised by the same Codex account.
+// Prefer the exact model family. Never change the selected service tier.
+function quickModel(state, selection) {
+  if (state.selectedProvider !== 'codex') return;
+  const id = selection.selectedModel || '';
+  const family = /^(gpt-\d+)(?:\.\d+)?(?:-codex)?$/u.exec(id);
+  if (!family) return;
+  const choices = state.models.filter(model => !model.hidden && !model.disabled &&
+    /^(gpt-\d+)(?:\.\d+)?(?:-codex)?-mini$/u.exec(model.model)?.[1] === family[1] &&
+    (!model.inputModalities || model.inputModalities.includes('text')) &&
+    (!selection.selectedServiceTier || normalizeServiceTier(model, selection.selectedServiceTier) === selection.selectedServiceTier));
+  return choices.find(model => model.model === id + '-mini') || choices[0];
+}
+
 function createProviderModels(parts) {
   const providersState = parts.providers.state;
   const answersState = parts.answers.state;
@@ -116,4 +130,4 @@ function createProviderModels(parts) {
   return { answerSettings, reasoningEfforts, actions };
 }
 
-module.exports = { createProviderModels, normalizeServiceTier, normalizeEffort, smartEffort, briefEffort };
+module.exports = { createProviderModels, normalizeServiceTier, normalizeEffort, smartEffort, briefEffort, quickModel };

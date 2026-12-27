@@ -1,5 +1,9 @@
 const { createEnvironment } = require('./environment.cjs');
 const { createMeetingTracker } = require('./meeting-tracker.cjs');
+const { createBackgroundTasks } = require('./background-tasks.cjs');
+const { createWebhooks } = require('./n8n/webhooks.cjs');
+const { createSync } = require('./sync/service.cjs');
+const { createMcp } = require('./mcp/service.cjs');
 const { createSettings } = require('./settings.cjs');
 const { createPresentation } = require('./presentation.cjs');
 const { createMaterials } = require('./materials.cjs');
@@ -51,7 +55,7 @@ function createApplication() {
   Object.assign(parts.sessions, createSessions(environment, parts));
   Object.assign(parts.windows, createWindows(environment, parts));
   parts.panelLayout = createPanelLayout({
-    wayland: environment.wayland,
+    wayland: environment.nativeWayland, captionHeight: environment.snapLayouts ? 32 : 0,
     getWindow: () => parts.windows.state.win,
     getControls: parts.presentation.panelControls,
     isQuitting: () => parts.lifecycle.state.quitting,
@@ -64,10 +68,14 @@ function createApplication() {
   parts.teleprompter = createTeleprompter(environment, parts);
   parts.live = createLive(parts);
   parts.tracker = createMeetingTracker(parts);
+  parts.backgroundTasks = createBackgroundTasks(environment, parts);
+  parts.mcp = createMcp(environment, parts, require('electron'));
+  parts.webhooks = createWebhooks(environment, parts, require('electron'));
   parts.recovery = createRecovery(environment, parts);
   Object.assign(parts.shortcuts, createShortcuts(environment, parts));
   parts.updates = createUpdates(environment, parts, require('electron'));
   parts.transfer = createTransfer(environment, parts);
+  parts.sync = createSync(environment, parts, require('electron'));
   Object.assign(parts.actions, createActions(parts));
   Object.assign(parts.ipc, createIpc(parts));
   Object.assign(parts.lifecycle, createLifecycle(environment, parts));

@@ -1,6 +1,8 @@
 const { responseStatistics } = require('../conversation/response-statistics.cjs');
 const { usageStatistics } = require('../conversation/request-usage.cjs');
+const { canvasImageIds } = require('../conversation/note-files.cjs');
 const { searchMeetings, fold } = require('../conversation/meeting-search.cjs');
+const { createHistoryMeaning } = require('./history-meaning.cjs');
 const { searchTerm } = require('./history-search.cjs');
 const { transcriptKey } = require('../conversation/transcript-groups.cjs');
 const { selectedAnswer } = require('../conversation/answer-versions.cjs');
@@ -53,6 +55,7 @@ function createSessions(environment, parts) {
   const providersState = parts.providers.state;
   const recordingState = parts.recording.state;
   const sessionsState = parts.sessions.state;
+  const meaning = createHistoryMeaning(parts);
   const settingsState = parts.settings.state;
 
   Object.assign(sessionsState, {
@@ -80,7 +83,7 @@ function createSessions(environment, parts) {
   function hasHistory(session) {
     if (session.incognito) return false;
     return session.title !== EMPTY_TITLE || session.messages.length || session.transcript.length ||
-      session.agenda?.length || session.notes || session.draft || session.teleprompter?.text || session.attachments?.length || session.threadId || session.codexProject ||
+      session.agenda?.length || session.notes || session.noteFiles?.length || session.draft || session.teleprompter?.text || session.attachments?.length || session.threadId || session.codexProject ||
       linkedChatProvider(session) || externalThread(session, 'codex') || externalThread(session, 'claude');
   }
 
@@ -92,7 +95,7 @@ function createSessions(environment, parts) {
     const session = active();
     if (!session) return session;
     if (session.incognito || session.agenda?.length || session.messages.length || session.transcript.length || session.threadId) return false;
-    return !(linkedChatProvider(session) || session.notes || session.teleprompter?.text || session.codexProject);
+    return !(linkedChatProvider(session) || session.notes || session.noteFiles?.length || session.teleprompter?.text || session.codexProject);
   }
 
   function newSession(session = sessionRecord(settingsState.modeId)) {
@@ -145,6 +148,8 @@ function createSessions(environment, parts) {
     const changed = sessionsState.activeId !== session.id;
     if (changed) {
       parts.tracker.reset();
+      parts.backgroundTasks.cancelTools();
+      parts.webhooks.reset();
       parts.answers.cancelRunCode();
       if (previous?.incognito) {
         parts.attachments.clearFileMentionSearch();
@@ -226,11 +231,13 @@ function createSessions(environment, parts) {
     const current = active();
     const { ui } = parts.presentation;
     const owner = branchChat ? parts.windows.state.win : parts.windows.dialogParent();
+    const detail = branchChat ? ui('This chat, its notes and its transcript will be deleted from Artёmio. Other branches will be kept.')
+      : ui('This will delete the selected chats ({count}) along with their notes and transcripts in Artёmio.', {count});
+    const synced = parts.sync.syncStatus().enabled && sessionsState.sessions.some(chat => selected.has(chat.id) && !chat.syncLocalOnly);
     const { response } = await dialog.showMessageBox(owner, {
       type: 'warning',
       message: branchChat ? ui('Delete branch “{title}”?', { title: sessionTitle(ui, branchChat) }) : ui('Delete chats from Artёmio history?'),
-      detail: branchChat ? ui('This chat, its notes and its transcript will be deleted from Artёmio. Other branches will be kept.')
-        : ui('This will delete the selected chats ({count}) along with their notes and transcripts in Artёmio.', {count}),
+      detail: synced ? detail + '\n\n' + ui('Synced chats will also be deleted on your other devices.') : detail,
       buttons: [ui('Cancel'), ui('Delete')], defaultId: 0, cancelId: 0,
     });
     if (response !== 1 || lifecycleState.quitting) return false;
@@ -292,9 +299,13 @@ function createSessions(environment, parts) {
     parts.presentation.update();
     deleted.forEach(parts.teleprompter.discard);
     await parts.recording.discardPendingAudio(deleted);
-    const inUse = new Set([...sessionsState.sessions.flatMap(sessionImages), ...attachmentsState.quickReplyAttachments.flat()].map(image => image.path));
     const imageDir = path.join(dataDir, 'images');
-    const unused = new Set(deleted.flatMap(sessionImages).map(image => image.path));
+    const imagePaths = chat => [
+      ...sessionImages(chat).map(image => image.path),
+      ...canvasImageIds(chat.noteFiles).map(id => path.join(imageDir, id + '.png')),
+    ];
+    const inUse = new Set([...sessionsState.sessions.flatMap(imagePaths), ...attachmentsState.quickReplyAttachments.flat().map(image => image.path)]);
+    const unused = new Set(deleted.flatMap(imagePaths));
     for (const file of unused) {
       if (typeof file === 'string' && path.dirname(file) === imageDir && !inUse.has(file)) {
         await fs.rm(file, {force:true}).catch(error => parts.presentation.report(error, 'Could not delete the attachment.'));
@@ -375,7 +386,8 @@ function createSessions(environment, parts) {
       const marker = cited.has(i + 1) ? '[' + (i + 1) + '] ' : '';
       return marker + transcriptLine(parts.presentation.ui, line);
     }).join('\n');
-    return [...messages, `${exportHeading('Notes')}\n${notes}`, `${exportHeading('Transcript')}\n${transcript}`].join('\n\n');
+    const files = (s.noteFiles || []).map(file => `${file.name}.${file.format}\n${file.text}`);
+    return [...messages, `${exportHeading('Notes')}\n${notes}`, ...files, `${exportHeading('Transcript')}\n${transcript}`].join('\n\n');
   }
 
   const actions = {
@@ -399,7 +411,18 @@ function createSessions(environment, parts) {
       return responseStatistics(sessionsState.sessions.filter(session => included.has(session.id)));
     },
     'search-history': async input => {
+      if (input?.semantic === true) {
+        const { query, profileId = '' } = input;
+        if (typeof query !== 'string' || !query.trim() || (profileId && !parts.materials.materialProfileExists(profileId))) {
+          meaning.cancel();
+          return { hits: [] };
+        }
+        const eligible = chat => hasHistory(chat) && (!profileId || parts.materials.activeMaterialProfileId(chat) === profileId);
+        const chats = sessionsState.sessions.filter(eligible);
+        return meaning.search(chats, query.trim(), () => new Set(sessionsState.sessions.filter(eligible)));
+      }
       if (typeof input?.query === 'string') {
+        meaning.cancel();
         const { query, profileId } = input;
         if (!query.trim() || (profileId !== '' && !parts.materials.materialProfileExists(profileId))) return [];
         const chats = await searchableChats(query, profileId);
@@ -412,6 +435,7 @@ function createSessions(environment, parts) {
       const chats = await searchableChats(query);
       return chats.filter(session => (
         matches(sessionTitle(ui, session)) || matches(session.notes) ||
+        session.noteFiles?.some(file => matches(file.name + '.' + file.format) || matches(file.text)) ||
         session.transcript?.some(line => matches(line.text)) ||
         session.messages.some(message => matches(chatMessageText(ui, selectedAnswer(message))))
       )).map(session => session.id);
@@ -445,7 +469,7 @@ function createSessions(environment, parts) {
   };
 
   return {
-    activateSession, restoreActiveSession, seedPreview,
+    activateSession, restoreActiveSession, seedPreview, historyMeaning: meaning,
     active, sessionById, historyActiveId, newSession, sessionRecord, hasHistory, externalThread, isFreshChat,
     sessionSwitchLocked, currentBranches, sessionImages, exportText, actions,
   };

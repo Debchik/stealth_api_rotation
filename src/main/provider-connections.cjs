@@ -186,6 +186,7 @@ function createProviders(environment, parts) {
     if (providersState.connecting) return providersState.connecting;
     if (answersState.busy) throw new Error('Stop the current answer first, then reconnect.');
     parts.tracker.reset();
+    parts.backgroundTasks.cancelAll();
     providersState.connecting = (async () => {
       const provider = providersState.selectedProvider;
       providersState.pendingAccountRefresh = undefined;
