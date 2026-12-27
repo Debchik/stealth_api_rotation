@@ -8,7 +8,8 @@ See `THIRD_PARTY_NOTICES.md` in the project root or the packaged application's `
 
 ## Included software
 
-- Electron and Chromium ship with their own LICENSE and LICENSES.chromium.html in the distribution. JavaScript packages retain their license files under node_modules, including Geist (SIL OFL 1.1), highlight.js (BSD-3-Clause), DOMPurify (Apache-2.0 or MPL-2.0) and the [Claude Agent SDK](https://code.claude.com/docs/en/legal-and-compliance) (© Anthropic PBC, own terms).
+- The notes editor uses [Quill](https://quilljs.com/) and Parchment (BSD-3-Clause), Quill Delta, EventEmitter3 and Lodash (MIT) and fast-diff (Apache-2.0). Their licence files ship in node_modules.
+- Electron and Chromium ship with their own LICENSE and LICENSES.chromium.html in the distribution. JavaScript packages retain their license files under node_modules, including @modelcontextprotocol/sdk (MIT), Geist (SIL OFL 1.1), highlight.js (BSD-3-Clause), DOMPurify (Apache-2.0 or MPL-2.0) and the [Claude Agent SDK](https://code.claude.com/docs/en/legal-and-compliance) (© Anthropic PBC, own terms).
 - Lucide and Feather icons retain both notices in src/renderer/panel/diagram-icons.LICENSE.txt.
 - [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) provides file icons. Its MIT license is included in node_modules/material-icon-theme/LICENSE.
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime) includes onnxruntime-node and onnxruntime-common. See ONNX-Runtime-LICENSE.txt.
