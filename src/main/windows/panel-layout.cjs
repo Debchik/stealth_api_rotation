@@ -1,4 +1,3 @@
-const { screen } = require('electron');
 const { fitToDisplay, validBounds } = require('./workspace.cjs');
 
 const PANEL_WIDTH = 690;
@@ -86,7 +85,7 @@ function bindPanelResize(win, setPanelFooter, canPin) {
   web.on('did-start-loading', finish);
 }
 
-function createPanelLayout({ wayland, captionHeight = 0, getWindow, getControls, isQuitting, onChange }) {
+function createPanelLayout({ screen, wayland, captionHeight = 0, getWindow, getControls, isQuitting, onChange }) {
   const state = { compact: false, mini: false };
   let normalPanel;
   let miniPosition;

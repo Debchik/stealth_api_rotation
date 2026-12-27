@@ -55,6 +55,7 @@ function createApplication() {
   Object.assign(parts.sessions, createSessions(environment, parts));
   Object.assign(parts.windows, createWindows(environment, parts));
   parts.panelLayout = createPanelLayout({
+    screen: require('electron').screen,
     wayland: environment.nativeWayland, captionHeight: environment.snapLayouts ? 32 : 0,
     getWindow: () => parts.windows.state.win,
     getControls: parts.presentation.panelControls,
@@ -74,7 +75,7 @@ function createApplication() {
   parts.recovery = createRecovery(environment, parts);
   Object.assign(parts.shortcuts, createShortcuts(environment, parts));
   parts.updates = createUpdates(environment, parts, require('electron'));
-  parts.transfer = createTransfer(environment, parts);
+  parts.transfer = createTransfer(environment, parts, require('electron'));
   parts.sync = createSync(environment, parts, require('electron'));
   Object.assign(parts.actions, createActions(parts));
   Object.assign(parts.ipc, createIpc(parts));

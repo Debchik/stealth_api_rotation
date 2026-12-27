@@ -13,7 +13,7 @@ const { DATABASE } = require('../history-database.cjs');
 const wait = () => new UiError('Sync will resume when the session is idle.');
 const storageError = () => new UiError('Could not save connection settings.');
 
-function createSync({ dataDir, linux }, parts, { safeStorage, BrowserWindow }) {
+function createSync({ dataDir, linux }, parts, { safeStorage, BrowserWindow, nativeImage }) {
   const file = path.join(dataDir, 'sync.json');
   let auth, encrypted, timer, controller, running, configuring, lastSync, error, tag, deferred, conflicts = 0;
   const directory = path.join(dataDir, 'images');
@@ -80,7 +80,7 @@ function createSync({ dataDir, linux }, parts, { safeStorage, BrowserWindow }) {
     const remote = remoteStore(auth, signal);
     const sessions = parts.sessions.state;
     const profile = await captureProfile(parts, auth.scopes);
-    const media = auth.scopes.attachments && await captureMedia(sessions.sessions, directory);
+    const media = auth.scopes.attachments && await captureMedia(sessions.sessions, directory, nativeImage);
     const local = localHistory(sessions.sessions, media?.image);
     const hashes = fingerprints(local);
     const unchanged = () => idle() && profile.unchanged() && same(hashes, fingerprints(localHistory(sessions.sessions, media?.image)));

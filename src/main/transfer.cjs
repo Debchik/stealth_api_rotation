@@ -1,7 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { dialog, nativeImage } = require('electron');
 const { UiError } = require('../shared/errors.cjs');
 const { memoryKey, memoryKeys } = require('../knowledge/profile-memory.cjs');
 const { createThemeTransfer } = require('./theme-transfer.cjs');
@@ -30,19 +29,7 @@ async function readFile(file, used = 0) {
   return bytes;
 }
 
-function decodeImage(encoded) {
-  const bytes = Buffer.from(encoded, 'base64');
-  check(bytes.length >= 33 && bytes.toString('base64') === encoded &&
-    bytes.toString('hex', 0, 8) === '89504e470d0a1a0a' && bytes.toString('ascii', 12, 16) === 'IHDR');
-  const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
-  check(width && height && width <= 32768 && height <= 32768 && width * height <= 40000000);
-  const image = nativeImage.createFromBuffer(bytes);
-  check(!image.isEmpty());
-  const preview = image.resize(width >= height ? { width: 320 } : { height: 320 }).toDataURL();
-  return { bytes, preview };
-}
-
-function createTransfer({ dataDir }, parts) {
+function createTransfer({ dataDir }, parts, { dialog, nativeImage }) {
   const imageDir = path.join(dataDir, 'images');
   const { knowledgeBase } = parts.materials;
   const materials = parts.materials.state;
@@ -50,6 +37,18 @@ function createTransfer({ dataDir }, parts) {
   const sessions = parts.sessions.state;
   const attachments = parts.attachments.state;
   let pending, busy = false;
+
+  function decodeImage(encoded) {
+    const bytes = Buffer.from(encoded, 'base64');
+    check(bytes.length >= 33 && bytes.toString('base64') === encoded &&
+      bytes.toString('hex', 0, 8) === '89504e470d0a1a0a' && bytes.toString('ascii', 12, 16) === 'IHDR');
+    const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+    check(width && height && width <= 32768 && height <= 32768 && width * height <= 40000000);
+    const image = nativeImage.createFromBuffer(bytes);
+    check(!image.isEmpty());
+    const preview = image.resize(width >= height ? { width: 320 } : { height: 320 }).toDataURL();
+    return { bytes, preview };
+  }
 
   function requireIdle() {
     if (parts.lifecycle.state.quitting || parts.providers.profileChangeLocked() || parts.live.liveStatus() ||
@@ -291,4 +290,4 @@ function createTransfer({ dataDir }, parts) {
   };
 }
 
-module.exports = { createTransfer, readFile, decodeImage };
+module.exports = { createTransfer, readFile };

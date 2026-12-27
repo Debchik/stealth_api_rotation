@@ -7,7 +7,7 @@ const { readFile } = require('../transfer.cjs');
 const { digest, portable, localHistory } = require('./merge.cjs');
 const { MAX_BYTES } = require('./vault.cjs');
 
-async function captureMedia(sessions, directory) {
+async function captureMedia(sessions, directory, nativeImage) {
   const sources = new Map(), blobs = new Map(), existing = new Map();
   function source(item) {
     if (item.kind === 'canvas') {
@@ -26,7 +26,7 @@ async function captureMedia(sessions, directory) {
   for (const file of sources.keys()) {
     let encoded;
     if (file.startsWith('data:image/jpeg;')) {
-      const image = require('electron').nativeImage.createFromDataURL(file);
+      const image = nativeImage.createFromDataURL(file);
       check(!image.isEmpty());
       encoded = image.toPNG().toString('base64');
     } else encoded = file.startsWith('data:') ? file.split(',')[1] : (await readFile(file, used)).toString('base64');
