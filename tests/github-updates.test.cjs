@@ -120,11 +120,21 @@ async function createUpdater(t, { auto, platform = 'win32', kind = 'setup', requ
   const events = [];
   const parts = {
     settings: { state: { preferences: { autoUpdates: auto } } }, presentation: { update() {} },
-    answers: { state: {} }, lifecycle: { state: {} }, live: { liveStatus: () => false }, attachments: { state: {} },
+    answers: { state: {} }, lifecycle: {
+      state: {},
+      async requestQuit({ update }) {
+        events.push('quit');
+        await update.install(true);
+        return true;
+      },
+    }, live: { liveStatus: () => false }, attachments: { state: {} },
     recording: { state: {}, pendingAudio: () => false },
     persistence: { flush: async () => { events.push('save'); return true; } },
   };
   const load = name => {
+    if (name === './mac-update.cjs') return { prepareMacUpdate: async () => ({
+      replace: async () => events.push('replace'), cleanup: async () => events.push('cleanup'),
+    }) };
     if (name === './github-updates.cjs') return { createGitHubFeed: (format, arch) => createGitHubFeed(format, arch, request) };
     if (name === 'node:child_process') return { spawn(file, flags) {
       events.push(flags);
@@ -140,7 +150,7 @@ async function createUpdater(t, { auto, platform = 'win32', kind = 'setup', requ
   compileFunction(await fs.readFile(file, 'utf8'), ['require', 'module', 'process'])(
     load, module, { platform, arch, resourcesPath });
   const updater = module.exports.createUpdates({ dataDir: resourcesPath }, parts, {
-    app: { isPackaged: true, quit: () => events.push('quit') },
+    app: { isPackaged: true, quit: () => events.push('quit'), relaunch: () => events.push('relaunch') },
   });
   t.after(updater.stop);
   updater.start();
@@ -171,9 +181,33 @@ test('an automatic offer downloads only on acceptance and defers the installer i
   parts.recording.state.sessionRunning = false;
   assert.equal(updater.onExit(), undefined);
   await install('99.0.0');
-  assert.deepEqual(events, ['save', ['/S', '/ARTEMIOUPDATE'], 'quit']);
+  assert.deepEqual(events, ['save', 'quit', ['/S', '/ARTEMIOUPDATE']]);
   assert.equal(calls.length, 2);
 });
+
+for (const [platform, kind, suffix] of [['darwin', 'mac', 'darwin-arm64.zip'], ['win32', 'setup', 'windows-x64-setup.exe']]) {
+  test(platform + ' cancellation leaves no pending installation and allows retry without downloading again', async t => {
+    let calls = 0;
+    const request = () => ++calls === 1
+      ? Response.json([release('v99.0.0', { assets: [asset('artemio-99.0.0-' + suffix)] })])
+      : new Response('data');
+    const { updater, parts, events } = await createUpdater(t, { auto: false, platform, kind, request });
+    await updater.actions['check-updates']();
+    parts.lifecycle.requestQuit = async () => false;
+    await updater.actions['install-update']();
+    assert.equal(updater.state.phase, 'ready');
+    assert.equal(updater.onExit(), undefined);
+    assert.deepEqual(events.splice(0), kind === 'mac' ? ['save', 'cleanup'] : ['save']);
+
+    let finish;
+    parts.lifecycle.requestQuit = async ({ update }) => { finish = update.install; return true; };
+    await updater.actions['install-update']();
+    assert.equal(calls, 2);
+    assert.deepEqual(events.splice(0), ['save']);
+    await finish(true);
+    assert.deepEqual(events, kind === 'mac' ? ['replace', 'relaunch', 'cleanup'] : [['/S', '/ARTEMIOUPDATE']]);
+  });
+}
 
 test('opt-out preserves manual checks, including recovery from a network failure and a missing asset', async t => {
   let checks = 0;

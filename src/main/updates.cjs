@@ -11,7 +11,7 @@ function createUpdates({ dataDir, uiFixture, runFile }, parts, { app, shell, aut
   const controller = new AbortController();
   const signal = ms => AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]);
   let config, timer, pending, nativeReady = false, started = false;
-  let github, offer, stagedMac, lastCheck = 0, checking = false;
+  let github, offer, lastCheck = 0, checking = false;
   const set = (phase, next = '') => {
     Object.assign(state, { phase, next });
     parts.presentation.update();
@@ -103,21 +103,6 @@ function createUpdates({ dataDir, uiFixture, runFile }, parts, { app, shell, aut
 
   // Capture eligibility before shutdown resets recording and answer state.
   function onExit() {
-    if (stagedMac) {
-      const stage = stagedMac;
-      return async saved => {
-        try {
-          if (!saved) throw new Error();
-          await stage.replace();
-          await fs.promises.unlink(pending.file).catch(() => {});
-        } catch {
-          dialog.showErrorBox(APP_NAME, parts.presentation.ui('Could not install the update. Try again from Settings.'));
-        } finally {
-          app.relaunch();
-          await stage.cleanup();
-        }
-      };
-    }
     if (github || state.phase !== 'ready' || config?.kind !== 'setup' || !pending ||
         parts.settings.state.preferences.autoUpdates === false || locked()) return;
     const { file, sha256 } = pending;
@@ -128,8 +113,30 @@ function createUpdates({ dataDir, uiFixture, runFile }, parts, { app, shell, aut
     };
   }
 
+  async function quitToInstall(apply, stage) {
+    if (!await parts.persistence.flush()) throw new Error();
+    const install = async saved => {
+      try {
+        if (!saved) throw new Error();
+        await apply();
+      } catch {
+        dialog.showErrorBox(APP_NAME, parts.presentation.ui('Could not install the update. Try again from Settings.'));
+        if (!stage) app.relaunch();
+      } finally {
+        if (stage) {
+          app.relaunch();
+          await stage.cleanup();
+        }
+      }
+    };
+    if (!locked() && await parts.lifecycle.requestQuit({ update: { locked, install } })) return true;
+    if (!controller.signal.aborted) set('ready', state.next);
+    return false;
+  }
+
   async function installMac() {
     const stage = await prepareMacUpdate(pending, process.resourcesPath, runFile);
+    let accepted = false;
     try {
       if (locked()) return set('ready', pending.version);
       if (stage.changedCertificate) {
@@ -141,12 +148,12 @@ function createUpdates({ dataDir, uiFixture, runFile }, parts, { app, shell, aut
         });
         if (response !== 1) return set('ready', pending.version);
       }
-      if (!await parts.persistence.flush()) throw new Error();
-      if (locked()) return set('ready', pending.version);
-      stagedMac = stage;
-      app.quit();
+      accepted = await quitToInstall(async () => {
+        await stage.replace();
+        await fs.promises.unlink(pending.file).catch(() => {});
+      }, stage);
     } finally {
-      if (!stagedMac) await stage.cleanup();
+      if (!accepted) await stage.cleanup();
     }
   }
 
@@ -165,10 +172,7 @@ function createUpdates({ dataDir, uiFixture, runFile }, parts, { app, shell, aut
       }
       set('installing', state.next);
       if (nativeReady) {
-        if (!await parts.persistence.flush()) throw new Error();
-        if (locked()) return set('ready', state.next);
-        parts.lifecycle.state.installUpdate = true;
-        app.quit();
+        await quitToInstall(() => { parts.lifecycle.state.installUpdate = true; });
         return;
       }
       if (!pending || await digest(pending.file) !== pending.sha256) throw new Error();
@@ -176,10 +180,11 @@ function createUpdates({ dataDir, uiFixture, runFile }, parts, { app, shell, aut
       if (config.kind === 'mac') {
         await installMac();
       } else if (config.kind === 'setup') {
-        if (!await parts.persistence.flush()) throw new Error();
-        if (locked()) return set('ready', state.next);
-        await launchSetup(pending.file, true);
-        app.quit();
+        const { file, sha256 } = pending;
+        await quitToInstall(async () => {
+          if (await digest(file) !== sha256) throw new Error('Damaged update.');
+          await launchSetup(file, true);
+        });
       } else {
         if (config.kind === 'deb') {
           if (await shell.openPath(pending.file)) throw new Error();

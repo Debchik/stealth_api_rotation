@@ -149,9 +149,21 @@ test('native updater honors opt-out, locks installation during a meeting and flu
   assert.equal(updater.state.phase, 'ready');
   assert.deepEqual(events, ['check']);
   parts.recording.state.sessionRunning = false;
+  parts.lifecycle.requestQuit = async () => false;
   await updater.actions['install-update']();
+  assert.equal(updater.state.phase, 'ready');
+  assert.ok(!parts.lifecycle.state.installUpdate);
+  let finish;
+  parts.lifecycle.requestQuit = async ({ update }) => {
+    events.push('quit');
+    finish = update.install;
+    return true;
+  };
+  await updater.actions['install-update']();
+  assert.ok(!parts.lifecycle.state.installUpdate);
+  await finish(true);
   assert.equal(parts.lifecycle.state.installUpdate, true);
-  assert.deepEqual(events, ['check','save','quit']);
+  assert.deepEqual(events, ['check','save','save','quit']);
   updater.restart();
   assert.equal(events.at(-1), 'install');
 });

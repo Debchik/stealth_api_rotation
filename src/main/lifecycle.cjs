@@ -123,7 +123,7 @@ function createLifecycle(environment, parts) {
   }
 
   let finishingEdits = false;
-  async function requestQuit({ interactive = true } = {}) {
+  async function requestQuit({ interactive = true, update } = {}) {
     if (lifecycleState.quitting || finishingEdits) return false;
     if (windowsReady) {
       finishingEdits = true;
@@ -141,10 +141,13 @@ function createLifecycle(environment, parts) {
         finishingEdits = false;
       }
     }
+    // Editing and the quit dialog can outlast an idle period. Only this
+    // accepted quit may use the installer supplied by the update action.
+    if (update?.locked()) return false;
     stopMonitor?.();
     stopRunner?.();
     parts.recovery.finishRecovery();
-    const installOnExit = parts.updates.onExit();
+    const installOnExit = update?.install ?? parts.updates.onExit();
     lifecycleState.quitting = true;
     if (intentSubscription !== undefined) systemPreferences.unsubscribeLocalNotification(intentSubscription);
 
