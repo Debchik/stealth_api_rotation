@@ -93,7 +93,12 @@
     "@stryker-mutator/core": {
       "minimatch": "^11.0.8"
     },
-    "glob@13": "^14.0.9",
+    "@stryker-mutator/tap-runner": {
+      "glob": "^14.0.9"
+    },
+    "html-validate": {
+      "glob": "^14.0.9"
+    },
     "typed-rest-client": {
       "qs": "^6.17.1"
     }
