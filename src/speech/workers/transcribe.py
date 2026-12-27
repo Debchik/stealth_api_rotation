@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import select
 import sys
 from contextlib import redirect_stdout
 from os import environ
@@ -51,6 +52,24 @@ def process(line, read, recognize, clear):
         emit("error", id=identifier, message=str(exc))
 
 
+def warm_when_idle(recognize, clear):
+    # Capture starts as soon as ready is emitted. A waiting transcription
+    # (including a microphone preview) or EOF takes priority over warming MLX.
+    try:
+        if select.select([sys.stdin], [], [], 0.15)[0]:
+            return
+        with redirect_stdout(sys.stderr):
+            import numpy as np
+
+            try:
+                recognize(np.zeros(16000, dtype=np.float32))
+            finally:
+                clear()
+    except Exception as exc:
+        # A model may reject silence but still accept real speech.
+        print("Skipping speech warmup:", exc, file=sys.stderr)
+
+
 def main():
     whisper = environ.get("ARTEMIO_SPEECH_ENGINE") == "whisper"
     name = "Whisper" if whisper else "Parakeet"
@@ -61,6 +80,7 @@ def main():
 
         recognize = open_engine(whisper)
     emit("ready", model=WHISPER if whisper else PARAKEET)
+    warm_when_idle(recognize, clear_cache)
     for line in sys.stdin:
         process(line, read_speech_wav, recognize, clear_cache)
 

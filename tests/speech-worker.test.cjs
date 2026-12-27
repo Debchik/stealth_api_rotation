@@ -25,9 +25,9 @@ sys.modules["mlx_recognizers"] = types.SimpleNamespace(load_parakeet=load, load_
 runpy.run_path("transcribe.py", run_name="__main__")
 `;
 
-function run(t, engine, model = '') {
+function run(t, engine, model = '', setup = '') {
   const [cmd, ...args] = process.platform === 'win32' ? ['py.exe', '-3'] : ['python3'];
-  const result = spawnSync(cmd, [...args, '-B', '-c', stub], {
+  const result = spawnSync(cmd, [...args, '-B', '-c', setup + stub], {
     cwd: join(__dirname, '../src/speech/workers'), encoding: 'utf8',
     env: { ...process.env, PYTHONIOENCODING: 'utf-8', ARTEMIO_SPEECH_ENGINE: engine,
       ARTEMIO_SPEECH_MODEL_PATH: model, ARTEMIO_PARAKEET_MODEL_PATH: 'legacy', ARTEMIO_WHISPER_LANGUAGE: 'ru' },
@@ -69,4 +69,25 @@ test('speech worker reports model startup failure and exits without readiness', 
   if (!result) return;
   assert.equal(result.messages.length, 2);
   assert.deepEqual(result.messages[1], { type: 'fatal', message: 'no weights' });
+});
+
+test('MLX warms only while idle, without a transcript or a queue slot, and tolerates a failed warmup', t => {
+  for (const [idle, fail] of [[false, false], [true, false], [true, true]]) {
+    const result = run(t, 'whisper', '', `
+import select, sys, types
+select.select = lambda *args: (${idle ? '[]' : '[sys.stdin]'}, [], [])
+def silence(n, dtype):
+    print("warming", n, file=sys.stderr)
+    if ${fail ? 'True' : 'False'}:
+        raise RuntimeError("no warmup")
+    return "silent"
+sys.modules["numpy"] = types.SimpleNamespace(zeros=silence, float32="f32")
+`);
+    if (!result) return;
+    assert.equal(result.log.includes('warming 16000'), idle);
+    assert.equal(result.log.includes('decoding silent'), idle && !fail);
+    assert.equal(result.messages.length, 7);
+    assert.equal(result.messages[1].type, 'ready');
+    assert.equal(result.messages.at(-1).text, 'preview');
+  }
 });

@@ -23,7 +23,7 @@ function inlineMark(text) {
   return open?.index ?? text.length;
 }
 
-function createSentenceStream(enqueue, limit = Infinity) {
+function createSentenceStream(enqueue, limit = Infinity, eagerFirst = false) {
   let buffer = '', fence = '', skipUntil, prefix = '', spoken = 0;
   function flush(raw) {
     if (spoken >= limit) return;
@@ -65,6 +65,12 @@ function createSentenceStream(enqueue, limit = Infinity) {
       }
       if (!marker) {
         buffer = prose.slice(end);
+        // A strong stop in plain prose needs no lookahead. Periods still
+        // need a separator to disambiguate abbreviations and decimals.
+        if (eagerFirst && !spoken && /^[\p{L}\p{M}\p{N}\s,–—-]+[!?。！？]$/u.test(buffer)) {
+          flush(buffer);
+          buffer = '';
+        }
         if (done) { flush(buffer.slice(0, inlineMark(buffer))); buffer = ''; }
         break;
       }

@@ -115,7 +115,13 @@ function matchEcho(mic, ref, from, to, search) {
 }
 
 function highPass(samples) {
-  return samples.map((value, i) => value - (samples[i - 1] ?? value) * 0.9);
+  const filtered = new Float32Array(samples.length);
+  let previous = samples[0];
+  for (let i = 0; i < samples.length; i++) {
+    filtered[i] = samples[i] - previous * 0.9;
+    previous = samples[i];
+  }
+  return filtered;
 }
 
 function echoGain(mic, ref, offset) {
@@ -131,13 +137,19 @@ function echoGain(mic, ref, offset) {
 function fitEchoPaths(mic, ref, offsets) {
   const count = offsets.length;
   const equations = Array.from({ length: count }, () => new Float64Array(count + 1));
+  // Accumulate each dot product in sample order, keeping the sum local.
   for (let tap = 0; tap < count; tap++) {
     const row = equations[tap];
-    for (let sample = 0; sample < mic.length; sample++) {
-      const value = ref[offsets[tap] + sample];
-      for (let other = tap; other < count; other++) row[other] += value * ref[offsets[other] + sample];
-      row[count] += value * mic[sample];
+    const start = offsets[tap];
+    for (let other = tap; other < count; other++) {
+      const next = offsets[other];
+      let product = 0;
+      for (let i = 0; i < mic.length; i++) product += ref[start + i] * ref[next + i];
+      row[other] = product;
     }
+    let cross = 0;
+    for (let i = 0; i < mic.length; i++) cross += ref[start + i] * mic[i];
+    row[count] = cross;
   }
 
   // Fit nearby delays jointly. Regularization keeps the fit stable when
@@ -168,7 +180,8 @@ function fitEchoPaths(mic, ref, offsets) {
 function echoOffsets(mic, ref, offset, first, last, search) {
   const gain = echoGain(mic, ref, offset);
   const offsets = [offset];
-  const residual = mic.map((sample, i) => sample - ref[offset + i] * gain);
+  const residual = new Float32Array(mic.length);
+  for (let i = 0; i < mic.length; i++) residual[i] = mic[i] - ref[offset + i] * gain;
   const from = Math.max(first, offset - REFLECTION_SEARCH);
   const to = Math.min(last, offset + REFLECTION_SEARCH);
 
@@ -225,7 +238,8 @@ function suppressEcho(microphone, reference, hardwareAcceleration = true) {
     changed = true;
   }
   if (!changed) return { samples: microphone, changed, silent: false };
-  const samples = microphone.map((sample, i) => sample - echo[i]);
+  const samples = new Float32Array(microphone.length);
+  for (let i = 0; i < samples.length; i++) samples[i] = microphone[i] - echo[i];
   // Keep even a short standalone near-end utterance.
   let voiced = 0;
   for (let start = 0; start + 320 <= samples.length; start += 320) {

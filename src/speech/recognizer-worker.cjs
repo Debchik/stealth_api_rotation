@@ -5,10 +5,11 @@ const { WHISPER_LANGUAGES } = require('./speech-model.cjs');
 
 // Each process owns its startup deadline, diagnostic tail and line reader.
 // Queue entries and the idle policy belong to the transcription session.
-function launchRecognizer(launch, { engine, language, modelPath, label }, handlers) {
+function launchRecognizer(launch, { engine, language, modelPath, label, shareCpu }, handlers) {
   const { command, args, env } = launch;
   const environment = { ...process.env, ...env };
   environment.ARTEMIO_SPEECH_ENGINE = engine;
+  if (engine === 'gigaam') environment.ARTEMIO_GIGAAM_SHARED_CPU = shareCpu ? '1' : '0';
   environment.ARTEMIO_WHISPER_LANGUAGE = WHISPER_LANGUAGES.includes(language) ? language : 'auto';
   if (modelPath) environment.ARTEMIO_SPEECH_MODEL_PATH = modelPath;
   const processHandle = spawn(command, args, { env: environment, windowsHide: true, stdio: 'pipe' });

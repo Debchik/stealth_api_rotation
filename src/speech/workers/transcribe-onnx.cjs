@@ -23,7 +23,7 @@ async function main() {
   const modelConfig = {
     tokens: file(whisper ? 'turbo-tokens.txt' : 'tokens.txt'),
     provider: 'cpu',
-    numThreads: Math.min(4, os.availableParallelism()),
+    numThreads: Math.min(engine === 'gigaam' && process.env.ARTEMIO_GIGAAM_SHARED_CPU === '1' ? 2 : 4, os.availableParallelism()),
   };
   if (whisper) {
     const language = process.env.ARTEMIO_WHISPER_LANGUAGE;

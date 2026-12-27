@@ -17,21 +17,22 @@ class AnswerPlayback extends EventEmitter {
 
   get detachedHelperClosed() { return this.#standalone?.closed; }
 
-  play(capture, text, device, language) {
+  play(capture, text, device, language, onStarted) {
     const child = capture || this.#startHelper();
-    this.#send(child, !capture, text, device, language);
+    this.#send(child, !capture, text, device, language, undefined, onStarted);
     this.emit('change');
   }
 
-  enqueue(capture, text, device, language) {
-    if (!this.#playing) return this.play(capture, text, device, language);
-    this.#waiting.push({ text, device, language, id: String(++this.#sequence) });
+  enqueue(capture, text, device, language, onStarted) {
+    if (!this.#playing) return this.play(capture, text, device, language, onStarted);
+    this.#waiting.push({ text, device, language, id: String(++this.#sequence), onStarted });
     this.#prepare();
   }
 
   started(child, { id }) {
-    if (child !== this.#playing?.child || id !== this.#playing.id) return;
+    if (child !== this.#playing?.child || id !== this.#playing.id || this.#playing.started) return;
     this.#playing.started = true;
+    this.#playing.onStarted?.();
     this.#prepare();
   }
 
@@ -43,8 +44,8 @@ class AnswerPlayback extends EventEmitter {
     child.stdin.write('speak:' + JSON.stringify({ ...next, prepareAfter: id }) + '\n');
   }
 
-  #send(child, standalone, text, device, language, id = String(++this.#sequence)) {
-    this.#playing = { child, id, standalone };
+  #send(child, standalone, text, device, language, id = String(++this.#sequence), onStarted) {
+    this.#playing = { child, id, standalone, onStarted };
     child.stdin.write(`speak:${JSON.stringify({ id, text, device, language })}\n`);
   }
 
@@ -73,7 +74,7 @@ class AnswerPlayback extends EventEmitter {
     const { standalone } = this.#playing;
     if (!message && this.#waiting.length) {
       const next = this.#waiting.shift();
-      this.#send(child, standalone, next.text, next.device, next.language, next.id);
+      this.#send(child, standalone, next.text, next.device, next.language, next.id, next.onStarted);
       return;
     }
     this.#clear();

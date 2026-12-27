@@ -1,14 +1,5 @@
+const { acceleratorFor } = require('../../shared/onnx-device.cjs');
 const VOICE_DIMENSIONS = 256;
-
-function acceleratorFor(ort) {
-  try {
-    const available = ort.listSupportedBackends();
-    return ['coreml', 'dml', 'cuda', 'webgpu'].find(name =>
-      available.some(backend => backend.name === name && backend.bundled));
-  } catch {
-    return undefined;
-  }
-}
 
 function validVectors(data, rows) {
   if (!(data instanceof Float32Array) || data.length !== rows * VOICE_DIMENSIONS) return false;

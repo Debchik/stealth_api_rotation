@@ -4,22 +4,33 @@ const { splitAtWords } = require('./speaker-words.cjs');
 async function* transcribeCapturedSegment({ path: file, source, at, duration, voicedDuration, speechEndedAt }, { processing, echo, diarization, transcribe, wordAligned, keepSource }) {
   const temporary = [];
   try {
-    let parts = [{}];
+    let parts = [{}], fullTranscript;
     if (echo && source === 'Me') {
       const cleaned = await processing?.process('echo', file, at);
       if (cleaned?.skip) return;
       if (cleaned?.audio) parts = [{ audio: cleaned.audio }];
     }
     if (diarization && source === 'Computer') {
-      const labeled = await processing?.process('diarization', file, at, wordAligned);
+      const labels = processing?.process('diarization', file, at, wordAligned);
+      let labeled;
+      if (wordAligned) {
+        // Both readers need the original WAV. Keep it until both have finished,
+        // including when one fails before the other has opened the file.
+        const [speakers, speech] = await Promise.allSettled([
+          labels, Promise.resolve().then(() => transcribe(file, source)),
+        ]);
+        if (speakers.status === 'rejected') throw speakers.reason;
+        if (speech.status === 'rejected') throw speech.reason;
+        labeled = speakers.value;
+        fullTranscript = speech.value;
+        if (!fullTranscript.text?.trim()) return;
+      } else labeled = await labels;
       if (labeled?.turns.length) parts = labeled.turns;
       if (wordAligned && parts.length > 1) {
-        const result = await transcribe(file, source);
-        if (!result.text?.trim()) return;
-        const groups = splitAtWords(result, parts);
+        const groups = splitAtWords(fullTranscript, parts);
         for (const group of groups) {
           const end = at + group.offset + (group.duration ?? duration);
-          yield { ...result, ...group, source, at: at + group.offset, duration: group.duration ?? duration,
+          yield { ...fullTranscript, ...group, source, at: at + group.offset, duration: group.duration ?? duration,
             ...(Number.isFinite(speechEndedAt) && { speechEndedAt: Math.min(speechEndedAt, end) }) };
         }
         return;
@@ -36,7 +47,7 @@ async function* transcribeCapturedSegment({ path: file, source, at, duration, vo
       parts = [{}];
     }
     for (const part of parts) {
-      const result = await transcribe(part.file || file, source);
+      const result = fullTranscript ?? await transcribe(part.file || file, source);
       if (result.text?.trim()) {
         yield { ...result, source, at: at + (part.offset || 0), duration: part.duration ?? duration, speaker: part.speaker,
           ...(Number.isFinite(speechEndedAt) && { speechEndedAt: part.duration

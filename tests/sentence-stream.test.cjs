@@ -246,3 +246,38 @@ test('sentence limits count actual sentences across initials, abbreviations, quo
     }
   }
 });
+
+test('first automatic sentence accepts a plain strong stop but waits for decimals and code', () => {
+  const spoken = [];
+  const append = createSentenceStream(text => spoken.push(text), 2, true);
+  append('Dr.');
+  append(' Doe paid 3.');
+  assert.deepEqual(spoken, []);
+  append('14 USD. ');
+  assert.deepEqual(spoken, ['Dr. Doe paid 3.14 USD.']);
+  const start = createSentenceStream(text => spoken.push(text), 2, true);
+  start('Это сработает!');
+  assert.equal(spoken.at(-1), 'Это сработает!');
+  start(' Второй ответ!');
+  assert.equal(spoken.length, 2);
+  start('', true);
+  assert.equal(spoken.length, 3);
+  const code = createSentenceStream(text => spoken.push(text), 2, true);
+  code('\x60\x60\x60js\nSkip!');
+  assert.equal(spoken.length, 3);
+});
+
+test('native playback acknowledges only matching start events and never a cancelled job', () => {
+  const playback = new AnswerPlayback();
+  const jobs = [], started = [];
+  const capture = { stdin: {write(line) { if (line.startsWith('speak:')) jobs.push(JSON.parse(line.slice(6))); }} };
+  for (const text of ['A', 'B', 'C']) playback.enqueue(capture, text, '', 'en', () => started.push(text));
+  playback.started(capture, {id:'stale'});
+  playback.started(capture, jobs[0]);
+  playback.started(capture, jobs[0]);
+  playback.finished(capture, jobs[0]);
+  playback.started(capture, jobs[1]);
+  playback.stop();
+  playback.started(capture, jobs.at(-1));
+  assert.deepEqual(started, ['A','B']);
+});

@@ -59,7 +59,8 @@ function select(candidates, words, mean, profileMean = mean) {
 }
 
 class SemanticIndex {
-  constructor({ documents, directory, onChange, store }) {
+  constructor({ documents, directory, onChange, store, hardwareAcceleration = true }) {
+    this.hardwareAcceleration = hardwareAcceleration;
     this.documents = documents;
     this.store = store;
     this.indexed = new WeakSet();
@@ -169,7 +170,7 @@ class SemanticIndex {
   embed(texts, query = false) {
     if (this.closed) return Promise.reject(new Error('The local search model is closed.'));
     if (!this.worker) {
-      const worker = new Worker(require.resolve('./embedding-model.cjs'), { workerData: { directory: this.model } });
+      const worker = new Worker(require.resolve('./embedding-model.cjs'), { workerData: { directory: this.model, hardwareAcceleration: this.hardwareAcceleration } });
       this.worker = worker;
       worker.on('message', ({ id, vectors, scores, error, inputFailed, downloading, rerankerStatus }) => {
         if (this.worker !== worker) return;

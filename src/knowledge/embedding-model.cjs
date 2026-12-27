@@ -29,7 +29,9 @@ function fitTokens(ids, limit) {
 
 async function loadModel(directory, onDownload, onRerankerStatus) {
   const { Tokenizer } = require('@huggingface/tokenizers');
-  const { InferenceSession, Tensor } = require('onnxruntime-node');
+  const ort = require('onnxruntime-node');
+  const { Tensor } = ort;
+  const { inferenceSession } = require('../shared/onnx-device.cjs');
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
   for (const [file, [source, size, hash]] of Object.entries(MODEL_FILES)) {
     const target = path.join(directory, file);
@@ -41,9 +43,11 @@ async function loadModel(directory, onDownload, onRerankerStatus) {
   const [definition, config] = await Promise.all(['tokenizer.json', 'tokenizer_config.json']
     .map(file => fs.readFile(path.join(directory, file), 'utf8').then(JSON.parse)));
   const tokenizer = new Tokenizer(definition, config);
-  const session = await InferenceSession.create(path.join(directory, 'model.onnx'), {
-    executionProviders: ['cpu'], intraOpNumThreads: 2, interOpNumThreads: 1,
-  });
+  // Core ML partitions quantized E5 into dozens of subgraphs. On macOS
+  // transferring intermediate tensors costs more than running E5 on CPU.
+  const session = await inferenceSession(ort, path.join(directory, 'model.onnx'), workerData.hardwareAcceleration && process.platform !== 'darwin',
+    ({ last_hidden_state: hidden }, { input_ids: ids }) => hidden?.data?.length === ids.data.length * DIMENSIONS &&
+      hidden.data.every(Number.isFinite) && hidden.data.some(value => value !== 0));
   const pad = BigInt(tokenizer.token_to_id(config.pad_token));
   const end = tokenizer.token_to_id(config.eos_token);
   const limit = config.model_max_length;
@@ -137,9 +141,7 @@ async function loadModel(directory, onDownload, onRerankerStatus) {
     const file = path.join(directory, 'reranker-1427fd65.onnx');
     const checksum = [118620017, '1825907d6c1a9001ff78124780bbde20a614a8c3df3b63409cf3c72c6fe5c8b4'];
     const open = async () => {
-      scorer = await InferenceSession.create(file, {
-        executionProviders: ['cpu'], intraOpNumThreads: 2, interOpNumThreads: 1,
-      });
+      scorer = await inferenceSession(ort, file, workerData.hardwareAcceleration, ({ logits }) => Number.isFinite(logits?.data?.[0]));
       loading = false;
       onRerankerStatus('ready');
     };

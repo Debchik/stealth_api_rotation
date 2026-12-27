@@ -63,6 +63,41 @@ test('GigaAM keeps word punctuation and only a strict time majority assigns a sp
   assert.deepEqual(splitAtWords(result, []), [{ text: result.text, offset: 0 }]);
 });
 
+test('GigaAM starts on the full WAV while speaker labels are pending and waits for the single speaker', async () => {
+  const labels = Promise.withResolvers();
+  const seen = [];
+  const entries = Array.fromAsync(transcribeCapturedSegment({
+    path: 'input.wav', at: 20, source: 'Computer', duration: 4, voicedDuration: 3, speechEndedAt: 23,
+  }, {
+    wordAligned: true, diarization: true, keepSource: true, processing: { process: () => labels.promise },
+    transcribe(file) { seen.push(file); return { text: 'Hello.' }; },
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(seen, ['input.wav']);
+  labels.resolve({ turns: [{ speaker: 7, offset: 0, duration: 4 }] });
+  assert.deepEqual(await entries, [{ text: 'Hello.', source: 'Computer', speaker: 7, at: 20,
+    duration: 4, voicedDuration: 3, speechEndedAt: 23 }]);
+  assert.equal(seen.length, 1);
+});
+
+test('a failed transcription leaves the WAV available until the speaker reader finishes', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'speaker-readers-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, 'pending.wav');
+  await fs.writeFile(file, writeWav(new Float32Array(RATE)));
+  const labels = Promise.withResolvers();
+  const entries = Array.fromAsync(transcribeCapturedSegment({ path: file, at: 1, source: 'Computer', duration: 1 }, {
+    wordAligned: true, diarization: true, processing: { process: () => labels.promise },
+    transcribe() { throw new Error('Recognition failed'); },
+  }));
+  const failure = assert.rejects(entries, /Recognition failed/);
+  await new Promise(resolve => setImmediate(resolve));
+  await fs.access(file);
+  labels.resolve(null);
+  await failure;
+  assert.deepEqual(await fs.readdir(folder), []);
+});
+
 test('multi-speaker GigaAM recognizes a single WAV and keeps each word exactly once', async t => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'speaker-words-'));
   t.after(() => fs.rm(folder, { recursive: true, force: true }));

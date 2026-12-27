@@ -37,9 +37,16 @@ class SpeechTranscription extends EventEmitter {
     return modelName(this.engine);
   }
 
-  async prepareForRecording(prepare = () => this.prepare()) {
+  async prepareForRecording(prepare = () => this.prepare(), shareCpu = false) {
     this.fallback = false;
     this.cancelIdleUnload();
+    // Called after the previous recording has drained. Reconfigure only
+    // GigaAM, whose recognizer and speaker model run concurrently.
+    const shared = this.engine === 'gigaam' && shareCpu;
+    if (shared !== !!this.shareCpu) {
+      this.shareCpu = shared;
+      if (this.engine === 'gigaam') await this.unloadWorker();
+    }
     if (this.usesCodex()) {
       try { await this.dictation.prepare(); }
       catch (error) { this.fallBack(error); }
@@ -139,7 +146,7 @@ class SpeechTranscription extends EventEmitter {
 
     const launch = typeof this.workerLaunch === 'function' ? this.workerLaunch(engine) : this.workerLaunch;
     const label = { model: modelName(engine) };
-    const worker = launchRecognizer(launch, { engine, language, modelPath, label }, {
+    const worker = launchRecognizer(launch, { engine, language, modelPath, label, shareCpu: this.shareCpu }, {
       receive: frame => {
         if (frame.type === 'ready') this.workerReady = true;
         if (frame.type === 'status') this.emit('status', frame.message);

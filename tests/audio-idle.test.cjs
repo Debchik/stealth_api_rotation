@@ -70,3 +70,30 @@ test('Listen requested mid-unload starts a usable worker after the previous one 
   assert.equal(audio.listening, true);
   await audio.flush();
 });
+
+test('automatic reply readiness ignores only the final journal save, drain still waits for it', async t => {
+  const saved = Promise.withResolvers();
+  const { audio, events } = await audioFixture(t, {
+    journal: { register: async () => () => saved.promise },
+  });
+  t.after(() => saved.resolve());
+  const file = await require('./helpers/audio-fixture.cjs').writeSample(audio.directory);
+  audio.queueSegment({ path: file, at: 1, duration: 1, source: 'Computer' }, 'chat');
+  assert.equal(audio.pendingTranscripts, 1);
+  await settled(() => events.transcript.length === 1);
+  assert.equal(audio.pendingTranscripts, 0);
+  assert.equal(audio.pendingCount, 1);
+  saved.resolve();
+  await audio.drain();
+  assert.equal(audio.pendingCount, 0);
+});
+
+test('GigaAM keeps a warm worker for the same CPU allocation and resets on leaving shared mode', async t => {
+  const { audio } = await audioFixture(t, { engine: 'gigaam' });
+  await audio.transcription.prepareForRecording(undefined, true);
+  const shared = audio.asr;
+  await audio.transcription.prepareForRecording(undefined, true);
+  assert.equal(audio.asr, shared);
+  await audio.transcription.prepareForRecording(undefined, false);
+  assert.ok(audio.asr && audio.asr !== shared);
+});

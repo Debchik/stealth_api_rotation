@@ -39,7 +39,8 @@ async function prepareFiles(directory, files, base) {
 async function communityModel(cache, hardwareAcceleration) {
   const [segmentationModel, embeddingModel, params] = await prepareFiles(
     path.join(cache, 'diarization', 'community-1'), COMMUNITY, COMMUNITY_URL);
-  const { DiarizationPipeline, EmbeddingModel, pyannoteFbank } = await import('diarization-js');
+  const { DiarizationPipeline, EmbeddingModel } = await import('./community-pipeline.mjs');
+  const { pyannoteFbank, withFeatureCache } = require('./community-features.cjs');
   const ort = speakerRuntime(require('onnxruntime-node'), embeddingModel, hardwareAcceleration);
   const pipeline = await DiarizationPipeline.create({
     ort, segmentationModel, embeddingModel, pldaParamsJson: JSON.parse(await fs.readFile(params, 'utf8')),
@@ -55,7 +56,7 @@ async function communityModel(cache, hardwareAcceleration) {
       const padded = new Float32Array(Math.max(12, Math.ceil(samples.length / RATE) + 2) * RATE);
       const offset = Math.floor((padded.length - samples.length) / 2);
       padded.set(samples, offset);
-      const { result } = await pipeline.run(padded, RATE);
+      const { result } = await withFeatureCache(padded, () => pipeline.run(padded, RATE));
       return result.segments.map(({ speaker, start, end }) =>
         ({ speaker, start: start - offset / RATE, end: end - offset / RATE }));
     },

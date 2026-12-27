@@ -20,6 +20,7 @@ class AudioPipeline extends EventEmitter {
     this.hardwareAcceleration = hardwareAcceleration;
     this.speechHint = speechHint;
     this.jobs = new Set();
+    this.committing = 0;
     this.listening = false;
     this.transcription = new SpeechTranscription({
       workerLaunch: workerLaunch || { command: python, args: ['-u', worker], env: { TOKENIZERS_PARALLELISM: 'false' } },
@@ -48,6 +49,9 @@ class AudioPipeline extends EventEmitter {
   get idleTimeoutMs() { return this.transcription.idleTimeoutMs; }
   get pending() { return this.transcription.pending; }
   get pendingCount() { return Math.max(this.transcription.pendingCount, this.jobs.size); }
+  // Draining a recording still waits for durable journal commits. A reply
+  // only depends on the complete, synchronously published batch of turns.
+  get pendingTranscripts() { return Math.max(this.transcription.pendingCount, this.jobs.size - this.committing); }
   get asr() { return this.transcription.asr; }
   get unloading() { return this.transcription.unloading; }
   usesCodex() { return this.transcription.usesCodex(); }
@@ -64,9 +68,9 @@ class AudioPipeline extends EventEmitter {
     if (this.closed || this.starting || this.captureProcess?.stopping) return;
     this.playback.play(this.capture, text, device, language);
   }
-  enqueueVoice(text, device, language) {
+  enqueueVoice(text, device, language, onStarted) {
     if (!this.closed && !this.starting && !this.captureProcess?.stopping) {
-      this.playback.enqueue(this.capture, text, device, language);
+      this.playback.enqueue(this.capture, text, device, language, onStarted);
     }
   }
   stopVoice() { this.playback.stop(); }
@@ -113,7 +117,14 @@ class AudioPipeline extends EventEmitter {
       this.emit('transcript', { ...transcript, sessionId, ...(duringVoicePlayback && { duringVoicePlayback: true }),
         ...(turn !== this.speechTurn && { superseded: true }) });
     }
-    await commit?.();
+    if (commit) {
+      const saved = commit();
+      this.committing++;
+      try {
+        this.emit('pending');
+        await saved;
+      } finally { this.committing--; }
+    }
   }
 
   recoverPending() {
@@ -302,7 +313,9 @@ class AudioPipeline extends EventEmitter {
       await this.drain();
       startup.signal.throwIfAborted();
       this.lastError = null;
-      await this.transcription.prepareForRecording(() => this.prepare());
+      const shareCpu = diarization && diarizationEngine === 'community-1' && this.hardwareAcceleration &&
+        process.platform === 'darwin' && process.arch === 'arm64';
+      await this.transcription.prepareForRecording(() => this.prepare(), shareCpu);
       startup.signal.throwIfAborted();
       this.emit('status', microphoneBrowser ? 'Starting computer audio…' : 'Starting microphone and system audio recording…');
       await fs.mkdir(this.directory, { recursive: true });
