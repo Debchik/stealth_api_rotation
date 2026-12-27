@@ -92,24 +92,26 @@ test('accent changes are independent of the theme and available during an answer
   assert.equal(app.electron.nativeTheme.themeSource, 'light');
 });
 
-test('isolated dialogs track palette and accent changes within one native scheme and clear stale colors', async () => {
-  const app = scenario();
+for (const platform of ['darwin', 'win32']) test(`isolated dialogs track Fluent, palette and accent changes and clear stale colors on ${platform}`, async () => {
+  const app = scenario({ platform });
   app.electron.nativeTheme.shouldUseDarkColors = true;
-  const dialogs = ['../src/main/about-preload.cjs', '../src/renderer/codex-review/preload.cjs'].map(file => {
+  const dialogs = ['../src/main/about-preload.cjs', '../src/renderer/codex-review/preload.cjs', '../src/renderer/detached/preload.cjs'].map(file => {
     const ipcRenderer = new EventEmitter();
     const colors = new Map();
     const style = { setProperty: (key, value) => colors.set(key, value), removeProperty: key => colors.delete(key) };
+    const attributes = new Map();
     runInNewContext(readFileSync(require.resolve(file), 'utf8'), {
-      document: { documentElement: { style } },
+      document: { documentElement: { style, toggleAttribute: (key, value) => attributes.set(key, value) } },
       require: () => ({ ipcRenderer, contextBridge: { exposeInMainWorld() {} } }),
     });
     const window = Object.assign(new EventEmitter(), {
       isDestroyed: () => false,
       setBackgroundColor(value) { this.background = value; },
-      webContents: Object.assign(new EventEmitter(), { send: (name, value) => ipcRenderer.emit(name, {}, value) }),
+      webContents: Object.assign(new EventEmitter(), { send: (name, ...values) => ipcRenderer.emit(name, {}, ...values) }),
     });
     app.run('bindDialogTheme')(window);
     window.webContents.emit('dom-ready');
+    assert.equal(attributes.get('data-fluent'), platform === 'win32');
     return { window, colors };
   });
   for (const id of ['dracula', 'nord']) {

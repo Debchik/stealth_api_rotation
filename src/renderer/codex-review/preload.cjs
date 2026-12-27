@@ -2,7 +2,8 @@ const { document, window } = globalThis;
 const { ipcRenderer } = require('electron');
 
 let colors = [];
-ipcRenderer.on('appearance', (_, variables) => {
+ipcRenderer.on('appearance', (_, variables, windows) => {
+  document.documentElement.toggleAttribute('data-fluent', !!windows);
   const { style } = document.documentElement;
   for (const key of colors) style.removeProperty(key);
   for (const [key, value] of Object.entries(variables)) style.setProperty(key, value);

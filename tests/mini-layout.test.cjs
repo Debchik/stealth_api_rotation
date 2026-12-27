@@ -1,13 +1,14 @@
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const scenario = require('./helpers/app-scenario.cjs');
 const testDirectory = require('./helpers/test-directory.cjs');
-const { createPanelLayout } = require('../src/main/windows/panel-layout.cjs');
+const { bindPanelResize, createPanelLayout } = require('../src/main/windows/panel-layout.cjs');
 
 function panelWindow() {
   let bounds = { x: 90, y: 120, width: 820, height: 600 };
-  let minimum = [690, 180];
+  let minimum = [360, 180];
   return {
     getBounds: () => ({ ...bounds }),
     getMinimumSize: () => minimum,
@@ -23,6 +24,38 @@ function fixture(options) {
   const win = Object.assign(app.run('win'), panelWindow());
   return { ...app, win, screen: app.electron.screen };
 }
+
+test('a vertical drag pins the footer once and ignores a late frame after release', async () => {
+  const win = Object.assign(new EventEmitter(), panelWindow(), {
+    getNativeWindowHandle: () => 'panel', isDestroyed: () => false,
+  });
+  const captures = [];
+  const commands = [];
+  const pins = [];
+  win.webContents = Object.assign(new EventEmitter(), {
+    capturePage: rect => new Promise(resolve => captures.push({ rect, resolve })),
+    send: (_, command) => commands.push(command.pinnedFooter),
+  });
+  bindPanelResize(win, (...args) => pins.push(args), () => true);
+  const resize = (width, height) => win.emit('will-resize', { preventDefault() {} }, { width, height });
+  const image = { isEmpty: () => false, getNativeHandle: () => 'image' };
+  resize(820, 560);
+  win.emit('resized');
+  assert.deepEqual(win.getBounds(), { x: 90, y: 160, width: 820, height: 560 });
+  resize(820, 580);
+  resize(820, 510);
+  assert.equal(captures.length, 2);
+  assert.deepEqual(captures[1].rect, { x: 0, y: 480, width: 820, height: 80 });
+  captures[0].resolve(image);
+  captures[1].resolve(image);
+  await delay(0);
+  assert.deepEqual(pins, [['panel', 'image', 80]]);
+  assert.deepEqual(win.getBounds(), { x: 90, y: 210, width: 820, height: 510 });
+  resize(830, 510);
+  win.emit('resized');
+  assert.deepEqual(pins.at(-1), ['panel']);
+  assert.deepEqual(commands, [true, false]);
+});
 
 test('a clean restart reopens the widget at the last drag, even when a reply and quick settings moved it up', async t => {
   const dataDir = await testDirectory(t, 'widget-restart');
@@ -129,7 +162,7 @@ test('Mini opens collapsed, expands in place for replies and remembers its own p
   await action('mini', true);
   const restored = await action('mini', false);
   assert.deepEqual(win.getBounds(), original);
-  assert.deepEqual(win.getMinimumSize(), [690, 180]);
+  assert.deepEqual(win.getMinimumSize(), [360, 180]);
   assert.equal(!restored.mini && !restored.compact, true);
   assert.equal(restored.session.id, opened.session.id);
   assert.equal(restored.session.messages.at(-1).text, 'Reply in Mini');
@@ -151,7 +184,7 @@ test('Mini keeps room for queued controls and restores the normal collapsed pane
   assert.deepEqual(win.getBounds(), corner);
   run("problem = 'Notice'; fitPanelControls(); setMini(false)");
   assert.equal(run('!mini && compact'), true);
-  assert.deepEqual(win.getMinimumSize(), [690, 180 + 72]);
+  assert.deepEqual(win.getMinimumSize(), [360, 180 + 72]);
   assert.equal(win.getBounds().height, 180 + 72);
 });
 
@@ -278,4 +311,19 @@ test('widget resizing rejects invalid sizes, respects minimums and fits a smalle
   assert.deepEqual(win.getBounds(), { x: 0, y: 20, width: 700, height: 520 });
   run('setCompact(true)');
   assert.deepEqual(win.getContentSize(), [700, 96]);
+});
+
+test('Windows caption reserves space in the compact panel without changing the saved width', () => {
+  const win = Object.assign(panelWindow(), { isVisible: () => true });
+  const layout = createPanelLayout({ captionHeight: 32, getWindow: () => win, getControls: () => ({}), onChange() {} });
+  const dimensions = layout.initialSize();
+  assert.equal(dimensions.minWidth, 360);
+  assert.equal(dimensions.width, 690);
+  assert.equal(dimensions.minHeight, 212);
+  win.setSize(381, 600);
+  win.setMinimumSize(360, 212);
+  layout.setCompact(true);
+  assert.deepEqual(win.getContentSize(), [381, 212]);
+  layout.setCompact(false);
+  assert.equal(win.getBounds().width, 381);
 });

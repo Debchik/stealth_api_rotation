@@ -1,0 +1,33 @@
+body:not([hidden]) {
+  -webkit-app-region: drag;
+  display: flex;
+  align-items: center;
+  height: 100vh;
+  background: var(--panel);
+  margin: 0;
+  padding: 0 8px;
+  gap: 4px;
+  user-select: none;
+}
+svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.grip { color: var(--muted); stroke-width: 3; cursor: grab; margin: 0 5px 0 2px; }
+button {
+  -webkit-app-region: no-drag;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  gap: 7px;
+}
+#listen { flex: 1; min-width: 0; background: var(--raised); font-weight: 600; }
+span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+button:hover { background: var(--line); }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { color: var(--accent); }
+#listen[aria-pressed="true"] { color: var(--danger); }

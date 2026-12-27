@@ -98,3 +98,39 @@ test('renderer recovery waits for the replacement document, limits repeated cras
   await settle();
   assert.equal(events.at(-1), 'failed');
 });
+
+test('named workspaces restore layout across sessions without copying chat data or private settings', async () => {
+  const first = fixture();
+  first.run("showWindow(); rememberWorkspace('panel', { page: 'split', zen: true, draft: 'secret' })");
+  first.chat().draft = 'secret';
+  const save = name => first.action('named-workspace', { operation: 'save', name });
+  assert.equal(await save(' Work '), true);
+  assert.equal(await save('Work'), false);
+  assert.equal(await save('  '), false);
+  assert.equal(await save('x'.repeat(65)), false);
+  const serialized = JSON.stringify(first.snapshot().preferences.workspaces);
+  assert.doesNotMatch(serialized, /secret/);
+  const second = fixture();
+  second.run(`preferences = restorePreferences({workspaces: ${serialized}}); setMini(true); showWindow()`);
+  const edit = operation => second.action('named-workspace', { operation, name: 'Work' });
+  const current = second.chat();
+  current.draft = 'new draft';
+  assert.equal(await edit('apply'), true);
+  assert.equal(second.snapshot().mini, false);
+  assert.deepEqual(second.panel.bounds, first.panel.bounds);
+  assert.ok(second.panel.sent.some(([name, value]) => name === 'navigate' && value.workspace?.page === 'split' && value.workspace.zen));
+  assert.equal(second.chat().draft, 'new draft');
+  assert.equal(await edit('delete'), true);
+  assert.equal(await edit('apply'), false);
+  first.chat().incognito = true;
+  assert.equal(await save('Private'), false);
+});
+
+test('saved workspaces validate bounds and window types on load', () => {
+  const { savedWorkspaces } = require('../src/main/windows/named-workspaces.cjs');
+  const bounds = { width: 800, height: 600, minimum: 180, x: -40, y: 0 };
+  const entry = { name: 'Desk', layout: { bounds }, visible: 'panel', detached: { chat: bounds, unknown: bounds } };
+  const list = savedWorkspaces([null, {}, { ...entry, visible: 'hidden' }, { ...entry, layout: {} }, entry]);
+  assert.equal(list.length, 1);
+  assert.deepEqual(Object.keys(list[0].detached), ['chat']);
+});

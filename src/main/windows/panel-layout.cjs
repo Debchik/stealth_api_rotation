@@ -2,7 +2,9 @@ const { screen } = require('electron');
 const { fitToDisplay, validBounds } = require('./workspace.cjs');
 
 const PANEL_WIDTH = 690;
-const COMPACT_HEIGHT = 44 + 56 + 32 + 48; // Command bar, composer, status row and toolbar.
+const PANEL_MIN_WIDTH = 360;
+const PANEL_FOOTER_HEIGHT = 32 + 48; // Status row and toolbar.
+const COMPACT_HEIGHT = 44 + 56 + PANEL_FOOTER_HEIGHT;
 const EXPANDED_HEIGHT = 500;
 const MINI_MIN_WIDTH = 320;
 const MINI_MIN_HEIGHT = 96;
@@ -11,7 +13,80 @@ const CHAT_REVEAL_MARGIN = 48;
 const MINI_CHAT_REVEAL_MARGIN = 128; // Room for the view switcher, chat and expanded toolbar.
 const QUICK_SETTINGS_RESTORE_DELAY = 180;
 
-function createPanelLayout({ wayland, getWindow, getControls, isQuitting, onChange }) {
+// On macOS a frame drawn for the previous window height can be clipped at
+// the bottom. Keep just the two fixed rows in AppKit during a top-edge drag.
+function bindPanelResize(win, setPanelFooter, canPin) {
+  if (!setPanelFooter) return;
+  const web = win.webContents;
+  let drag;
+  let timer;
+
+  function finish() {
+    clearTimeout(timer);
+    const previous = drag;
+    drag = undefined;
+    if (!previous?.pinned || win.isDestroyed()) return;
+    if (!previous.restoring) web.send('command', { pinnedFooter: false });
+    setPanelFooter(win.getNativeWindowHandle());
+  }
+
+  function applyPending() {
+    if (!drag?.pending || win.isDestroyed()) return;
+    const target = drag.pending;
+    drag.pending = undefined;
+    win.setBounds(target);
+  }
+
+  function restore() {
+    applyPending();
+    if (!drag?.pinned || win.isDestroyed()) return finish();
+    clearTimeout(timer);
+    drag.restoring = true;
+    web.send('command', { pinnedFooter: false });
+    // Let the renderer paint the controls again before removing their native layer.
+    timer = setTimeout(finish, 50);
+  }
+
+  win.on('will-resize', async (event, next) => {
+    const bounds = win.getBounds();
+    const { width, height, y } = bounds;
+    if (next.width !== width || ((!drag || drag.restoring) && !canPin(bounds))) return finish();
+    if (!drag && next.height === height) return;
+    clearTimeout(timer);
+    // Fall back to the live controls if the system omits the final 'resized' event.
+    timer = setTimeout(restore, 1500);
+    if (drag?.restoring) {
+      drag.restoring = false;
+      web.send('command', { pinnedFooter: true });
+    }
+    if (drag && !drag.pending) return;
+    // A resize before the first frame arrives can crop the very rows we
+    // want to preserve. Keep the latest pointer position during this frame.
+    event.preventDefault();
+    const pending = { ...bounds, y: y + height - next.height, height: next.height };
+    if (drag) {
+      drag.pending = pending;
+      return;
+    }
+    const current = drag = { pending };
+    // Let native resizing continue even if the renderer stalls.
+    const fallback = setTimeout(() => { if (drag === current) applyPending(); }, 50);
+    const rect = { x: 0, y: height - PANEL_FOOTER_HEIGHT, width, height: PANEL_FOOTER_HEIGHT };
+    const image = await web.capturePage(rect, { stayHidden: true }).catch(() => undefined);
+    clearTimeout(fallback);
+    if (drag !== current || !current.pending || win.isDestroyed()) return;
+    if (image && !image.isEmpty()) {
+      current.pinned = setPanelFooter(win.getNativeWindowHandle(), image.getNativeHandle(), rect.height);
+      if (current.pinned) web.send('command', { pinnedFooter: true });
+    }
+    applyPending();
+  });
+  win.on('resized', restore);
+  for (const event of ['hide', 'closed']) win.on(event, finish);
+  web.on('did-start-loading', finish);
+}
+
+function createPanelLayout({ wayland, captionHeight = 0, getWindow, getControls, isQuitting, onChange }) {
   const state = { compact: false, mini: false };
   let normalPanel;
   let miniPosition;
@@ -22,14 +97,14 @@ function createPanelLayout({ wayland, getWindow, getControls, isQuitting, onChan
   let restoreTimer;
 
   function compactHeight({ attachments, fileMentions, problem, modelDownload, speechCompletion } = getControls()) {
-    return (state.mini ? MINI_MIN_HEIGHT : COMPACT_HEIGHT) + (attachments ? 66 : 0) + (fileMentions ? 172 : 0)
+    return captionHeight + (state.mini ? MINI_MIN_HEIGHT : COMPACT_HEIGHT) + (attachments ? 66 : 0) + (fileMentions ? 172 : 0)
       + (problem ? 72 : 0) + (modelDownload ? 92 : 0) + (speechCompletion ? 68 : 0);
   }
 
   function initialSize() {
     return {
       width: PANEL_WIDTH,
-      minWidth: PANEL_WIDTH,
+      minWidth: PANEL_MIN_WIDTH,
       height: EXPANDED_HEIGHT,
       minHeight: compactHeight(),
     };
@@ -146,7 +221,7 @@ function createPanelLayout({ wayland, getWindow, getControls, isQuitting, onChan
       resizePanel(win, { ...miniPosition, width: widgetSize.width, height: widgetHeight(minimum, widgetSize.expanded) });
     } else {
       rememberWidgetBounds(original);
-      win.setMinimumSize(PANEL_WIDTH, minimum);
+      win.setMinimumSize(PANEL_MIN_WIDTH, minimum);
       resizePanel(win, { ...normalPanel, height: restoredHeight(normalPanel) });
       normalPanel = undefined;
     }
@@ -165,7 +240,7 @@ function createPanelLayout({ wayland, getWindow, getControls, isQuitting, onChan
       const expandedMinimum = controls.fileMentions ? minimum + chatMargin() : minimum;
       const target = state.mini && !quickSettingsResize ? widgetHeight(minimum, !state.compact)
         : state.compact ? minimum + Math.max(0, height - previousMinimum) : Math.max(height, expandedMinimum);
-      win.setMinimumSize(state.mini ? MINI_MIN_WIDTH : PANEL_WIDTH, minimum);
+      win.setMinimumSize(state.mini ? MINI_MIN_WIDTH : PANEL_MIN_WIDTH, minimum);
       if (target !== height) {
         if (state.mini) resizePanel(win, { ...bounds, ...miniPosition, height: target }, bounds);
         else win.setSize(width, target);
@@ -277,7 +352,7 @@ function createPanelLayout({ wayland, getWindow, getControls, isQuitting, onChan
     state.mini = layout.mini === true;
     normalPanel = state.mini ? (valid(layout.normalPanel) ? layout.normalPanel : beforeQuickSettings(win)) : undefined;
     restoreWidgetPosition(layout.miniPosition);
-    win.setMinimumSize(state.mini ? MINI_MIN_WIDTH : PANEL_WIDTH, compactHeight());
+    win.setMinimumSize(state.mini ? MINI_MIN_WIDTH : PANEL_MIN_WIDTH, compactHeight());
     resizePanel(win, { ...layout.bounds, height: restoredHeight(layout.bounds) });
     onChange();
     return true;
@@ -288,4 +363,4 @@ function createPanelLayout({ wayland, getWindow, getControls, isQuitting, onChan
     savedLayout, restoreLayout };
 }
 
-module.exports = { createPanelLayout };
+module.exports = { createPanelLayout, bindPanelResize };

@@ -173,9 +173,10 @@ function createShortcuts(environment, parts) {
       focus: invoke('type-question'), listen: invoke('listen'), new: invoke('new'),
       replayAnswer: invoke('replay-answer'), sessionToggle: invoke('toggle-session'),
       visibility: parts.windows.toggleWindow, hideWindows: parts.windows.toggleAllWindows,
+      notepad: () => parts.windows.detached.toggleNotepad(),
       transcribeMode: () => parts.actions.action('preferences', { transcribeMode: !settingsState.preferences.transcribeMode }),
       scrollDown: send('scroll', 240), scrollUp: send('scroll', -240),
-      ...movementHandlers((dx, dy) => parts.windows.move(dx, dy)),
+      ...(!environment.nativeWayland && movementHandlers((dx, dy) => parts.windows.move(dx, dy))),
     };
     const commands = {
       assist: 'assist', screenshot: 'screen', screenTranscript: 'screen-transcript',

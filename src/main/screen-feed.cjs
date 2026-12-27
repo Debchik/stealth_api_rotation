@@ -70,7 +70,10 @@ function desktopFeed({ desktopCapturer, nativeImage }, displays, windows, receiv
         }
         let image = source?.thumbnail;
         if (image && !image.isEmpty()) {
-          if (!windowOnly) image = maskWindows(image, display, [windows.win, windows.dashboard, windows.about], nativeImage);
+          if (!windowOnly) {
+            const tabs = Array.from(windows.detachedTabs?.values() || [], tab => tab.window);
+            image = maskWindows(image, display, [windows.win, windows.dashboard, windows.about, ...tabs], nativeImage);
+          }
           if (display.target?.kind === 'region') image = cropRegion(image, display.target);
           receive({ display: display.id, at, image });
           continue;
