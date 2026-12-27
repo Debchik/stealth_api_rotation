@@ -162,6 +162,8 @@ function chatData(chat, image, ui, withDocuments = false) {
 
 function portableChats(source, image, ui) {
   const chats = list(source, 10000).map(chat => chatData(chat, image, ui));
+  // Canvas sync IDs belong to one chat and must not be imported into a new one.
+  for (const chat of chats) for (const file of chat.noteFiles) delete file.canvasId;
   // Only positions within this export can link chats. Local IDs never cross profiles.
   const positions = ui && new Map(source.map(({ id }, index) => [id, index]));
   for (const [index, { branch }] of source.entries()) {

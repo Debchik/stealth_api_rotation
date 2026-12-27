@@ -23,7 +23,7 @@ async function endpoint(t) {
   return { file, auth: { url, token, key: secret() } };
 }
 
-async function device(t) {
+async function device(t, fileSystem) {
   const dataDir = await testDirectory(t, 'sync-device');
   const reviews = [], decisions = [];
   class Review extends EventEmitter {
@@ -37,7 +37,7 @@ async function device(t) {
     isDestroyed() { return false; }
     destroy() { this.emit('closed'); }
   }
-  const app = scenario({ dataDir, BrowserWindow: Review });
+  const app = scenario({ dataDir, fileSystem, BrowserWindow: Review });
   const { sync, sessions } = app.application;
   await sync.loadSync();
   t.after(() => sync.stopSync());
@@ -278,4 +278,57 @@ test('opt-in sync transfers images, settings, material text and workspaces, pres
   assert.equal(b.find(chat.id).messages[0].images[0].path, copy.messages[0].images[0].path);
   assert.deepEqual(await fs.readFile(copy.messages[0].images[0].path), png);
   assert.equal(b.sessions.state.sessions.filter(row => row.syncLocalOnly).length, 0);
+});
+
+test('renaming a canvas on a text-only device preserves its screenshot on the server and original device', async t => {
+  const { auth, file } = await endpoint(t);
+  const a = await device(t, fs), b = await device(t);
+  const chat = a.chat();
+  const id = 'a273f9fa-37e8-4690-831a-dd00fded57ba';
+  const picture = path.join(a.dataDir, 'images', id + '.png');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  await fs.mkdir(path.dirname(picture), { recursive: true });
+  await fs.writeFile(picture, png);
+  chat.noteFiles = [{ name: 'Sketch', format: 'canvas', shapes: [{ tool: 'image', image: id, points: [0, 0, 10, 10] }] }];
+  await a.action('new');
+  assert.notEqual(a.chat().id, chat.id);
+  const storedImages = async () => Object.values(unseal(await fs.readFile(file), auth.key).images);
+  await a.configure('enable', { ...auth, scopes: { attachments: true } });
+  assert.deepEqual(await storedImages(), [png.toString('base64')]);
+  await b.configure('enable', auth);
+  const sketch = b.find(chat.id).noteFiles[0];
+  assert.deepEqual(sketch.shapes, []);
+  sketch.name = 'Renamed';
+  assert.ok(await b.configure('now'));
+  assert.ok(await a.configure('now'));
+
+  const restored = a.find(chat.id).noteFiles[0];
+  assert.equal(restored.name, 'Renamed');
+  assert.deepEqual(await storedImages(), [png.toString('base64')]);
+  assert.equal(restored.shapes[0].image, id);
+  assert.deepEqual(await fs.readFile(picture), png);
+  assert.ok(!a.sessions.state.sessions.some(item => item.syncLocalOnly));
+
+  // Two drawings can have the same title. A different drawing must never
+  // inherit the screenshot when an earlier tab is closed.
+  const notes = b.find(chat.id).noteFiles;
+  notes.unshift({ name: 'Renamed', format: 'canvas', canvasId: '70b10500-fb69-4fd8-86fd-1ad1d8ce3008', shapes: [] });
+  await b.configure('now');
+  await a.configure('now');
+  const [empty, moved] = a.find(chat.id).noteFiles;
+  assert.deepEqual(empty.shapes, []);
+  assert.equal(moved.shapes[0].image, id);
+  notes.shift();
+  await b.configure('now');
+  await a.configure('now');
+  assert.equal(a.find(chat.id).noteFiles[0].shapes[0].image, id);
+
+  // A replacement from an older client can still omit the background layer.
+  notes.splice(0, 1, { name: 'Other', format: 'txt', text: 'Replacement' });
+  await b.configure('now');
+  await a.configure('now');
+  assert.equal(a.find(chat.id).noteFiles[0].name, 'Other');
+  const backup = a.sessions.state.sessions.find(item => item.syncLocalOnly);
+  assert.equal(backup?.noteFiles[0].shapes[0].image, id);
+  assert.deepEqual(await fs.readFile(picture), png);
 });

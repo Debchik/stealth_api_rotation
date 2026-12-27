@@ -65,12 +65,12 @@ function mediaStore(directory, local, images = {}) {
       row.answerVersions?.forEach((version, i) => preserve(version, prior.answerVersions?.[i]));
     }
     for (const list of ['messages', 'transcriptReplies']) chat[list].forEach((row, i) => preserve(row, old[list][i]));
-    chat.noteFiles.forEach((note, i) => {
-      const prior = old.noteFiles[i];
-      if (note.format === 'canvas' && prior?.format === 'canvas' && note.name === prior.name) {
-        note.shapes.unshift(...prior.shapes.filter(shape => shape.tool === 'image'));
-      }
-    });
+    const canvases = new Map(old.noteFiles.filter(note => note.format === 'canvas').map(note => [note.canvasId, note]));
+    for (const note of chat.noteFiles) {
+      if (note.format !== 'canvas') continue;
+      const prior = canvases.get(note.canvasId);
+      if (prior) note.shapes.unshift(...prior.shapes.filter(shape => shape.tool === 'image'));
+    }
     return chat;
   }
   function pack(merged, records) {

@@ -1,8 +1,10 @@
 const { execFile } = require('node:child_process');
-const { noteFile, exportName, exportNote } = require('../../conversation/note-files.cjs');
+const { randomUUID } = require('node:crypto');
+const { noteFile, identifyCanvases, exportName, exportNote } = require('../../conversation/note-files.cjs');
 
 function bindNotepad(window, parts, initialIndex, dialog, hide) {
   const session = parts.sessions.active();
+  if (session.noteFiles) identifyCanvases(session.noteFiles);
   const web = window.webContents;
   const current = () => !window.isDestroyed() && !parts.lifecycle.state.quitting && session === parts.sessions.active();
   const allowed = event => current() && event.senderFrame === web.mainFrame;
@@ -58,6 +60,10 @@ function bindNotepad(window, parts, initialIndex, dialog, hide) {
     } else {
       const file = noteFile(value, { mapImage: images.lookup });
       if (!file || index > size) return false;
+      if (file.format === 'canvas') {
+        // The renderer edits the drawing, never its sync identity.
+        file.canvasId = files[index]?.canvasId ?? randomUUID();
+      }
       files[index] = file;
     }
     if (files.length) {

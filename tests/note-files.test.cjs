@@ -26,7 +26,9 @@ test('canvas labels are searchable, shapes survive a restart and SVG is cropped 
   const dataDir = await testDirectory(t, 'note-canvas');
   const app = scenario({ dataDir });
   assert.ok(await editor(app).edit(0, { ...sketch, text: 'forged', html: '<img>' }));
-  assert.deepEqual(app.chat().noteFiles[0], sketch);
+  const { canvasId } = app.chat().noteFiles[0];
+  assert.ok(canvasId);
+  assert.deepEqual(app.chat().noteFiles[0], { ...sketch, canvasId });
   const id = app.chat().id;
   assert.equal((await app.action('search-history', 'Проект'))[0], id);
   assert.doesNotMatch(JSON.stringify(app.snapshot()), /Проект <script>|forged/);
@@ -34,7 +36,13 @@ test('canvas labels are searchable, shapes survive a restart and SVG is cropped 
   const next = scenario({ dataDir });
   await next.run('restoreHistory({})');
   const [file] = next.run('sessions.find(s => s.noteFiles).noteFiles');
-  assert.deepEqual(file, sketch);
+  assert.deepEqual(file, { ...sketch, canvasId });
+  const doc = editor(next);
+  assert.ok(await doc.edit(0, { ...sketch, name: 'New title', canvasId: 'legacy-7' }));
+  assert.equal(next.chat().noteFiles[0].canvasId, canvasId);
+  assert.ok(await doc.edit(0, null));
+  assert.ok(await doc.edit(0, sketch));
+  assert.notEqual(next.chat().noteFiles[0].canvasId, canvasId);
   assert.equal(exportName(file), 'Схема.svg');
   const svg = exportNote(file);
   assert.match(svg, /Проект &lt;script&gt; &amp; 🚀/);
@@ -160,9 +168,10 @@ test('pasted pictures are scoped to one chat, stay out of sync and survive a res
   assert.equal(await doc.edit(0, file), true);
   assert.equal(app.application.sessions.sessionImages(app.chat()).length, 0);
   const id = app.chat().id;
-  assert.deepEqual(localHistory([app.chat()]).get(id).noteFiles[0], sketch);
+  const { canvasId } = app.chat().noteFiles[0];
+  assert.deepEqual(localHistory([app.chat()]).get(id).noteFiles[0], { ...sketch, canvasId });
   assert.ok(!JSON.stringify(app.snapshot()).includes(image));
-  assert.deepEqual((await app.historyStore.load()).sessions[0].noteFiles, [file]);
+  assert.deepEqual((await app.historyStore.load()).sessions[0].noteFiles, [{ ...file, canvasId }]);
   await app.historyStore.close();
   const next = scenario({ dataDir, fileSystem: fs });
   await next.run('restoreHistory({})');

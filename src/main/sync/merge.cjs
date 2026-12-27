@@ -1,7 +1,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { chatData, builtinIds, check } = require('../transfer-format.cjs');
 const { translator } = require('../../shared/i18n.js');
-const { canvasImageIds } = require('../../conversation/note-files.cjs');
+const { canvasImageIds, identifyCanvases } = require('../../conversation/note-files.cjs');
 
 const ui = translator('en');
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -22,7 +22,11 @@ function portable(chat, local, image) {
   };
   if (!image && Array.isArray(chat.noteFiles)) clean.noteFiles = chat.noteFiles.map(file => file.format !== 'canvas' ? file :
     { ...file, shapes: file.shapes.filter(shape => shape.tool !== 'image') });
-  return chatData(clean, image || (() => check(false)), local ? ui : undefined, !!image);
+  const data = chatData(clean, image || (() => check(false)), local ? ui : undefined, !!image);
+  identifyCanvases(data.noteFiles);
+  const ids = data.noteFiles.filter(file => file.format === 'canvas').map(file => file.canvasId);
+  check(new Set(ids).size === ids.length);
+  return data;
 }
 
 function localHistory(sessions, image) {
@@ -115,14 +119,18 @@ function applyChanges(parts, { changes, preserve }, withMedia = false) {
   for (const chat of previous) {
     if (!changes.has(chat.id)) continue;
     check(!chat.incognito && !chat.syncLocalOnly && chat !== parts.sessions.active());
+    // Older clients may omit a background when replacing a chat. Keep its
+    // source file referenced locally, without undoing an explicit chat deletion.
+    const incoming = changes.get(chat.id);
+    const retained = new Set(canvasImageIds(incoming?.noteFiles));
+    const losesCanvas = (!withMedia || incoming) && canvasImageIds(chat.noteFiles).some(id => !retained.has(id));
     // Keep device-only data and live provider bindings in a local copy. Never
     // splice remote messages into the transcript of an existing CLI thread.
     if (preserve.has(chat.id) || chat.draft || chat.attachments?.length || chat.teleprompter || chat.codexProject || chat.branch ||
         chat.providerState || chat.threadId || chat.codexTarget || chat.claudeTarget || chat.antigravityTarget ||
         chat.pendingAudio || keep.has(chat.id) || chat.materialProfileId !== 'global' ||
         (chat.modeId && !builtinIds.has(chat.modeId)) ||
-        (!withMedia && (canvasImageIds(chat.noteFiles).length ||
-          chat.messages.some(row => row.images?.length || row.image || row.sentDocuments?.length)))) {
+        losesCanvas || (!withMedia && chat.messages.some(row => row.images?.length || row.image || row.sentDocuments?.length))) {
       copies.set(chat.id, randomUUID());
     }
   }

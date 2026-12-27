@@ -6,8 +6,12 @@ function noteFile(value, { mapImage } = {}) {
   if (!value || typeof value.name !== 'string' || value.name.length > 100) return;
   if (value.format === 'canvas') {
     const data = canvas.drawing(value.shapes, mapImage);
-    if (data) return { name: value.name, format: 'canvas', ...data };
-    return;
+    if (!data) return;
+    const file = { name: value.name, format: 'canvas', ...data };
+    if (canvas.imageKey(value.canvasId) || (typeof value.canvasId === 'string' && /^legacy-\d{1,6}$/.test(value.canvasId))) {
+      file.canvasId = value.canvasId;
+    }
+    return file;
   }
   if (!['txt', 'md', 'rtf'].includes(value.format) || typeof value.text !== 'string' || value.text.length > 20_000_000) return;
   const file = { name: value.name, format: value.format, text: value.text };
@@ -24,6 +28,14 @@ function noteFile(value, { mapImage } = {}) {
     }
   }
   return file;
+}
+
+// Older snapshots have no canvas IDs. Give both readers the same chat-local
+// keys before any files can move. New canvases always use fresh UUIDs.
+function identifyCanvases(files) {
+  for (const [index, file] of files.entries()) {
+    if (file.format === 'canvas') file.canvasId ??= 'legacy-' + index;
+  }
 }
 
 function exportName({ name, format }) {
@@ -101,4 +113,4 @@ function exportNote(file, images) {
     '}\\f0\\fs24\n' + paragraphs.join('\\par\n') + '}';
 }
 
-module.exports = { noteFile, canvasImageIds, exportName, exportNote };
+module.exports = { noteFile, identifyCanvases, canvasImageIds, exportName, exportNote };
