@@ -7,6 +7,19 @@ window.createNoteFormat = ({ $, current, save, changeFormat, focusEditor, transl
   size.whitelist = sizes;
   Quill.register(font, true);
   Quill.register(size, true);
+  const clipboardHTML = html => window.DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: ['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'span', 'div', 'p', 'br', 'ol', 'ul', 'li', 'pre', 'code', 'h1', 'h2', 'h3'],
+    ALLOWED_ATTR: ['style'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
+  });
+  // Quill also exports HTML on copy and cut. Apply the same formatting
+  // allowlist in both directions and leave the plain text untouched.
+  class NoteClipboard extends Quill.import('modules/clipboard') {
+    onCopy(range, isCut) {
+      const { html, text } = super.onCopy(range, isCut);
+      return { html: clipboardHTML(html), text };
+    }
+  }
+  Quill.register('modules/clipboard', NoteClipboard, true);
   for (const name of fonts) $('font').add(new window.Option(name, name));
   for (const value of sizes) $('size').add(new window.Option(parseInt(value, 10), value));
 
@@ -57,12 +70,8 @@ window.createNoteFormat = ({ $, current, save, changeFormat, focusEditor, transl
       if (!html) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const safe = window.DOMPurify.sanitize(html, {
-        ALLOWED_TAGS: ['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'span', 'div', 'p', 'br', 'ol', 'ul', 'li', 'pre', 'code', 'h1', 'h2', 'h3'],
-        ALLOWED_ATTR: ['style'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
-      });
       const range = rich.getSelection(true);
-      rich.clipboard.onPaste(range, { html: safe, text: event.clipboardData.getData('text/plain') });
+      rich.clipboard.onPaste(range, { html: clipboardHTML(html), text: event.clipboardData.getData('text/plain') });
     }, true);
   }
 

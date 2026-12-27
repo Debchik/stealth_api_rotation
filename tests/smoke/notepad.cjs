@@ -203,6 +203,19 @@ async function smoke() {
   await editor("active.editor.setSelectionRange(0,12); document.querySelector('[data-style=bold]').click()");
   assert.equal(await editor('active.format'), 'rtf');
   assert.equal(await editor("active.rich.root.querySelector('strong')?.textContent"), 'План встречи');
+  // Exercise the real clipboard handler without writing to the system clipboard.
+  const copied = await editor(`(() => {
+    const rich = active.rich;
+    const original = rich.getSemanticHTML;
+    const data = new DataTransfer();
+    try {
+      rich.getSemanticHTML = () => '<strong data-private="discard">План встречи</strong><aside></aside>';
+      rich.setSelection(0, 12);
+      rich.root.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+      return [data.getData('text/plain'), data.getData('text/html')];
+    } finally { rich.getSemanticHTML = original; }
+  })()`);
+  assert.deepEqual(copied, ['План встречи', '<strong>План встречи</strong>']);
   await write("$('size')", '20pt', 'change');
   await write("$('font')", 'Georgia', 'change');
   await editor("$('color').click(); $('palette').children[6].click()");
