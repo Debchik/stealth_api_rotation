@@ -45,6 +45,29 @@ test('stream batches contain only the new text even with a long transcript, and 
   assert.equal(app.chat().messages.at(-1).streamId, undefined);
 });
 
+test('only intermediate chunks wait for a 50 ms batch, and completion publishes the full tail once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const app = scenario({ preserveTimers: true });
+  const packets = () => app.events.splice(0).filter(([channel]) => ['state', 'answer-delta'].includes(channel));
+  await app.send('Question');
+  app.codex.emit('delta', 'First');
+  t.mock.timers.tick(25);
+  assert.equal(packets()[0][1].session.messages.at(-1).text, 'First');
+  app.codex.emit('delta', ' and');
+  t.mock.timers.tick(25);
+  assert.deepEqual(packets(), []);
+  app.codex.emit('delta', ' second');
+  t.mock.timers.tick(25);
+  assert.deepEqual(packets().map(([channel, payload]) => [channel, payload.chunk]), [['answer-delta', ' and second']]);
+  app.codex.emit('delta', '!');
+  app.complete();
+  t.mock.timers.tick(25);
+  assert.deepEqual(packets().map(([channel, payload]) => [channel, payload.session.messages.at(-1).text]),
+    [['state', 'First and second!']]);
+  t.mock.timers.tick(50);
+  assert.deepEqual(packets(), []);
+});
+
 test('first meaningful text after a whitespace-only frame still requests a paint measurement', async () => {
   const app = scenario();
   await app.send({ text: 'Question' });
@@ -115,6 +138,72 @@ async function listening(mode = 'interview', options = {}) {
   }
   return { app, turn };
 }
+
+test('a complete remote question can get a text reply after 1.75 s of silence, but voice keeps the full pause', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  for (const speakAnswers of [false, true]) {
+    const app = scenario({ preserveTimers: true });
+    await app.action('mode', 'interview');
+    await app.action('widget-preferences', { autoReply: true, speakAnswers });
+    app.run('listening = true; sessionRunning = true');
+    app.audio.emit('speech', true, 'Computer');
+    app.audio.emit('speech', false, 'Computer'); // The helper already observed 900 ms of quiet.
+    t.mock.timers.tick(100);
+    app.audio.emit('transcript', { sessionId: app.chat().id, source: 'Computer', at: 1,
+      duration: 4, text: 'Как ускорить поиск в базе знаний без потери точности?' });
+    t.mock.timers.tick(749);
+    await settle();
+    assert.equal(app.calls.length, 0);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(app.calls.length, speakAnswers ? 0 : 1);
+    t.mock.timers.tick(250);
+    await settle();
+    assert.equal(app.calls.length, 1);
+    app.complete();
+  }
+});
+
+test('resuming a complete-sounding question cancels both deadlines and never shortens the next pause', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  const app = scenario({ preserveTimers: true, now: () => now });
+  const advance = async ms => {
+    now += ms;
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await app.action('mode', 'interview');
+  await app.action('widget-preferences', { autoReply: true });
+  app.run('listening = true; sessionRunning = true');
+  const speech = active => app.audio.emit('speech', active, 'Computer');
+  const transcript = (text, at) => app.audio.emit('transcript', {
+    sessionId: app.chat().id, source: 'Computer', duration: 2, at, text,
+  });
+  speech(true);
+  speech(false);
+  transcript('Как ускорить поиск?', 1);
+  await advance(200);
+  speech(true);
+  await advance(1500);
+  assert.equal(app.calls.length, 0);
+  transcript('Как сохранить точность?', 4);
+  speech(false);
+  await advance(1099);
+  assert.equal(app.calls.length, 0);
+  await advance(701);
+  assert.equal(app.calls.length, 1);
+  assert.match(app.calls[0].text, /Как ускорить поиск\?.*Как сохранить точность\?/s);
+  app.complete();
+  // One hesitation must not permanently slow down every later question.
+  speech(true);
+  transcript('Какие индексы нужны для поиска?', 12);
+  speech(false);
+  await advance(850);
+  assert.equal(app.calls.length, 2);
+  app.complete();
+});
 
 test('interview filters small talk and microphone remarks but includes that context on a spoken request', async () => {
   const { app, turn } = await listening();
@@ -201,4 +290,84 @@ test('one start and one completion bracket each visible stream including interru
     assert.equal(stream[2][1].status, status);
     assert.equal(stream[2][1].length, 10);
   }
+});
+
+test('when the remote speaker resumes mid-answer no later sentence or completion restarts voice', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const app = scenario({ preserveTimers: true });
+  const played = [];
+  app.audio.enqueueVoice = text => { played.push(text); app.audio.voiceActive = true; };
+  app.audio.stopVoice = () => { app.audio.voiceActive = false; };
+  await app.action('mode', 'interview');
+  await app.action('widget-preferences', { autoReply: true, speakAnswers: true });
+  app.run('listening = true; sessionRunning = true');
+  const remote = active => { app.audio.computerSpeaking = active; app.audio.emit('speech', active, 'Computer'); };
+  remote(true);
+  remote(false);
+  app.audio.emit('transcript', { sessionId:app.chat().id, source:'Computer', at:2, duration:3, text:'How do you speed up queries?' });
+  t.mock.timers.tick(1099);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.calls.length, 0);
+  t.mock.timers.tick(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.calls.length, 1);
+  app.codex.emit('delta', 'First sentence. Second');
+  assert.deepEqual(played, ['First sentence.']);
+  remote(true);
+  assert.equal(app.audio.voiceActive, false);
+  app.codex.emit('delta', ' sentence. Third');
+  remote(false);
+  app.complete({ text:' sentence.' });
+  assert.deepEqual(played, ['First sentence.']);
+  assert.equal(app.audio.voiceActive, false);
+});
+
+test('late final audio can use an elapsed text deadline only while the same silence continues', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  for (const mode of ['text', 'voice', 'Computer', 'Me', 'unfinished', 'condition', 'computerSpeaking', 'microphoneSpeaking']) {
+    const app = scenario({ preserveTimers: true });
+    await app.action('mode', 'interview');
+    await app.action('widget-preferences', { autoReply: true, speakAnswers: mode === 'voice' });
+    app.run('listening = true; sessionRunning = true');
+    app.audio.emit('speech', true, 'Computer');
+    app.audio.emit('speech', false, 'Computer');
+    app.audio.pending.set('last', true);
+    t.mock.timers.tick(900);
+    app.audio.emit('transcript', { sessionId: app.chat().id, source: 'Computer', at: 1, duration: 4,
+      text: mode === 'unfinished' ? 'What happens if' : mode === 'condition' ? 'Что будет, если?' : 'How do you speed up queries?' });
+    await settle();
+    assert.equal(app.calls.length, 0);
+    if (mode === 'Computer' || mode === 'Me') app.audio.emit('speech', true, mode);
+    if (mode.endsWith('Speaking')) app.audio[mode] = true;
+    app.audio.pending.clear();
+    app.audio.emit('pending');
+    await settle();
+    assert.equal(app.calls.length, Number(mode === 'text'), mode);
+    t.mock.timers.tick(300);
+    await settle();
+    assert.equal(app.calls.length, Number(['text','voice'].includes(mode)), mode);
+    if (app.calls.length) app.complete();
+  }
+});
+
+test('first visible words bypass debounce once, subsequent fragments still share a frame', async t => {
+  t.mock.timers.enable({ apis:['setTimeout'] });
+  const app = scenario({ preserveTimers:true });
+  await app.send('Question');
+  t.mock.timers.tick(100);
+  app.events.length = 0;
+  app.codex.emit('delta', 'First');
+  app.codex.emit('delta', ' sentence');
+  t.mock.timers.tick(1);
+  const states = app.events.filter(([key]) => key === 'state');
+  assert.equal(states.length, 1);
+  assert.equal(states[0][1].session.messages.at(-1).text, 'First sentence');
+  app.codex.emit('delta', ' and');
+  app.codex.emit('delta', ' more');
+  t.mock.timers.tick(49);
+  assert.equal(app.events.some(([key]) => key === 'answer-delta'), false);
+  t.mock.timers.tick(1);
+  assert.deepEqual(app.events.filter(([key]) => key === 'answer-delta').map(([,d]) => d.chunk), [' and more']);
+  app.complete();
 });

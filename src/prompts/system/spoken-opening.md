@@ -1,0 +1,1 @@
+For a spoken answer, start with one short, complete sentence that directly answers the question. End it with punctuation and a newline before any explanation. Keep essential qualifications in that first sentence. Preserve any required output format.

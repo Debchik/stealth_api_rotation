@@ -243,3 +243,87 @@ test('blocking API clients retry after releasing the request and do not replay t
   assert.ok(!JSON.stringify(next).includes(hint));
   assert.equal(next.history.length, 2);
 });
+
+test('auto lowers effort for a short definition and retains the chosen depth for a complex follow-up', async () => {
+  const app = scenario();
+  app.run("selectedEffort = 'high'");
+  await setPace(app, 'auto');
+  assert.equal((await app.send('Что такое Redis?')).effort, 'low');
+  app.complete({text:'Хранилище.'});
+  assert.equal((await app.send('Сравни Redis и PostgreSQL и объясни компромиссы')).effort, 'high');
+  app.complete({text:'Comparison.'});
+  assert.equal((await app.send('Design a distributed queue and analyze failure modes')).effort, 'high');
+  app.complete({text:'Done.'});
+  await setPace(app, 'off');
+  assert.equal((await app.send('What is Redis?')).effort, 'high');
+  app.complete({text:'Done.'});
+});
+
+test('Auto uses a compatible Mini for single definitions and keeps the selected model for other requests', async () => {
+  const app = withMenu();
+  const state = app.application.providers.state;
+  const primary = { ...state.models[0], model: 'gpt-5.4' };
+  const mini = { ...primary, model: 'gpt-5.4-mini' };
+  state.selectedModel = primary.model;
+  state.models = [primary, { ...mini, model: 'gpt-5-mini' }, mini];
+  await setPace(app, 'auto');
+  assert.ok((await app.openMenu()).some(row => row.label?.includes(mini.model)));
+  const first = await app.send('Что такое Redis?');
+  assert.equal(first.model, mini.model);
+  assert.equal(first.effort, 'low');
+  assert.equal(app.chat().messages.at(-1).model, mini.model);
+  assert.equal(state.selectedModel, primary.model);
+  app.complete({ text:'A storage engine.', thread:'one' });
+  for (const text of ['Сравни Redis и PostgreSQL', 'What is Redis and how does it handle failover?', 'Что такое Redis? Обоснуй подробно.']) {
+    assert.equal((await app.send(text)).model, primary.model);
+    app.complete({ text: 'Details.' });
+  }
+  await setPace(app, 'off');
+  assert.equal((await app.send('What is Redis?')).model, primary.model);
+  app.complete();
+});
+
+test('Mini routing respects provider, visibility, input, context window and service tier', async () => {
+  const { quickModel } = require('../src/main/provider-models.cjs');
+  const selection = { selectedModel: 'gpt-5', selectedServiceTier: 'fast' };
+  const mini = { model:'gpt-5-mini', serviceTiers:[{id:'fast'}] };
+  const choose = (model, selectedProvider = 'codex') => quickModel({ selectedProvider, models:[model] }, selection);
+  assert.equal(choose(mini), mini);
+  for (const change of [{hidden:true}, {disabled:true}, {inputModalities:['image']}, {serviceTiers:[]}, {model:'gpt-4-mini'}]) {
+    assert.equal(choose({ ...mini, ...change }), undefined);
+  }
+  assert.equal(choose(mini, 'openai'), undefined);
+  const app = withMenu();
+  const p = app.application.providers.state;
+  p.selectedModel = selection.selectedModel;
+  p.models = [{ ...p.models[0], model: p.selectedModel }, mini];
+  app.codex.contextBudget = ({ model }) => ({ window: model === mini.model ? 1024 : 32000 });
+  await setPace(app, 'auto');
+  assert.equal((await app.send('What is Redis?')).model, selection.selectedModel);
+  app.complete();
+});
+
+test('context retains named sources and revisions while removing identical copies', () => {
+  const { buildRequest } = require('../src/conversation/prompts.cjs');
+  const shared = { name:'Rules', text:'Limit is five.' };
+  const request = buildRequest({
+    mode:{ id:'custom', name:'Team', instructions:'Help', files:[shared] },
+    session:{ messages:[], transcript:[] }, text:'What is the limit?',
+    context:[{...shared}, {...shared, name:'Other'}, {...shared, text:'Limit is six.'}],
+  });
+  assert.equal(request.instructions.split('Limit is five.').length - 1, 2);
+  assert.match(request.instructions, /Limit is six\./);
+  assert.deepEqual(request.context.files, ['Rules', 'Other', 'Rules']);
+});
+
+test('Auto keeps the two best matches for a definition and all five for an in-depth question', async () => {
+  const app = scenario();
+  app.run("preferences.replyPace='auto'; preferences.knowledgeSearch=true; semanticIndex=null");
+  for (let i=0; i<5; i++) await app.application.materials.knowledgeBase.add('spec'+i+'.md',
+    'Redis is a service. Redis reference for scenario '+i+'.');
+  for (const [question,count] of [['What is Redis?',2],['What is Redis? Explain in detail.',5]]) {
+    await app.send(question);
+    assert.equal(app.chat().messages.at(-2).context.knowledgeSources.length, count);
+    app.complete({text:'Answer.'});
+  }
+});

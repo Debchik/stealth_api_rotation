@@ -1,7 +1,7 @@
 const SPEECH_OPENERS = new Set(['та', 'так', 'ну']);
 const FILLER_WORD = /^(?:[a-zа-яё]|[аоуэ]+|э+м+|[хг]?м+|u+[hm]+|h+m+|[ao]+h+)$/u;
 const QUESTION_END = /[?？][»”’"')\]*_]*$/u;
-const CONTINUATION_WORDS = new Set(['и', 'или', 'но', 'для', 'чтобы', 'без', 'на', 'в', 'с', 'если', 'and', 'or', 'but', 'because', 'with', 'the']);
+const CONTINUATION_WORDS = new Set(['и', 'или', 'но', 'для', 'чтобы', 'без', 'на', 'в', 'с', 'если', 'and', 'or', 'but', 'because', 'if', 'with', 'the']);
 const INCOMPLETE_REQUEST = /(?:^| )(?:(?:можешь|можете|можно) (?:реализовать|написать|сравнить|добавить)|(?:can|could|would) you (?:implement|write|compare|add))$/u;
 const COMBINE_NUMBERS = /(?:^| )(?:в сумме|сложи(?:те)?|вычти(?:те)?|умножь(?:те)?|раздели(?:те)?|add|subtract|multiply|divide)(?: |$)/u;
 const NUMBER_WORD = /^\p{Nd}+$/u;
@@ -25,6 +25,8 @@ function isSpeechFiller(text, voicedDuration) {
 function expectsContinuation(text, words = speechWords(text)) {
   const spoken = words.join(' ');
   if (INCOMPLETE_REQUEST.test(spoken)) return true;
+  // An inferred question mark must not cut off the condition itself.
+  if (/(?:^| )(?:what (?:happens )?if|что (?:(?:будет|произойд[её]т) )?если)$/u.test(spoken)) return true;
   // Recognizers may supply a question mark after the first number in a calculation.
   if (NUMBER_WORD.test(words.at(-1)) && COMBINE_NUMBERS.test(spoken) && words.filter(word => NUMBER_WORD.test(word)).length === 1) return true;
   return !QUESTION_END.test(text) && (/(?:[,，、—–…]|\.\.\.)$/u.test(text) || CONTINUATION_WORDS.has(words.at(-1)));

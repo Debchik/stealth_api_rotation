@@ -9,8 +9,9 @@ const { createAnswerFollowups } = require('./answer-followups.cjs');
 const { transcriptKey } = require('../conversation/transcript-window.cjs');
 const { checkNoteSpelling, wordContexts, replaceWords } = require('../conversation/notes-spelling.cjs');
 const { performance } = require('node:perf_hooks');
-const { briefEffort } = require('./provider-models.cjs');
-const { conversational, shouldReplyBriefly, SLOW_START_MS } = require('../conversation/reply-pace.cjs');
+const { briefEffort, normalizeEffort, quickModel } = require('./provider-models.cjs');
+const { conversational, shouldReplyBriefly, simpleDefinition, SLOW_START_MS } = require('../conversation/reply-pace.cjs');
+const { buildInstructions } = require('../conversation/prompts.cjs');
 const { dialog, BrowserWindow } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
@@ -24,13 +25,15 @@ const { answerSpeechText } = require('../shared/answer-voice.js');
 const { UiError, withNotice, errorNotice } = require('../shared/errors.cjs');
 const { retrieveKnowledge } = require('../knowledge/retrieval.cjs');
 const { fitContext } = require('../conversation/fit-context.cjs');
-const { estimateInputTokens, isContextOverflow } = require('../conversation/context-budget.cjs');
+const { estimateTokens, estimateInputTokens, isContextOverflow, tokenizerReady } = require('../conversation/context-budget.cjs');
 const { requestUsage } = require('../conversation/request-usage.cjs');
-const { modeActions } = require('../conversation/mode-actions.cjs');
+const { modeActions, quickReplyEvent } = require('../conversation/mode-actions.cjs');
 const { ACTIONS, QUICK_REPLY_PROMPTS } = require('../conversation/answer-actions.cjs');
 const { carryAnswerVersions, finishAnswer, selectedAnswer, selectedAnswerIndex, showAnswerSources } = require('../conversation/answer-versions.cjs');
 const { responseLanguage } = require('../conversation/mode-presets.cjs');
-const { prepareSessionRequest, retryForSession, needsScreen, selectSessionEntry } = require('../conversation/session-request.cjs');
+const { speechRequest, visualSpeechRequest, readSpeech } = require('../conversation/teleprompter.cjs');
+const { validateDecks } = require('./slide-images.cjs');
+const { prepareSessionRequest, retryForSession, needsScreen, selectSessionEntry, hasTypedMessage } = require('../conversation/session-request.cjs');
 
 function createAnswers(environment, parts) {
   const { dataDir, macOS } = environment;
@@ -43,7 +46,7 @@ function createAnswers(environment, parts) {
   const recordingState = parts.recording.state;
   const settingsState = parts.settings.state;
   const windowsState = parts.windows.state;
-  let activeAnswer, paintTarget, pendingKnowledge;
+  let activeAnswer, paintTarget, pendingKnowledge, speechGeneration;
   let requestingNotes = false;
   let nextPaintId = 0;
   const recentTurns = new WeakMap();
@@ -59,7 +62,7 @@ function createAnswers(environment, parts) {
   });
 
   const preview = createRequestPreview(parts);
-  const followups = createAnswerFollowups(parts, ask);
+  const followups = createAnswerFollowups(parts, ask, prepareLocal);
   const codexFiles = createCodexFiles(parts, { dialog, BrowserWindow });
   const contextAdvice = 'Shorten the message, untick some materials or choose a model with a larger context window.';
 
@@ -172,7 +175,46 @@ function createAnswers(environment, parts) {
     if (result?.threadId) updateThread(session, route, result.threadId);
   }
 
-  async function replySettings({ session, selection, model, prepared, text, preferences, briefOnce, mode, codeTask, fulfill }) {
+  function withHints(base, preferences, suggestions, brief, spoken) {
+    return [
+      base,
+      suggestions && prompt('system/suggestions', 'en', { language: localeResponseLanguage(preferences.uiLocale) }),
+      brief && prompt('system/brief-reply'),
+      spoken && prompt('system/spoken-opening'),
+    ].filter(Boolean).join('\n\n');
+  }
+
+  function prepareLocal(session) {
+    if (!session || !tokenizerReady() || linkedChatProvider(session) || providersState.selectedProvider !== 'codex' ||
+        !providersState.connected || lifecycleState.quitting) return;
+    const mode = parts.settings.currentMode();
+    const prefs = settingsState.preferences;
+    const context = mode.id === 'plain' ? [] : parts.materials.answerContext(session);
+    // Avoid joining a large library just to discard it after assembly.
+    const size = files => files.reduce((total, file) => total + file.text.length, 0);
+    if (size(context) + size(mode.files || []) > 24000) return;
+    const base = buildInstructions(mode, prefs, context);
+    const suggestions = prefs.autoSuggestions !== false && mode.id !== 'plain';
+    const spoken = canSpeakAnswers() && mode.id !== 'plain';
+    const instructions = withHints(base, prefs, suggestions, prefs.replyPace === 'always', spoken);
+    // Keep speculative CPU work bounded. Never fetch sources, take a
+    // screenshot, ask a provider or consume a transcript in this path.
+    if (instructions.length > 24000) return;
+    const threadId = !session.incognito && (session.providerState?.codex?.threadId || session.threadId);
+    const counts = new Map();
+    function count(text) {
+      if (threadId && providersState.codex.contextBudget({ threadId, instructions:text }).instructionsIncluded) return;
+      counts.set(text, estimateTokens(text));
+    }
+    count(instructions);
+    if (prefs.replyPace === 'auto' && instructions.length <= 8000) {
+      const brief = withHints(base, prefs, suggestions, true, spoken);
+      count(brief);
+    }
+    return counts;
+  }
+
+  async function replySettings({ session, selection, model, prepared, text, preferences, briefOnce, mode, codeTask, fulfill, mcp }) {
     const linked = linkedChatProvider(session);
     const smart = preferences.smart && !linked;
     const selected = selection.selectedEffort;
@@ -184,17 +226,18 @@ function createAnswers(environment, parts) {
       pace: briefOnce ? 'always' : preferences.replyPace, session, prepared, text,
       previous: recentTurns.get(session), now: Date.now() / 1000,
     });
-    const files = await codexFiles.access(session, prepared, mode);
+    const files = await codexFiles.access(session, prepared, mode, { requireReview: !!mcp });
     const suggestions = !codeTask && preferences.autoSuggestions !== false && wantsSuggestions(text || prepared.label) &&
       !linked && mode.id !== 'plain' && ['assist', 'auto-reply'].includes(prepared.kind);
-    const instructions = [
+    const base = [
       (linked !== 'codex' || session.codexModeSelected) && prepared.instructions,
       files.instructions,
-      suggestions && prompt('system/suggestions', 'en', { language: localeResponseLanguage(preferences.uiLocale) }),
-      brief && !linked && prompt('system/brief-reply'),
     ].filter(Boolean).join('\n\n');
+    const spoken = prepared.kind === 'auto-reply' && !linked && mode.id !== 'plain' &&
+      canSpeakAnswers() && wantsSuggestions(text || prepared.label);
+    const instructions = withHints(base, preferences, suggestions, brief && !linked, spoken);
     const effort = brief ? reduced : smart ? parts.providers.smartEffort(model, selected) : selected;
-    return { suggestions, available, brief, instructions, effort: effort || undefined, smart, fileOptions: files.options };
+    return { suggestions, available, brief, base, instructions, effort: effort || undefined, smart, fileOptions: files.options };
   }
 
   function startTiming() {
@@ -221,14 +264,18 @@ function createAnswers(environment, parts) {
     if (response === 1) return 'fork';
   }
 
-  function measureSpeech(timing, session, prepared, entry) {
+  function measureSpeech(timing, session, prepared, entry, transcriptAt) {
     const included = new Set(entry ? [entry] : prepared.transcriptKeys);
     if (!included.size) return;
     const last = session.transcript.findLast(line => included.has(transcriptKey(line)));
     if (!Number.isFinite(last?.speechEndedAt)) return;
     const lag = timing.wall - last.speechEndedAt * 1000;
     // Do not attribute a historical utterance or a clock adjustment to this response.
-    if (lag >= -(performance.now() - timing.start) && lag <= 120000) timing.speechLag = lag;
+    if (lag >= -(performance.now() - timing.start) && lag <= 120000) {
+      timing.speechLag = lag;
+      const transcript = transcriptAt - last.speechEndedAt * 1000;
+      if (transcript >= 0 && transcript <= lag) timing.transcriptMs = Math.round(transcript);
+    }
   }
 
   function elapsed(timing) {
@@ -238,6 +285,12 @@ function createAnswers(environment, parts) {
   function finishTiming({ timing, firstMs }) {
     const totalMs = elapsed(timing);
     const result = { totalMs, ...(firstMs !== undefined && { firstMs }) };
+    if (Number.isFinite(timing.preparationMs)) result.preparationMs = timing.preparationMs;
+    if (Number.isFinite(timing.transcriptMs)) result.transcriptMs = timing.transcriptMs;
+    if (timing.codex?.dispatched !== undefined) result.codex = { ...timing.codex };
+    if (result.codex && timing.profile) result.profile = timing.profile;
+    if (timing.wait) result.wait = timing.wait;
+    if (timing.voice) result.voice = timing.voice;
     if (paintTarget?.timing === timing && paintTarget.firstPaintMs !== undefined) result.firstPaintMs = paintTarget.firstPaintMs;
     if (timing.paused) result.reviewMs = Math.round(timing.paused);
     if (timing.speechLag !== undefined) {
@@ -286,6 +339,21 @@ function createAnswers(environment, parts) {
     return true;
   }
 
+  function checkConnection(session) {
+    const linkedProvider = linkedChatProvider(session);
+    const { selectedProvider, connected } = providersState;
+    if (linkedProvider && selectedProvider !== linkedProvider) {
+      throw new UiError('Select {provider} to continue this chat.', { provider: parts.providers.providerLabel(linkedProvider) });
+    }
+    if (!connected) throw new UiError('Connect to {provider} first.', { provider: parts.providers.providerLabel(selectedProvider) });
+    const home = parts.providers.connectedProfileHome();
+    const boundHome = parts.providers.pinnedProfileHome(selectedProvider, session);
+    if (linkedProvider && home && boundHome && home !== boundHome) {
+      throw new UiError('Reconnect to the {provider} profile for this chat.', { provider: parts.providers.providerLabel(linkedProvider) });
+    }
+    return { linkedProvider, home, boundHome };
+  }
+
   async function ask(input = {}, transcribedImages = [], options = {}) {
     const timing = options.timing || startTiming();
     const { automatic = false, keepView = false, autoReply, retryTarget, fulfill = false, transcriptOnly = false } = options;
@@ -301,19 +369,12 @@ function createAnswers(environment, parts) {
     // Older histories can still contain explicit retries of notes sent as chat turns.
     const notesOnly = kind === 'notes' && !retry;
     const chatTurn = !transcriptOnly && !notesOnly;
-    const linkedProvider=linkedChatProvider(s);
-    if(linkedProvider && providersState.selectedProvider!==linkedProvider) throw new UiError('Select {provider} to continue this chat.', {provider:parts.providers.providerLabel(linkedProvider)});
-    if(!providersState.connected) throw new UiError('Connect to {provider} first.', {provider:parts.providers.providerLabel(providersState.selectedProvider)});
+    const { linkedProvider, home, boundHome } = checkConnection(s);
     const direct = isDirectProvider(providersState.selectedProvider);
     const antigravity = providersState.selectedProvider === 'antigravity';
     const selection=parts.providers.answerSettings(s);
     const model = selectedModel(selection, s);
     const acceptsImages = supportsImages(model);
-    const home = parts.providers.connectedProfileHome();
-    const boundHome = parts.providers.pinnedProfileHome(providersState.selectedProvider, s);
-    if (linkedProvider && home && boundHome && home !== boundHome) {
-      throw new UiError('Reconnect to the {provider} profile for this chat.', { provider: parts.providers.providerLabel(linkedProvider) });
-    }
     if(answersState.busy || answersState.requesting || attachmentsState.capturing) throw new Error('Stop the current answer before sending. If a capture is in progress, wait for it to finish.');
     recordingState.audio.stopVoice?.();
     requestingNotes = notesOnly;
@@ -325,6 +386,10 @@ function createAnswers(environment, parts) {
       const manual = !retry && !automatic && chatTurn && !autoReply && kind === 'assist' && !request.screenText && !request.fromAnswer;
       const personal = manual && mode.id !== 'plain' && !s.incognito;
       const learn = personal ? parts.materials.prepareMemory(s, request.text) : undefined;
+      const webhookEvent = !retry && kind === 'quick-reply' ? quickReplyEvent(mode, settingsState.preferences, request)
+        : !retry && kind === 'recap' ? 'summary.created' : undefined;
+      const saveMeeting = notesOnly || webhookEvent === 'action_items.created'
+        ? parts.materials.prepareMeetingSave(s, !notesOnly) : undefined;
       const requestPreferences = (direct || antigravity || linkedProvider) && settingsState.preferences.smart ? copyRecord(settingsState.preferences, { smart: false }) : settingsState.preferences;
       let transcriptEntry;
       let transcriptGroup, moment;
@@ -333,12 +398,12 @@ function createAnswers(environment, parts) {
         // ASR may insert an older utterance while flushing. Resolve the selection before waiting.
         ({ transcriptEntry, transcriptGroup } = selectSessionEntry(s, request));
         if(kind !== 'auto-reply' && (recordingState.listening || parts.recording.pendingAudio())) {presentationState.status=['Finishing the transcript…'];parts.presentation.update();await recordingState.audio.flush();}
-        if (!request.fromAnswer && acceptsImages && !parts.attachments.imagesForRequest(request, s).length) {
+        if (!options.detached && !request.fromAnswer && acceptsImages && !parts.attachments.imagesForRequest(request, s).length) {
           moment = await parts.screenContext.choose({ session:s, request, kind, transcriptEntry,
             autoReplyEnd:autoReply?.end, submittedAt:timing.wall / 1000 });
         }
         const includeCurrent = settingsState.preferences.screenUse && !parts.screenContext.enabled();
-        if (needsScreen(kind, request, s, includeCurrent, acceptsImages)) {
+        if (!options.detached && needsScreen(kind, request, s, includeCurrent, acceptsImages)) {
           await parts.attachments.captureScreen(true);
         }
       }
@@ -346,11 +411,11 @@ function createAnswers(environment, parts) {
         restoredImage = await parts.attachments.restoreMessageImage(inlineImage, s);
         retry.images = [restoredImage];
       }
-      const documents = manual && s.attachments?.some(file => file.kind === 'document')
+      const documents = !options.detached && manual && s.attachments?.some(file => file.kind === 'document')
         ? await parts.attachments.reviewDocuments(s) : undefined;
       if (documents === false) return false;
       const preparation = {
-        session: { ...s, transcript:s.transcript.slice(), attachments:documents?.attachments || s.attachments?.slice() },
+        session: { ...s, transcript:s.transcript.slice(), attachments:options.detached ? [] : documents?.attachments || s.attachments?.slice() },
         request, kind, mode, modeDefaultName: parts.settings.modeDefaultName(mode), preferences: requestPreferences,
         context: mode.id === 'plain' ? [] : parts.materials.answerContext(s), linkedProvider, retry,
         transcriptEntry, transcriptGroup, quickReplies: attachmentsState.quickReplyAttachments, transcribedImages, autoReplyEnd: autoReply?.end,
@@ -362,11 +427,11 @@ function createAnswers(environment, parts) {
         delete s.providerState?.[providersState.selectedProvider];
         if (providersState.selectedProvider === 'codex') s.threadId = null;
       }
-      const { suggestions, available, brief, instructions, effort, smart, fileOptions } = await replySettings({
+      const { suggestions, available, brief, base, instructions, effort, smart, fileOptions } = await replySettings({
         session: s, selection, model, prepared, text: request.text, preferences: requestPreferences,
-        briefOnce: options.briefOnce, mode, codeTask: options.codeTask, fulfill,
+        briefOnce: options.briefOnce, mode, codeTask: options.codeTask, fulfill, mcp: options.mcp,
       });
-      const windowText = personal ? await parts.screenContext.readWindow({ session:s, kind, request }) : undefined;
+      const windowText = personal && !options.detached ? await parts.screenContext.readWindow({ session:s, kind, request }) : undefined;
       const review = requestPreferences.previewRequests || !!windowText || !!documents?.updated;
       const refine = access.refinement && !automatic && !brief && !review
         ? async (text, instructions, signal) => {
@@ -384,41 +449,86 @@ function createAnswers(environment, parts) {
           } finally { presentationState.status = null; parts.presentation.update(); }
         }
         : undefined;
+      // Only a question typed by the user can explicitly select a vault note.
+      access.noteLinks = (manual || !!retry) && hasTypedMessage(prepared);
       // Live replies use the keyword index without waiting for embeddings or a second model call.
       const matches = access.authorized()
         ? await retrieveKnowledge(parts.materials.knowledgeBase, autoReply || brief ? null : materialsState.semanticIndex,
           prepared.knowledgeQuery, refine, access.profileId, access)
         : [];
-      const excerpts = access.authorized() ? matches : [];
+      const simple = !retry && !linkedProvider && !options.codeTask && !options.mcp && !fulfill && !smart &&
+        !moment && !windowText && !prepared.images.length && !prepared.context.attachedDocuments?.length &&
+        !prepared.context.screenTranscription && !prepared.context.files?.length &&
+        !fileOptions?.projectFolders?.length && requestPreferences.replyPace === 'auto' && brief &&
+        ((kind === 'assist' && !prepared.context.transcriptCount && !request.fromAnswer && !prepared.transcriptEntry) ||
+          (kind === 'auto-reply' && autoReply?.entryCount === 1 && prepared.transcriptLabel?.lines?.length === 1)) &&
+        simpleDefinition(prepared.knowledgeQuery || '');
+      // Only shorten ordinary ranked results for standalone definitions. An
+      // explicit note link or a comparison retains its complete evidence.
+      const excerpts = !access.authorized() ? [] : simple ? matches.slice(0, 2) : matches;
       const requestSession = chatTurn ? s : { messages: [], incognito: s.incognito };
       // Capture the transient input once, outside reusable prompts and history.
       if (moment && !parts.screenContext.current(moment)) return false;
       if (windowText && !parts.screenContext.windowCurrent(windowText)) return false;
       const extra = { text:windowText?.prompt || '', images:[] };
+      if (saveMeeting) extra.text += '\n\n' + prompt('system/obsidian-tasks');
+      let mcp;
+      if (options.mcp) {
+        if (s.incognito || parts.live.liveStatus() || typeof request.text !== 'string') return false;
+        presentationState.status = ['Using MCP…'];
+        mcp = await parts.mcp.execute({
+          session: s, selection: options.mcp, question: request.text,
+          model: selection.selectedModel || s.codexTarget?.model, preview,
+        });
+        presentationState.status = null;
+        if (!mcp || !mcp.current()) return false;
+        extra.text += mcp.text;
+      }
       const previewImages = moment ? parts.screenContext.attach(moment, extra, review) : prepared.images;
       const projectFolders = fileOptions?.projectFolders;
       const provider = providersState.selectedProvider;
       const previousLimit = smallerWindows.get(s);
+      const instructionTokens = autoReply?.preflight?.get(instructions);
+      const budgetFor = (routed, model) => ({
+        ...providersState.codex.contextBudget({ ...routed, projectFolders, instructions, model }),
+        instructionTokens,
+      });
       const fit = fitContext({
         session:requestSession, provider, prepared, instructions, extra,
         routeOptions:{ acceptsImages, excerpts, codePrompt:codeLanguagePrompt(s.codeLanguage) },
         limit:previousLimit?.provider === provider && previousLimit.model === selection.selectedModel ? previousLimit.limit : undefined,
-        budgetFor:routed => providersState.codex.contextBudget({ ...routed, projectFolders, instructions, model:selection.selectedModel || s.codexTarget?.model }),
+        budgetFor:routed => budgetFor(routed, selection.selectedModel || s.codexTarget?.model),
         refitSpeech:retry ? undefined : leadInTokens => prepareSessionRequest({ ...preparation, leadInTokens }),
       });
       const { routed, context:requestContext, estimate } = fit;
+      let answerModel = selection.selectedModel;
+      let answerEffort = effort;
+      const quick = simple && !estimate.exceeds && fit.replayTokens === undefined &&
+        !routed.images.length && !routed.history?.length && quickModel(providersState, selection);
+      if (quick) {
+        const budget = budgetFor(routed, quick.model);
+        const observed = previousLimit?.provider === provider && previousLimit.model === quick.model;
+        const window = Math.min(budget.window || 8192, observed ? previousLimit.limit : Infinity);
+        if (estimate.inputTokens + Math.max(1024, estimate.reserve) <= window) {
+          answerModel = quick.model;
+          answerEffort = quick.supportedReasoningEfforts?.length
+            ? briefEffort(quick.supportedReasoningEfforts, normalizeEffort(quick, effort)) : undefined;
+        }
+      }
       prepared = fit.prepared;
       if (notesOnly) routed.ephemeral = true;
       if (projectFolders?.length) requestContext.projectFolders = projectFolders;
       else delete requestContext.projectFolders;
       if (estimate.exceeds) await waitForUser(timing, warnAboutContext(estimate, automatic));
       const hasSources = !!requestContext.knowledgeSources?.length;
-      const staleSources = () => (hasSources && (!access.authorized() || access.current?.() === false)) ||
+      const staleSources = () => (mcp && !mcp.current()) || (hasSources && (!access.authorized() || access.current?.() === false)) ||
         (windowText && !parts.screenContext.windowCurrent(windowText));
       if (staleSources()) return false;
-      if (!retry && chatTurn && !['recap', 'email'].includes(kind)) measureSpeech(timing, s, prepared, autoReply?.end);
-      const outgoing = { ...routed, ...fileOptions, model: selection.selectedModel || undefined,
-        serviceTier: selection.selectedServiceTier, effort, smart, instructions };
+      if (!retry && chatTurn && !['recap', 'email'].includes(kind)) {
+        measureSpeech(timing, s, prepared, autoReply?.end, autoReply?.turn?.transcriptAt);
+      }
+      const outgoing = { ...routed, ...fileOptions, model: answerModel || undefined,
+        serviceTier: selection.selectedServiceTier, effort: answerEffort, smart, instructions };
       if (provider === 'anthropic' && !estimate.assumed && !estimate.exceeds) {
         outgoing.maxTokens = Math.min(4096, estimate.window - estimate.inputTokens);
       }
@@ -440,7 +550,7 @@ function createAnswers(environment, parts) {
       }
       const answerEntry = prepared.transcriptEntry ?? autoReply?.end ?? s.messages[retryIndex]?.transcriptEntry;
       const answer = { role: 'assistant', text: '', state: 'working', kind, provider: providersState.selectedProvider,
-        model: selection.selectedModel || undefined, ...(answerEntry ? { transcriptEntry: answerEntry } : {}) };
+        model: answerModel || undefined, ...(answerEntry ? { transcriptEntry: answerEntry } : {}) };
       if (autoReply?.question) {
         answer.detectedQuestion = autoReply.question;
         answer.questionConfidence = autoReply.confidence;
@@ -485,8 +595,13 @@ function createAnswers(environment, parts) {
             if (restoredImage) question.images = prepared.images;
           }
         } else {
+          // Store only the text actually submitted, never a document path or the
+          // complete prompt (which can include unrelated context and permissions).
+          const sentDocuments = !s.incognito && parts.sync?.includeAttachments?.() && prepared.documentIds?.length
+            ? preparation.session.attachments.filter(file => prepared.documentIds.includes(file.id))
+              .map(({ name, text }) => ({ name, text })) : [];
           messages.push({role:'user',text:prepared.label,labelKey:prepared.labelKey,transcriptLabel:prepared.transcriptLabel,
-            images:prepared.images,context:moment ? { ...requestContext, screen:true } : requestContext,
+            ...(sentDocuments.length && { sentDocuments }), images:prepared.images,context:moment ? { ...requestContext, screen:true } : requestContext,
             prompt:prepared.prompt,knowledgeQuery:prepared.knowledgeQuery}, answer);
         }
         // A one-off clarification must not replace the input used by ordinary retries.
@@ -496,23 +611,47 @@ function createAnswers(environment, parts) {
       const index = retryIndex >= 0 ? retryIndex : messages.length - 1;
       paintTarget = undefined;
       target = activeAnswer = { messages, index, chatTurn, codeTask: options.codeTask, suggestions, brief, timing, learn, started: performance.now(),
-        session:s, provider, model:selection.selectedModel, estimate, hadThread:!!routed.threadId,
+        session:s, provider, model:answerModel, estimate, hadThread:!!routed.threadId,
         replayed:!!routed.history?.length || fit.replayTokens !== undefined || prepared.historyEnd > 0,
+        webhookEvent, saveMeeting,
         notesRequest: kind === 'notes' ? prepared : undefined,
-        canRestart: !options.codeTask && available && !brief && chatTurn && conversational(kind) };
+        canRestart: !options.codeTask && !mcp && available && !brief && chatTurn && conversational(kind) };
       target.completeStream = parts.presentation.startStream(answer, index, chatTurn ? 'messages' : 'transcriptReplies');
       if (canSpeakAnswers() && !['notes', 'recap', 'email'].includes(kind)) {
         target.voice = createSentenceStream(text => {
           const audio = recordingState.audio;
           if (!canSpeakAnswers() || audio.computerSpeaking || audio.microphoneSpeaking) return;
-          if (audio.enqueueVoice) audio.enqueueVoice(text, settingsState.preferences.voiceOutput, responseLanguage(settingsState.preferences));
-          else speakAnswer(text);
-        }, settingsState.preferences.speakFirstTwo ? 2 : Infinity);
+          if (!audio.enqueueVoice) return speakAnswer(text);
+          const first = !timing.voice;
+          timing.voice ??= { queued: elapsed(timing) };
+          if (answer.responseTiming) answer.responseTiming.voice = timing.voice;
+          audio.enqueueVoice(text, settingsState.preferences.voiceOutput, responseLanguage(settingsState.preferences), first ? () => {
+            timing.voice.started = elapsed(timing);
+            if (answer.responseTiming && s === parts.sessions.active()) {
+              parts.presentation.update();
+              if (!s.incognito) parts.persistence.save();
+            }
+          } : undefined);
+        }, settingsState.preferences.speakFirstTwo ? 2 : Infinity, kind === 'auto-reply');
       }
       parts.presentation.update();
       if (!s.incognito && !notesOnly) void parts.persistence.flush();
       try {
-        const result = await providersState.codex.ask(outgoing);
+        timing.preparationMs = elapsed(timing);
+        if (provider === 'codex') timing.profile = {
+          mode: mode.id, inputTokens: estimate.inputTokens, effort: answerEffort, smart: !!smart,
+          brief, sources: requestContext.knowledgeSources?.length || 0, mcp: !!mcp, project: !!projectFolders?.length,
+          tier: selection.selectedServiceTier, spoken: !!target.voice,
+          quick: answerModel !== selection.selectedModel, warmed: instructionTokens !== undefined && !fit.budget.instructionsIncluded,
+        };
+        if (autoReply?.wait) timing.wait = autoReply.wait;
+        const result = await providersState.codex.ask(outgoing, provider === 'codex' ? {
+          base: linkedProvider ? undefined : base,
+          mark(stage) {
+            timing.codex ??= {};
+            timing.codex[stage] ??= elapsed(timing) - timing.preparationMs;
+          },
+        } : undefined);
         if (target.rejected || (result?.interrupted && !target.restartReady)) return false;
         if (!result?.interrupted && chatTurn && !direct && !s.incognito) recordDelivery(s, result, index);
         if (!result?.interrupted && chatTurn && !prepared.fromHistory) {
@@ -644,7 +783,7 @@ function createAnswers(environment, parts) {
     return screenResult(result);
   }
 
-  async function transcribeAndSend(request) {
+  async function transcribeAndSend(request, mcp) {
     const timing = startTiming();
     if (!providersState.connected) {
       const provider = parts.providers.providerLabel(providersState.selectedProvider);
@@ -671,7 +810,7 @@ function createAnswers(environment, parts) {
       parts.presentation.update();
       parts.persistence.save();
     }
-    return ask({ ...request, screenText }, images, { timing });
+    return ask({ ...request, screenText }, images, { timing, mcp });
   }
 
   function closeAnswerWork() {
@@ -680,6 +819,7 @@ function createAnswers(environment, parts) {
     preview.cancel();
     activeAnswer?.notesRepair?.abort();
     answersState.codeGeneration?.abort();
+    speechGeneration?.abort();
     followups.clearAutoReply();
   }
 
@@ -906,6 +1046,62 @@ function createAnswers(environment, parts) {
     }
   }
 
+  async function generateSpeech(payload) {
+    const session = parts.sessions.active();
+    if (!session || session.id !== payload?.sessionId || lifecycleState.quitting) return null;
+    checkConnection(session);
+    if (answersState.busy || answersState.requesting || providersState.connecting || attachmentsState.capturing || parts.live.liveStatus()) {
+      throw new UiError('Wait for the current operation to finish.');
+    }
+    const selection = parts.providers.answerSettings(session);
+    const { decks } = payload;
+    if (decks !== undefined) {
+      validateDecks(decks, payload.slides?.length);
+      if (!supportsImages(selectedModel(selection, session))) throw new UiError('Select a model that accepts images.');
+    }
+    const request = {
+      ...speechRequest(payload, settingsState.preferences, !!decks),
+      model: selection.selectedModel || session.codexTarget?.model || undefined,
+      effort: selection.selectedEffort || undefined,
+    };
+    const { selectedProvider, codex } = providersState;
+    const current = () => !lifecycleState.quitting && session === parts.sessions.active() &&
+      providersState.connected && providersState.selectedProvider === selectedProvider && codex === providersState.codex;
+    const controller = speechGeneration = new AbortController();
+    answersState.requesting = true;
+    parts.presentation.update();
+    async function write(images, offset) {
+      if (!current() || controller.signal.aborted) return null;
+      const outgoing = images ? visualSpeechRequest(request, images.map(imageInput), offset) : request;
+      if (settingsState.preferences.previewRequests && !await preview.confirm(outgoing, images)) return null;
+      if (!current() || controller.signal.aborted) return null;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]);
+      const output = await codex.generateText({ ...outgoing, signal, incognito: session.incognito });
+      signal.throwIfAborted();
+      if (!current()) return null;
+      return readSpeech(output, images?.length ?? payload.slides.length, parts.presentation.ui, offset);
+    }
+    try {
+      if (!decks) return await write(undefined, 0);
+      let text = '', offset = 0;
+      for await (const images of parts.teleprompter.renderSlides(decks, controller.signal)) {
+        const passage = await write(images, offset);
+        if (!passage) return null;
+        text += (text ? '\n\n' : '') + passage;
+        if (text.length > 100_000) throw new UiError('Use a shorter excerpt of up to 100,000 characters.');
+        offset += images.length;
+      }
+      return text;
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+      return null;
+    } finally {
+      speechGeneration = undefined;
+      answersState.requesting = false;
+      parts.presentation.update();
+    }
+  }
+
   function workingAnswer() {
     const answer = activeAnswer?.messages[activeAnswer.index];
     if (answer?.state === 'working') return answer;
@@ -1077,6 +1273,11 @@ function createAnswers(environment, parts) {
         if (coverage) s.notesTranscriptKeys = coverage;
         else delete s.notesTranscriptKeys;
         s.notes=a.text; s.notesAt=Date.now(); s.notesTiming=a.responseTiming;
+        target.saveMeeting?.(a.text);
+        parts.webhooks.publish(target.session, 'notes.created', a.text.replace(/[ \t]*\[\[T\d+\]\]/g, ''));
+      } else if (finishedAnswer && target.webhookEvent) {
+        target.saveMeeting?.(a.text);
+        parts.webhooks.publish(target.session, target.webhookEvent, a.text);
       }
       if (finishedAnswer && target.codeTask) void finishCodeTask(target.codeTask, a, index).catch(parts.presentation.report);
       if (finishedAnswer) target.voice?.('', true);
@@ -1116,6 +1317,13 @@ function createAnswers(environment, parts) {
   const actions = {
     'answer-painted': acknowledgePaint,
     'resolve-request-preview': preview.resolve,
+    'teleprompter-generate': generateSpeech,
+    'teleprompter-cancel': sessionId => {
+      if (!speechGeneration || parts.sessions.active()?.id !== sessionId) return false;
+      speechGeneration.abort();
+      preview.cancel();
+      return true;
+    },
     'codex-project': codexFiles.updateProject,
     'regenerate-code': async (payload) => { return regenerateCode(payload); },
     'cancel-code-generation': async () => {
@@ -1154,8 +1362,19 @@ function createAnswers(environment, parts) {
       parts.persistence.save(); parts.presentation.update();
       return true;
     },
+    'mcp-ask': async payload => {
+      if (!payload?.selection || !payload.sessionId || payload.sessionId !== parts.sessions.active()?.id ||
+          parts.sessions.active().incognito || parts.live.liveStatus() || typeof payload.text !== 'string' || !payload.text.trim()) return false;
+      const mcp = parts.mcp.selectOperations(payload.selection);
+      const request = { kind: 'assist', text: payload.text };
+      const sent = shouldTranscribe(request) ? await transcribeAndSend(request, mcp) : await ask(request, [], { mcp });
+      return sent === false ? false : parts.presentation.snapshot();
+    },
     'ask': async (payload) => {
       if (payload?.sessionId && payload.sessionId !== parts.sessions.active()?.id) return false;
+      if (payload?.detached === true) {
+        return ask({ kind: 'assist', text: payload.text }, [], { detached: true, keepView: true });
+      }
       if (shouldTranscribe(payload)) {
         if (await transcribeAndSend(payload) === false) return false;
         return parts.presentation.snapshot();
@@ -1191,6 +1410,7 @@ function createAnswers(environment, parts) {
       return true;
     },
     'stop': async () => {
+      if (parts.mcp.cancel()) return parts.presentation.snapshot();
       stopAnswerVoice();
       if (activeAnswer?.notesRepair) {
         activeAnswer.notesRepair.abort();

@@ -1,4 +1,5 @@
 const { localizeOpeningSuggestions } = require('../conversation/suggestions.cjs');
+const { responseStages } = require('../conversation/response-statistics.cjs');
 const { runnableLanguages } = require('./code-runner.cjs');
 const { screen } = require('electron');
 const { DIARIZATION_ENGINES } = require('./preferences.cjs');
@@ -56,7 +57,7 @@ function createPresentation(environment, parts) {
     streamEvent('answer-start', { sessionId: session.id, streamId, list, index });
     return status => {
       if (!streams.delete(message)) return;
-      if (pendingChunk?.message === message) pendingChunk = undefined;
+      if (pendingChunk?.message === message) cancelPendingUpdate();
       streamEvent('answer-complete', { sessionId: session.id, streamId, list, index, status, length: message.text.length });
     };
   }
@@ -68,18 +69,22 @@ function createPresentation(environment, parts) {
     if (!visible.has(message)) {
       if (!message.text.trim()) return;
       visible.add(message);
-      // First text also changes the loading state and first-paint measurement.
-      update();
+      // Include pending controls and the paint receipt, but don't wait for
+      // the normal debounce. Keep a single frame for synchronous bursts.
+      cancelPendingUpdate();
+      scheduleFrame(0);
       return;
     }
     if (presentationState.renderTimer) return; // A full state or the pending slice covers this text.
     pendingChunk = { session, list, index, message, offset };
-    presentationState.renderTimer = setTimeout(renderPendingState, 25);
+    // Only intermediate text is batched at 20 Hz.
+    presentationState.renderTimer = setTimeout(renderPendingState, 50);
   }
 
   function presentMessage(message, session) {
     if (message.role !== 'assistant') return message;
     const { answerVersions: _versions, selectedAnswerVersion: _selected, knowledgeSources: _sources, ...answer } = selectedAnswer(message);
+    if (answer.responseTiming?.preparationMs !== undefined) answer.responseStages = responseStages(answer.responseTiming);
     const evaluation = answersState.evaluations?.get(selectedAnswer(message));
     if (evaluation && !answer.codeVersions?.[0]?.selected) answer.codeEvaluation = evaluation;
     if (message.state === 'working' && streams.has(message)) answer.streamId = streams.get(message);
@@ -230,11 +235,15 @@ function createPresentation(environment, parts) {
     parts.answers.sendAutomaticReply();
   }
 
-  function update() {
-    pendingChunk = undefined;
+  function scheduleFrame(delay) {
+    if (pendingChunk) cancelPendingUpdate();
     if (lifecycleState.quitting) return;
     parts.recording.speechCompletion?.sync();
-    presentationState.renderTimer ||= setTimeout(renderPendingState, 25);
+    presentationState.renderTimer ||= setTimeout(renderPendingState, delay);
+  }
+
+  function update() {
+    scheduleFrame(25);
   }
 
   function report(error, fallback) {
