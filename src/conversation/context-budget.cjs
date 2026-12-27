@@ -1,18 +1,57 @@
 const IMAGE_TOKEN_ESTIMATE = 4096;
 const MAX_REPLY_RESERVE = 4096;
 const COUNT_AS_PLAIN_TEXT = { disallowedSpecial: new Set() };
+const historyCounts = new WeakMap();
+let tokenizer;
 
 function estimateTokens(text) {
   if (!text) return 0;
-  const { countTokens } = require('gpt-tokenizer/encoding/o200k_base');
-  return countTokens(text, COUNT_AS_PLAIN_TEXT);
+  tokenizer ??= require('gpt-tokenizer/encoding/o200k_base');
+  return tokenizer.countTokens(text, COUNT_AS_PLAIN_TEXT);
 }
 
-function estimateInputTokens({ usedTokens, instructionsIncluded = false, history = [], text, instructions, images = [], replayTokens = 0 }) {
+// Loading the vocabulary is synchronous. Let the first window start up and
+// skip speculative work if capture or a request has already begun.
+function scheduleTokenizerWarmup(idle) {
+  const timer = setTimeout(() => {
+    if (!idle()) return;
+    try { estimateTokens(' '); }
+    catch { /* Let the request path report any tokenizer failure. */ }
+  }, 1000);
+  timer.unref?.();
+}
+
+// A provider gets a fresh projection per request. Share only the lazy text
+// count with the selected message version, without serializing cache data.
+function historyCount(message) {
+  let record = historyCounts.get(message);
+  if (!record) {
+    record = {};
+    historyCounts.set(message, record);
+  }
+  return record;
+}
+
+function shareHistoryCount(message, entry) {
+  historyCounts.set(entry, historyCount(message));
+}
+
+function historyTextTokens(message) {
+  const text = message.prompt || message.text;
+  if (!text) return 0;
+  const cached = historyCount(message);
+  if (cached.text !== text) {
+    cached.tokens = estimateTokens(text);
+    cached.text = text;
+  }
+  return cached.tokens;
+}
+
+function estimateInputTokens({ usedTokens, instructionsIncluded = false, history = [], text, instructions, instructionTokens, images = [], replayTokens = 0 }) {
   const historyTokens = usedTokens ?? history.reduce((total, message) => total + 4
-    + estimateTokens(message.prompt || message.text) + (message.images?.length || 0) * IMAGE_TOKEN_ESTIMATE, replayTokens);
+    + historyTextTokens(message) + (message.images?.length || 0) * IMAGE_TOKEN_ESTIMATE, replayTokens);
   return historyTokens + estimateTokens(text) + images.length * IMAGE_TOKEN_ESTIMATE
-    + (instructionsIncluded ? 0 : estimateTokens(instructions));
+    + (instructionsIncluded ? 0 : instructionTokens ?? estimateTokens(instructions));
 }
 
 function estimateContext(request) {
@@ -29,4 +68,5 @@ function isContextOverflow(error) {
     || /prompt (?:is )?too long|context window exceeded|context_(?:length|window)_exceeded|maximum context length|exceed(?:s|ed)? (?:the )?(?:model['’]s )?context (?:window|limit)/i.test(message || '');
 }
 
-module.exports = { estimateContext, estimateInputTokens, estimateTokens, isContextOverflow };
+module.exports = { estimateContext, estimateInputTokens, estimateTokens, isContextOverflow, shareHistoryCount, scheduleTokenizerWarmup,
+  tokenizerReady: () => !!tokenizer };

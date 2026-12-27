@@ -2,6 +2,33 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const scenario = require('./helpers/app-scenario.cjs');
 const { estimateContext } = require('../src/conversation/context-budget.cjs');
+const { conversationHistory } = require('../src/providers/chat-routing.cjs');
+
+test('unchanged history is tokenized once across requests, edits and selected versions are counted separately', t => {
+  const tokenizer = require('gpt-tokenizer/encoding/o200k_base');
+  const count = t.mock.method(tokenizer, 'countTokens');
+  const user = { role: 'user', text: 'Label', prompt: 'Hello', images: [{ path: 'image.png' }] };
+  const answer = { role: 'assistant', state: 'completed', text: 'Hi', answerVersions: [
+    { role: 'assistant', state: 'completed', text: 'One two three' },
+  ] };
+  const session = { messages: [user, answer] };
+  const measure = acceptsImages => {
+    const history = conversationHistory(session, {}, acceptsImages);
+    return estimateContext({ history, window: 8192 }).inputTokens;
+  };
+  assert.equal(measure(false), 10);
+  assert.equal(measure(true), 4106);
+  assert.equal(count.mock.callCount(), 2);
+  user.prompt = 'One two';
+  answer.selectedAnswerVersion = 0;
+  assert.equal(measure(false), 13);
+  delete answer.selectedAnswerVersion;
+  assert.equal(measure(false), 11);
+  assert.equal(count.mock.callCount(), 4);
+  assert.deepEqual(conversationHistory(session, {}, true), [
+    { role: 'user', text: 'One two', images: ['image.png'] }, { role: 'assistant', text: 'Hi', images: [] },
+  ]);
+});
 
 function longChat(provider, window) {
   const app = scenario();
@@ -215,4 +242,30 @@ test('the serialized API request matches the approved window text, memory and co
   await app.action('retry');
   assert.equal(sent.length, 2);
   assert.doesNotMatch(JSON.stringify(sent[1]), /42 credits|Lavender selection|Blue document/);
+});
+
+test('the tokenizer warms after launch and skips the warmup while the app is busy', t => {
+  // Earlier requests cache the token counter. Simulate a fresh launch for this test.
+  const budget = require.resolve('../src/conversation/context-budget.cjs');
+  const previous = require.cache[budget];
+  delete require.cache[budget];
+  t.after(() => { require.cache[budget] = previous; });
+  const { scheduleTokenizerWarmup, tokenizerReady } = require(budget);
+  const tokenizer = require('gpt-tokenizer/encoding/o200k_base');
+  const count = t.mock.method(tokenizer, 'countTokens');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let idle = true;
+  scheduleTokenizerWarmup(() => idle);
+  assert.equal(count.mock.callCount(), 0);
+  idle = false;
+  t.mock.timers.tick(1000);
+  assert.equal(tokenizerReady(), false);
+  assert.equal(count.mock.callCount(), 0);
+  idle = true;
+  scheduleTokenizerWarmup(() => idle);
+  t.mock.timers.tick(999);
+  assert.equal(tokenizerReady(), false);
+  t.mock.timers.tick(1);
+  assert.equal(tokenizerReady(), true);
+  assert.equal(count.mock.callCount(), 1);
 });

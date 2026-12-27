@@ -101,6 +101,7 @@ class CodexClient extends EventEmitter {
   }
 
   #releaseTurn() {
+    this.markStage = undefined;
     if (this.ephemeralThread) {
       const threadId = this.ephemeralThread;
       this.ephemeralThread = null;
@@ -173,6 +174,7 @@ class CodexClient extends EventEmitter {
 
     switch (method) {
       case 'turn/started':
+        this.markStage?.('accepted');
         this.#acknowledgeTurn(data.turn?.id);
         break;
       case 'item/agentMessage/delta':
@@ -443,15 +445,20 @@ class CodexClient extends EventEmitter {
     }
   }
 
-  async #selectConversation(request) {
+  async #selectConversation(request, { base, mark }) {
     const { threadId, existingCodexChat, instructions, smart } = request;
-    const profile = existingCodexChat ? 'existingCodexChat' : JSON.stringify({ smart, instructions });
+    // Only the app-generated optional hints may vary without a resume.
+    // Mode, material, folder access and search changes still reopen the profile.
+    const hasBase = text => base && (text === base || text?.startsWith(base + '\n\n'));
+    const profile = existingCodexChat ? 'existingCodexChat' :
+      JSON.stringify({ smart, instructions: hasBase(instructions) ? base : instructions });
     // On the first text turn after Live the server can still be writing the
     // rollout. Keep the loaded thread and inject any changed mode as usual.
-    if (this.profile === 'live' && this.thread === threadId && !existingCodexChat && !smart) this.profile = profile;
-    if (!this.thread || this.thread !== threadId || this.profile !== profile) {
-      await this.#openThread(request, profile);
-    }
+    const fromLive = this.profile === 'live';
+    if (fromLive && this.thread === threadId && !existingCodexChat && !smart) this.profile = profile;
+    const reuse = this.thread && this.thread === threadId && this.profile === profile;
+    if (!reuse) await this.#openThread(request, profile);
+    mark?.(reuse ? 'reused' : threadId ? 'resumed' : 'opened');
     if (!usesInstructions(request)) return;
     const unchanged = this.instructionProfiles.get(this.thread) === instructions;
     if (unchanged && !existingCodexChat) return;
@@ -459,10 +466,15 @@ class CodexClient extends EventEmitter {
     let text = 'Current conversation configuration:\n' + instructions;
     if (existingCodexChat) {
       text = unchanged ? prompt('system/codex-repeat-mode') : prompt('system/codex-mode', 'en', { instructions });
+    } else if (reuse && !fromLive && hasBase(instructions) && hasBase(this.instructionProfiles.get(this.thread))) {
+      const hints = instructions.slice(base.length).trim();
+      text = 'Keep the current mode, references and access rules. Replace all optional settings for brevity, follow-up suggestions and spoken openings with the following:\n' +
+        (hints || 'All optional settings are off.');
     }
     const content = [{ type: 'input_text', text }];
     const items = [{ type: 'message', role: 'developer', content }];
     await this.rpc.request('thread/inject_items', { threadId: this.thread, items });
+    mark?.('instructions');
     this.instructionProfiles.set(this.thread, instructions);
   }
 
@@ -480,19 +492,21 @@ class CodexClient extends EventEmitter {
     return { existingCodexChat, threadId, model, instructions, smart };
   }
 
-  async ask(request) {
+  async ask(request, options = {}) {
     const { existingCodexChat, threadId, model, instructions, smart } = this.#beginTurn(request);
     try {
       const input = turnInput(request);
       if (existingCodexChat && (!threadId || codexThreadId(threadId) !== threadId)) {
         throw new Error('Enter a Codex chat ID or a codex://threads/ link.');
       }
-      await this.#selectConversation({ ...request, smart, instructions });
+      await this.#selectConversation({ ...request, smart, instructions }, options);
       this.turnModel = model || this.threadModel || this.defaultModel;
       this.receivingTurn = true;
       this.reviewFileChanges = request.reviewFileChanges;
       this.reviewAccess = request.reviewAccess;
       const params = { threadId: this.thread, input, ...turnOptions(request, this.threadCwd) };
+      this.markStage = options.mark;
+      this.markStage?.('dispatched');
       const { turn } = await this.rpc.request('turn/start', params, 60_000);
       // The completion notification may already have released this turn.
       if (this.busy) this.turn = turn.id;

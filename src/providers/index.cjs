@@ -50,7 +50,7 @@ class ProviderClient extends EventEmitter {
     return this.#active.connect(profile);
   }
 
-  ask(request) { return this.#active.ask(request); }
+  ask(request, options) { return this.#active.ask(request, options); }
   runLive(request) { return this.#active.runLive(request); }
   appendLiveText(threadId, text) { return this.#active.appendLiveText(threadId, text); }
   liveVoices() { return this.#active.liveVoices(); }

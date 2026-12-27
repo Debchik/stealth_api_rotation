@@ -805,3 +805,37 @@ test('follow-up buttons leave active screen capture, window text and draft files
   assert.equal(app.chat().attachments.length, 1);
   app.complete();
 });
+
+test('Codex reuses the loaded mode across style changes and never reinjects its documents', async () => {
+  const client = new CodexClient('/tmp');
+  const calls = [], stages = [];
+  const rpc = client.rpc = new EventEmitter();
+  client.watch(rpc);
+  rpc.request = async (method, params) => {
+    calls.push({ method, params });
+    if (method === 'turn/start') {
+      rpc.emit('notification', { method:'turn/started', params:{ threadId:'same', turn:{ id:'t' } } });
+      return { turn:{ id:'t' } };
+    }
+    return { thread:{ id:'same' } };
+  };
+  async function turn(base, style, smart = false) {
+    await client.ask({ threadId: client.thread, instructions:[base,style].filter(Boolean).join('\n\n'), smart, text:'Question' },
+      { base, mark:key=>stages.push(key) });
+    rpc.emit('notification', { method:'turn/completed', params:{ threadId:'same', turn:{ id:'t', status:'completed' } } });
+  }
+  await turn('Mode A and private document', 'Respond briefly');
+  await turn('Mode A and private document', 'Give suggested questions');
+  await turn('Mode A and private document', 'Give suggested questions');
+  await turn('Mode A and private document', '');
+  assert.deepEqual(calls.map(c=>c.method), ['thread/start','turn/start','thread/inject_items','turn/start','turn/start','thread/inject_items','turn/start']);
+  const updates = calls.filter(c=>c.method==='thread/inject_items').map(c=>c.params.items[0].content[0].text);
+  assert.match(updates[0], /Give suggested questions/);
+  assert.doesNotMatch(updates.join(' '), /private document/);
+  assert.doesNotMatch(updates[1], /Give suggested questions/);
+  assert.equal(stages.filter(s=>s==='reused').length,3);
+  assert.equal(stages.filter(s=>s==='accepted').length,4);
+  await turn('Mode B', '');
+  await turn('Mode B', '', true);
+  assert.equal(calls.filter(c=>c.method==='thread/resume').length,2);
+});

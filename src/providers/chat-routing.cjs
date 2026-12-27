@@ -1,4 +1,5 @@
 const { historyMessage } = require('../conversation/answer-versions.cjs');
+const { shareHistoryCount } = require('../conversation/context-budget.cjs');
 const { prompt: template } = require('../prompts/registry.cjs');
 const { isDirectProvider } = require('./catalog.cjs');
 const { imageInput } = require('./image-attachment.cjs');
@@ -59,7 +60,11 @@ function conversationHistory(session, prepared, acceptsImages, from = 0, keepPar
     if (!message) continue;
     const text = message.prompt || message.text || '';
     const images = acceptsImages && message.role === 'user' ? (message.images || []).map(imageInput) : [];
-    if (text || images.length) history.push({ role: message.role, text, images });
+    if (text || images.length) {
+      const entry = { role: message.role, text, images };
+      shareHistoryCount(message, entry);
+      history.push(entry);
+    }
   }
   return history;
 }

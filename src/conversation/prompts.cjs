@@ -27,24 +27,45 @@ function languageRule({ id }, settings) {
   return prompt('system/response-language', 'en', { language });
 }
 
-function references(title, files) {
-  return Array.from(files, file => `${title}: ${file.name}\n${file.text}`);
+function uniqueFiles(files, seen) {
+  const sections = [];
+  for (const file of files) {
+    const { name, text } = file;
+    // Keep distinct source names and different revisions of the same name.
+    let names = seen.get(text);
+    if (!names) seen.set(text, names = new Set());
+    if (names.has(name)) continue;
+    names.add(name);
+    sections.push(file);
+  }
+  return sections;
+}
+
+function instructionFiles(mode, library) {
+  const seen = new Map();
+  return { references: uniqueFiles(mode.files || [], seen), materials: uniqueFiles(library, seen) };
+}
+
+function instructionFileNames(mode, library) {
+  const { references, materials } = instructionFiles(mode, library);
+  return [...references, ...materials].map(file => file.name);
 }
 
 function buildInstructions(mode, settings = {}, library = []) {
-  const { id, name, files, context } = mode;
+  const { id, name, context } = mode;
   if (id === 'plain') return PLAIN_INSTRUCTIONS;
   const { uiLocale, smart } = settings;
   const base = settings.baseInstructions || BASE_INSTRUCTIONS;
   const role = localizeMode(mode, uiLocale).instructions;
+  const { references, materials } = instructionFiles(mode, library);
   return paragraphs([
     localizeBaseInstructions(base, uiLocale, settings),
     `Mode: ${name}\n${role}`,
     MATH_INSTRUCTIONS, DIAGRAM_INSTRUCTIONS,
     context && `Background:\n${context}`,
-    ...references('Reference', files || []),
+    ...references.map(file => 'Reference: ' + file.name + '\n' + file.text),
     library.length && prompt('system/document-context'),
-    ...references('Context', library),
+    ...materials.map(file => 'Context: ' + file.name + '\n' + file.text),
     languageRule(mode, settings),
     smart && prompt('system/web-research'),
   ]);
@@ -132,7 +153,7 @@ function requestDetails({ mode, preferences, hasImage, screenText, documents }, 
     screenTranscription: Boolean(screenText),
     transcriptCount: speech.count,
     omittedTranscriptSegments: speech.omitted,
-    files: names([...(mode.files || []), ...library]),
+    files: instructionFileNames(mode, library),
     mode: mode.name,
     screen: hasImage,
     smart: Boolean(preferences.smart),
@@ -162,4 +183,4 @@ function buildRequest(options) {
   return message;
 }
 
-module.exports = { ...presets, ...actions, buildRequest, buildInstructions, selectTranscript, transcriptKey };
+module.exports = { ...presets, ...actions, buildRequest, buildInstructions, instructionFileNames, selectTranscript, transcriptKey };

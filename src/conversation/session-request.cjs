@@ -4,7 +4,7 @@ const { linkedChatProvider, routeRequest, routeState } = require('../providers/c
 const { isDirectProvider } = require('../providers/catalog.cjs');
 const { ACTIONS } = require('./answer-actions.cjs');
 const { historyMessage } = require('./answer-versions.cjs');
-const { buildInstructions, buildRequest } = require('./prompts.cjs');
+const { buildInstructions, buildRequest, instructionFileNames } = require('./prompts.cjs');
 const { responseLanguage } = require('./mode-presets.cjs');
 const { modeActions } = require('./mode-actions.cjs');
 const { selectedAnswer } = require('./answer-versions.cjs');
@@ -38,6 +38,12 @@ function selectSessionEntry(session, request) {
   const entry = session.transcript[request.transcriptIndex];
   if (!entry || request.transcriptIndex < 0) throw new UiError('This transcript entry is no longer available.');
   return { transcriptEntry: transcriptKey(entry) };
+}
+
+// Historical requests have a display label with transcript offsets instead of a separate input flag.
+function hasTypedMessage({ hasUserText, transcriptLabel, label, labelKey, context }) {
+  return hasUserText ?? (!labelKey && !context.screenTranscription &&
+    (transcriptLabel ? transcriptLabel.offset > 0 : Boolean(label?.trim())));
 }
 
 function savedSessionRequest(message, answer) {
@@ -122,7 +128,7 @@ function prepareSessionRequest({
       instructions: buildInstructions(mode, preferences, context),
       context: {
         ...retry.context, mode: mode.name, modeDefaultName, smart: !!preferences.smart,
-        files: [...(mode.files || []), ...context].map(file => file.name),
+        files: instructionFileNames(mode, context),
       },
     };
   }
@@ -188,4 +194,4 @@ function routeSessionRequest(session, provider, prepared, { acceptsImages, excer
   return { routed, ...retained, context };
 }
 
-module.exports = { ATTACHED_TEXT_LIMIT, retryForSession, needsScreen, prepareSessionRequest, routeSessionRequest, savedSessionRequest, selectSessionEntry, sessionFiles };
+module.exports = { ATTACHED_TEXT_LIMIT, retryForSession, needsScreen, prepareSessionRequest, routeSessionRequest, savedSessionRequest, selectSessionEntry, sessionFiles, hasTypedMessage };
