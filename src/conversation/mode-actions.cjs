@@ -241,9 +241,19 @@ function modeActions(mode, preferences) {
   });
 }
 
+// Only the built-in prompts have a known purpose. A customized slot can ask for anything.
+function quickReplyEvent(mode, preferences, request) {
+  const index = request.quickReplyIndex;
+  if (!Number.isInteger(index) || mode.quickActions?.[index]?.prompt || preferences.quickReplies?.[index]) return;
+  const preset = actionPreset(mode);
+  if (request.text !== actionDefaults(mode, preferences.uiLocale)[index]?.prompt) return;
+  if (preset === 'meeting' && index === 2) return 'action_items.created';
+  if ((preset === 'meeting' && index === 0) || (preset === 'general' && index === 5)) return 'summary.created';
+}
+
 function cleanActions(rows) {
   if (!Array.isArray(rows) || rows.length > 9) throw new Error('Invalid quick actions.');
   const field = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
   return rows.map(row => ({ label: field(row?.label, 60), prompt: field(row?.prompt, 4000) }));
 }
-module.exports = { modeActions, actionPreset, actionDefaults, cleanActions };
+module.exports = { modeActions, actionPreset, actionDefaults, cleanActions, quickReplyEvent };

@@ -7,6 +7,18 @@ const scenario = require('./helpers/app-scenario.cjs');
 
 const modes = defaultModes();
 
+test('the fifth shortcut offers choices for question presets and the default custom mode', () => {
+  const withChoices = new Set([
+    'general', 'lecture', 'interview', 'behavioral', 'assessment', 'exam',
+    'case', 'recruiter', 'project-defense', 'interpreter', 'custom',
+  ]);
+  for (const mode of [...modes, { id: 'custom' }]) {
+    const actions = modeActions(mode, { uiLocale: 'en' });
+    const slots = actions.flatMap((action, i) => action.choices ? [i + 1] : []);
+    assert.deepEqual(slots, withChoices.has(mode.id) ? [5] : [], mode.id);
+  }
+});
+
 for (const locale of ['en', 'ru']) {
   test('each built-in mode supplies nine distinct localized actions in ' + locale, () => {
     const sets = new Set();
@@ -66,6 +78,13 @@ test('different roles target the right side of the conversation and the right ta
   for (const [id, target] of Object.entries(targets)) {
     assert.match(actionDefaults({ id }, 'en').map(row => row.prompt).join(' '), target, id);
   }
+});
+
+test('custom shortcuts trim before capping labels at 60 and prompts at 4000 characters', () => {
+  const label = 'L'.repeat(60);
+  const prompt = 'P'.repeat(4000);
+  assert.deepEqual(cleanActions([{ label: '  ' + label + '!', prompt: '  ' + prompt + '!' }]), [{ label, prompt }]);
+  assert.deepEqual(cleanActions([null, { label: 42, prompt: false }]), [{ label: '', prompt: '' }, { label: '', prompt: '' }]);
 });
 
 test('mode copies and custom actions keep local > global > preset precedence without altering prompts', () => {
