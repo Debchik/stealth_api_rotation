@@ -42,6 +42,9 @@ async function main() {
     const options = await stageRuntime(stage, 'win32', arch);
     const [folder] = await packager({
       ...options, name: APP_NAME, executableName: APP_ID,
+      // Task Manager falls back to the running filename without .exe when
+      // FileDescription is blank. Packager keeps Electron's value for ''.
+      win32metadata: { FileDescription: ' ' },
       electronVersion: require('electron/package.json').version, out: output, overwrite: true, asar: false,
       icon: path.join(stage, 'assets', 'artemio.ico'), extraResource: [path.join(capture, `${CAPTURE_BINARY}.exe`)],
     });

@@ -138,7 +138,7 @@ function createPresentation(environment, parts) {
       supportsBackdrop: windowsState.supportsBackdrop,
       briefReplyActive: parts.answers.briefReplyActive(), canRestartBriefly: parts.answers.canRestartBriefly(),
       generatingNotes: parts.answers.generatingNotes(),
-      privacyStatus: windowsState.privacy?.state(), clickThrough: !!windowsState.clickThrough,
+      privacyStatus: windowsState.privacy?.state(), launchName: lifecycleState.launchName, clickThrough: !!windowsState.clickThrough,
       interactionLocked: !!windowsState.interactionLocked, canUnlock: !!windowsState.canUnlock,
       permissions: parts.recording.capturePermissions.status(), permissionsOnboarding: recordingState.permissionsOnboarding,
       screenContext: parts.screenContext.screenSnapshot(session),

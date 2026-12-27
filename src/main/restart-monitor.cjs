@@ -31,7 +31,7 @@ function startRestartMonitor({ app, environment, onShutdown, electron }) {
     const args = app.isPackaged ? [] : [environment.root];
     try {
       // The inline entry point also works when this file lives inside app.asar.
-      child = spawn(process.execPath, ['-e', `(${watchParent})()`, '--', ...args, RESTARTED], {
+      child = spawn(environment.launcherPath || process.execPath, ['-e', `(${watchParent})()`, '--', ...args, RESTARTED], {
         detached: true, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'],
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       });
