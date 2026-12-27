@@ -6,20 +6,20 @@ The button appears once the [release workflow](../.github/workflows/release.yml)
 
 1. Open **Actions → Create release → Run workflow**.
 2. Select the branch to build, usually `main`.
-3. Enter `0.1.0` or `v0.1.0`. The version must match both `package.json` and `package-lock.json` in the selected commit.
+3. Enter `0.2.0` or `v0.2.0`. The version must match both `package.json` and `package-lock.json` in the selected commit.
 4. Leave all platforms checked for a full build. To retry a Windows packaging fix, for example, keep only **Build Windows** checked. Select at least one platform and click **Run workflow**.
 
 For each unchecked platform, the workflow looks for the newest complete set of packages from a previous manual run on the same branch. A failed run can still supply packages for platforms that succeeded. Each platform's architectures must come from one run. Artifacts expire after three days. Check the run summary for the original runs and commits.
 
 Reuse requires the same version and an ancestor commit with compatible build inputs. Changes to shared code, dependencies or version manifests require a full rebuild. If no compatible packages are available, the workflow stops before building and lists the platforms to check on the next run.
 
-After the tests and file checks pass, GitHub tags the selected commit as `v0.1.0` and prepares a draft. The tag is visible immediately. A retry can reuse a tag only if it points to the same commit.
+After the tests and file checks pass, GitHub tags the selected commit as `v0.2.0` and prepares a draft. The tag is visible immediately. A retry can reuse a tag only if it points to the same commit.
 
 You can also trigger a build by pushing a new tag from your terminal. Use either method once per version.
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 A tag push always builds every platform. Both methods run the JavaScript and Swift tests. The draft includes nine packages, a source ZIP from the selected commit and a fresh `SHA256SUMS` for all ten files. Each reused package retains its original embedded source ZIP.
@@ -44,7 +44,9 @@ If the GitHub runner has no Metal device, the smoke test checks the MLX, Parakee
 
 ### GitHub Releases by default
 
-Use `npm version patch --no-git-tag-version` for fixes (for example, from `0.1.0` to `0.1.1`) or `npm version minor --no-git-tag-version` for features (to `0.2.0`). Commit both version files and start the workflow above. Review the draft between `<!-- artemio:changes -->` and `<!-- /artemio:changes -->`. Add changes before **Full Changelog** if GitHub found no pull requests.
+Use `npm version patch --no-git-tag-version` for fixes (for example, from `0.2.0` to `0.2.1`) or `npm version minor --no-git-tag-version` for features (to `0.3.0`). Commit both version files and start the workflow above.
+
+Before publishing, list the changes under **What's new** at the top of the draft, above `<!-- /artemio:changes -->`. Keep both markers in place. The app shows only the text from this section in its version history.
 
 The app selects the highest stable version among the 20 most recent releases, accepting `vX.Y.Z` and `X.Y.Z`. It ignores tags without a release, drafts and prereleases. **Settings → General settings → Version history** shows up to ten entries. **Later** hides the offer for that version until you relaunch the app.
 

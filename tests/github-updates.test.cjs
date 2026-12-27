@@ -24,9 +24,19 @@ async function temporary(t) {
   return dir;
 }
 
+test("version history only shows the manually filled What's new section at the top of the draft", async () => {
+  const template = await fs.readFile(require.resolve('../docs/release-notes.md'), 'utf8');
+  assert.match(template, /^<!-- artemio:changes -->\s*### What's new\s*<!-- \/artemio:changes -->/);
+  assert.equal(template.split('{{changelog}}').length, 2);
+  const draft = template.replace('{{changelog}}', "## What's Changed\n* Automated entry\n\n**Full Changelog**: ...");
+  const notes = body => readReleases([release('v0.2.0', { body })], 'mac', 'arm64', '0.1.0').history[0].notes;
+  assert.equal(notes(draft), '');
+  const filled = draft.replace('<!-- /artemio:changes -->', '- Поиск по чатам\n- Экспорт заметок\n<!-- /artemio:changes -->');
+  assert.equal(notes(filled), '• Поиск по чатам\n• Экспорт заметок');
+});
+
 test('published stable tags are ordered numerically and each change list excludes the release template', () => {
-  const template = require('node:fs').readFileSync(require.resolve('../docs/release-notes.md'), 'utf8');
-  const body = template.replace('{{changelog}}', "## What's Changed\n* Поддержка **новой** модели in https://github.com/avslyv/artemio/pull/42\n\n**Full Changelog**: ...");
+  const body = "<!-- artemio:changes -->\n## What's Changed\n* Поддержка **новой** модели in https://github.com/avslyv/artemio/pull/42\n\n**Full Changelog**: ...\n<!-- /artemio:changes -->";
   const list = [
     release('0.1.9'), release('v0.1.10'), release('v0.2.0', { body }),
     release('v9.0.0', { draft: true }), release('v8.0.0', { prerelease: true }),

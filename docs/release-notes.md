@@ -1,3 +1,11 @@
+<!-- artemio:changes -->
+### What's new
+
+
+<!-- /artemio:changes -->
+
+---
+
 **Artёmio {{version}}** is an open-source AI assistant for meetings and interviews. Get real-time answers based on live transcripts, screenshots, and project files. Use Codex, Claude Code, or a local model.
 
 **Meetings.** Ask “What did we agree to ship, and who’s taking the next step?” without leaving the call.
@@ -42,9 +50,7 @@ The macOS app is self-signed and has not been notarized by Apple. The Windows bu
 
 [Website](https://avslyv.github.io/getartemio/) · [User guide](https://avslyv.github.io/getartemio/guide/) · [Руководство на русском](https://avslyv.github.io/getartemio/ru/guide/) · [Report a bug]({{repository}}/issues/new) · [AGPL-3.0-only]({{repository}}/blob/v{{version}}/LICENSE)
 
-<!-- artemio:changes -->
 {{changelog}}
-<!-- /artemio:changes -->
 
 <a href="https://avslyv.github.io/getartemio/">
   <img width="100%" alt="Artёmio — AI assistant for meetings and interviews" src="https://raw.githubusercontent.com/avslyv/artemio/v{{version}}/docs/media/banner-en.png">
