@@ -216,6 +216,10 @@ def launch():
     original = os.path.join(runtime, display_name)
     marker = secrets.token_hex(16)
     state = (False, None)
+
+    def current_settings():
+        return state
+
     with tempfile.TemporaryDirectory(dir=runtime, prefix="artemio-") as root, \
             socket.socket(socket.AF_UNIX) as screen, socket.socket(socket.AF_UNIX) as control:
         for sock, name in [(screen, "display"), (control, "control")]:
@@ -231,7 +235,7 @@ def launch():
                     if pid != app.pid or uid != os.getuid():
                         conn.close()
                     elif listener is screen:
-                        panel = Panel(marker.encode(), lambda: state)
+                        panel = Panel(marker.encode(), current_settings)
                         threading.Thread(target=display, args=(conn, original, panel), daemon=True).start()
                     else:
                         with conn:

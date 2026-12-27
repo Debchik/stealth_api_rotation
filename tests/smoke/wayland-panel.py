@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/main/windows"))
-from wayland_panel import Channel, KDE_BLUR, Panel, packet
+from wayland_panel import KDE_BLUR, Channel, Panel, packet
 
 
 class ProtocolTest(unittest.TestCase):
