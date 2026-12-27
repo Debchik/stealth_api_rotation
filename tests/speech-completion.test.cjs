@@ -4,7 +4,7 @@ const { once } = require('node:events');
 const { setImmediate: settle } = require('node:timers/promises');
 const { speechPrefix, cleanContinuation, remainingContinuation } = require('../src/conversation/speech-completion.cjs');
 const { speechExamples } = require('../src/conversation/speech-context.cjs');
-const { restorePreferences } = require('../src/main/preferences.cjs');
+const { defaultPreferences, restorePreferences } = require('../src/main/preferences.cjs');
 const { SpeechTranscription } = require('../src/speech/transcription.cjs');
 const { createDictation } = require('../src/providers/codex/dictation.cjs');
 const { audioFixture } = require('./helpers/audio-fixture.cjs');
@@ -60,10 +60,16 @@ test('style examples are limited to recent personal speech before this segment',
   assert.deepEqual(recent, [3, 4, 5, 8].map(i => transcript[i].text.slice(-180)));
 });
 
-test('opt-in uses corrected microphone speech and personal style without adding chat messages or provisional transcripts', async t => {
-  const app = speaking(t);
+test('speech autocomplete stays off by default unless explicitly enabled', () => {
+  assert.equal(defaultPreferences().speechCompletion, false);
+  assert.equal(restorePreferences({}).speechCompletion, false);
+  assert.equal(restorePreferences({ speechCompletion: false }).speechCompletion, false);
   assert.equal(restorePreferences({ speechCompletion: 'true' }).speechCompletion, false);
   assert.equal(restorePreferences({ speechCompletion: true }).speechCompletion, true);
+});
+
+test('opt-in uses corrected microphone speech and personal style without adding chat messages or provisional transcripts', async t => {
+  const app = speaking(t);
   app.emit(start);
   assert.equal(app.requests.length, 0);
   await app.enable();

@@ -1,5 +1,6 @@
 const { createActions } = require('../src/main/actions.cjs');
-const { defaultModes, localizeMode, upgradeModes } = require('../src/conversation/mode-presets.cjs');
+const { defaultModes, localizeMode, upgradeModes, MODE_TEMPLATES, newMode } = require('../src/conversation/mode-presets.cjs');
+const { markEdit } = require('../src/prompts/overrides.cjs');
 const workflow = require('./helpers/workflow-harness.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -34,6 +35,41 @@ test('A new conversation has isolated attachments, delivery state, transcript an
   assert.equal(previous.messages[1].state, 'completed');
   assert.notEqual(previous.id, current.id);
   assert.equal(h.run('active().id'), current.id);
+});
+
+test('mode templates expose the same IDs, names and instructions as a fresh profile', () => {
+  const modes = defaultModes();
+  assert.deepEqual(MODE_TEMPLATES, modes.map(mode => [mode.id, mode.name, mode.instructions]));
+});
+
+test('a new custom mode starts with blank instructions and its own notes template', () => {
+  const { notesTemplate, ...custom } = newMode('custom');
+  assert.deepEqual(custom, {
+    id: 'custom', name: 'Custom mode', instructions: '', context: '', files: [],
+  });
+  assert.ok(notesTemplate.trim());
+  assert.notEqual(notesTemplate, defaultModes().find(mode => mode.id === 'meeting').notesTemplate);
+});
+
+test('presets without default notes keep an empty template in English and Russian', () => {
+  const withoutNotes = new Set(['assessment', 'exam', 'exam-practice', 'troubleshooting', 'interpreter', 'plain']);
+  for (const mode of defaultModes()) {
+    for (const locale of ['en', 'ru']) {
+      const localized = localizeMode(mode, locale);
+      if (withoutNotes.has(mode.id)) assert.equal(localized.notesTemplate, '', mode.id);
+      else assert.ok(localized.notesTemplate.trim(), mode.id);
+    }
+  }
+});
+
+test('switching languages preserves explicitly saved English defaults and localizes the other field', () => {
+  for (const [edited, untouched] of [['instructions', 'notesTemplate'], ['notesTemplate', 'instructions']]) {
+    const meeting = defaultModes().find(mode => mode.id === 'meeting');
+    markEdit(meeting, edited);
+    const localized = localizeMode(localizeMode(meeting, 'en-US'), 'ru');
+    assert.equal(localized[edited], meeting[edited]);
+    assert.notEqual(localized[untouched], meeting[untouched]);
+  }
 });
 
 test('Preset migration is idempotent and keeps custom text, ordering and per-chat file collections', () => {

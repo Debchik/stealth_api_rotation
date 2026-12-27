@@ -41,3 +41,47 @@ test('no cost is inferred for unmatched models, third-party routes or incomplete
     assert.equal(standardCostUsd('openai', 'gpt-5.4', bad), undefined);
   }
 });
+
+test('model families and dated aliases price a thousand input and a thousand output tokens', () => {
+  const usage = { inputTokens: 1000, outputTokens: 1000 };
+  const estimates = {
+    openai: {
+      'gpt-6.3-astra': 0.048, 'gpt-6.1-terra': 0.006, 'gpt-6-astra': 0.06, 'gpt-6-sol': 0.012,
+      'gpt-6-luna': 0.0006, 'gpt-5.6-sol': 0.035, 'gpt-5.6-terra': 0.014, 'gpt-5.6-luna': 0.0014,
+      'gpt-5.5-2026-04-23': 0.035, 'gpt-5.4-pro': 0.21, 'gpt-5.4-nano': 0.00145,
+      'gpt-5.3-codex': 0.01575, 'gpt-5.2-pro': 0.189, 'gpt-5.1-codex-max': 0.01125,
+      'gpt-5-mini': 0.00225, 'gpt-5-nano': 0.00045, 'gpt-4.1': 0.01, 'gpt-4.1-mini': 0.002,
+      'gpt-4.1-nano': 0.0005, 'gpt-4o-2024-11-20': 0.0125,
+    },
+    anthropic: {
+      'claude-fable-5-2': 0.048, 'claude-mythos-5-1': 0.06, 'claude-fable-5': 0.06,
+      'claude-opus-5-6': 0.024, 'claude-opus-4-5-20251101': 0.03,
+      'claude-sonnet-5-6': 0.012, 'claude-sonnet-5': 0.012,
+    },
+    gemini: {
+      'models/gemini-4-carbon': 0.024, 'gemini-4-neon': 0.018, 'gemini-helium': 0.009,
+      'gemini-3.5-flash-lite': 0.0028, 'gemini-3.1-flash-lite': 0.00175,
+      'gemini-3-flash-preview': 0.0035, 'gemini-2.5-flash-lite': 0.0005,
+    },
+  };
+  for (const [provider, models] of Object.entries(estimates)) {
+    for (const [model, cost] of Object.entries(models)) {
+      assert.equal(standardCostUsd(provider, model, usage), cost, model);
+    }
+  }
+  assert.equal(standardCostUsd('gemini', 'gemini-3.6-flash', usage, Date.UTC(2027, 0, 1) / 1000), 0.009);
+});
+
+test('only a provider-specific prefix or suffix at the correct end of a model ID is stripped', () => {
+  const usage = { inputTokens: 1, outputTokens: 1 };
+  assert.equal(standardCostUsd('claude', 'claude[1m]-sonnet-5', usage), undefined);
+  assert.equal(standardCostUsd('gemini', 'gemini-models/4-carbon', usage), undefined);
+  assert.equal(standardCostUsd('custom', 'gemini-4-carbon', usage), undefined);
+});
+
+test('fully cached requests are billable only with a read rate and valid token counts', () => {
+  const usage = { inputTokens: 1000, cachedInputTokens: 1000, outputTokens: 0 };
+  assert.equal(standardCostUsd('openai', 'gpt-5.4', usage), 0.00025);
+  assert.equal(standardCostUsd('openai', 'gpt-5.4-pro', usage), undefined);
+  assert.equal(standardCostUsd('openai', 'gpt-5.4', { ...usage, outputTokens: -1 }), undefined);
+});
