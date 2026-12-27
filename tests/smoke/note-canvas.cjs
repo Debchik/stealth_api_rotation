@@ -162,13 +162,33 @@ module.exports = async function canvasSmoke({ fixture, editor, toggle, write, wa
   await editor(`(() => {
     window.copies = [];
     navigator.clipboard.write = async ([item]) => {
+      const copy = {};
+      window.copies.push(copy);
       const png = await item.getType('image/png');
-      window.copies.push(new Uint8Array(await png.arrayBuffer()));
+      copy.png = new Uint8Array(await png.arrayBuffer());
+      // Record the temporary feedback before the editor restores the save status.
+      const status = $('status');
+      const observer = new MutationObserver(() => {
+        if ($('copy-canvas').disabled) return;
+        copy.status = status.textContent;
+        observer.disconnect();
+      });
+      observer.observe(status, { childList: true });
     };
     window.pressCopy = target => $(target).dispatchEvent(new KeyboardEvent('keydown', {
       code: 'KeyC', metaKey: true, bubbles: true, cancelable: true,
     }));
   })()`);
+  async function copiedPng(index, action) {
+    await wait(() => editor(`copies.length > ${index}`), action);
+    // Chromium can defer canvas.toBlob for over six seconds in a hidden window.
+    await wait(() => editor(`!!copies[${index}].png`), action + ' PNG encoding', 12000);
+    await wait(() => editor(`copies[${index}].status !== undefined`), action + ' feedback');
+    assert.equal(await editor('copies.length'), index + 1);
+    const copy = await editor(`copies[${index}]`);
+    assert.equal(copy.status, 'Скопировано');
+    return Buffer.from(copy.png);
+  }
   assert.ok(await editor("$('copy-canvas').disabled && !pressCopy('sheet') && !copies.length"));
   await write("$('name')", 'Разбор');
   await capture(win, 'paste');
@@ -180,7 +200,8 @@ module.exports = async function canvasSmoke({ fixture, editor, toggle, write, wa
   const scale = (right - x) / 520;
   const at = (u, v) => [Math.round(x + u * scale), Math.round(y + v * scale)];
   assert.ok(Math.abs(bottom - y - 280 * scale) < .001);
-  assert.ok(await editor("active.view.tool === 'pen' && $('paste-hint').hidden"));
+  await wait(() => editor("$('paste-hint').hidden"), 'render pasted screenshot');
+  assert.equal(await editor('active.view.tool'), 'pen');
   await editor("$('draw-undo').click()");
   assert.deepEqual(await shapes(), []);
   await editor("$('draw-redo').click()");
@@ -227,8 +248,7 @@ module.exports = async function canvasSmoke({ fixture, editor, toggle, write, wa
   for (const type of ['keyDown', 'keyUp']) {
     win.webContents.sendInputEvent({ type, keyCode: 'C', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] });
   }
-  await wait(() => editor("copies.length === 1 && $('status').textContent === 'Скопировано'"), 'copy annotated image');
-  const png = Buffer.from(await editor("copies[0]"));
+  const png = await copiedPng(0, 'copy shortcut');
   const copied = nativeImage.createFromBuffer(png);
   assert.deepEqual(copied.getSize(), { width: 1560, height: 840 });
   const pixels = copied.toBitmap();
@@ -237,8 +257,7 @@ module.exports = async function canvasSmoke({ fixture, editor, toggle, write, wa
   assert.ok(!pixels.includes(Buffer.from([238, 130, 102, 255])), 'no selection border');
   assert.equal(session.attachments.length, 0);
   await editor("$('fit').click(); document.querySelector('[data-tool=arrow]').click(); $('copy-canvas').click()");
-  await wait(() => editor("copies.length === 2"), 'copy button');
-  assert.deepEqual(Buffer.from(await editor('copies[1]')), png);
+  assert.deepEqual(await copiedPng(1, 'copy button'), png);
   await capture(win, 'copied');
   const panel = js => fixture.windows.state.win.webContents.executeJavaScript(js);
   await wait(() => panel("!$('image').disabled"), 'chat ready for paste');
