@@ -218,6 +218,7 @@ function createPresentation(environment, parts) {
         windowsState.win.webContents.send('answer-delta', {
           sessionId: session.id, streamId: streams.get(message), list, index, offset, chunk: message.text.slice(offset),
         });
+        parts.windows.detached?.delta({ sessionId: session.id, list, index, message });
         return;
       }
     }
@@ -226,11 +227,13 @@ function createPresentation(environment, parts) {
     const { win, dashboard } = windowsState;
     const includeHistory = available(dashboard) && (dashboard === win || dashboard.isVisible());
     const state = snapshot({ includeHistory });
+    parts.windows.detached?.update(state);
     if (available(win)) {
       const paint = parts.answers.pendingPaint();
+      const panel = panelTranscript.encode(state, win.webContents);
       win.webContents.send('state', paint || answersState.requestPreview
-        ? { ...state, paint, requestPreview: answersState.requestPreview } : state);
-    }
+        ? { ...panel, paint, requestPreview: answersState.requestPreview } : panel);
+    } else panelTranscript.reset();
     if (includeHistory) dashboard.webContents.send('state', state);
     parts.answers.sendAutomaticReply();
   }

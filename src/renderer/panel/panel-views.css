@@ -1,9 +1,10 @@
-#view-nav :is(#zen-toggle, #show-split) {
+#view-nav :is(#zen-toggle, #show-split, #detach-view) {
   display: grid;
   place-items: center;
   padding: 5px 7px;
 }
-#view-nav :is(#zen-toggle, #show-split) svg { width: 17px; height: 17px; }
+#view-nav :is(#zen-toggle, #show-split, #detach-view) svg { width: 17px; height: 17px; }
+#view-nav .detached::after { content: ' ↗'; color: var(--accent); }
 #view-nav #zen-toggle[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--active-text, var(--accent));
@@ -69,6 +70,6 @@ body.zen:not(.compact) {
   .toolbar .icon-button { width: 32px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  #view-nav button:active svg { transform: scale(.9); }
-  #view-nav button svg { transition: transform 200ms cubic-bezier(.3, 1.65, .5, 1); }
+  #view-nav button:active svg { scale: var(--press-scale, .9); }
+  #view-nav button svg { transition: scale 200ms cubic-bezier(.3, 1.65, .5, 1); }
 }

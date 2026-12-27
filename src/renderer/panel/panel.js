@@ -7,7 +7,7 @@ const question = $('question');
 const panelText = text => text || '';
 const escape = value => escapeHtml(panelText(value));
 const updateOptions = (select, entries, value) => setOptions(select, entries, value, panelText);
-let state, currentView = 'chat', transcriptKey = '', importingFiles = false;
+let state, currentView = 'chat', transcriptRows, importingFiles = false;
 let currentTranscriptEntry;
 const expandedTranscriptReplies = new Set();
 const explanationDialog = $('transcript-explanation');
@@ -72,11 +72,13 @@ async function act(name, value) {
   }
 }
 
-const chatSearch = window.createArtemioChatSearch({ $, t: (key, values) => t(key, values) });
+const chatSearch = window.createArtemioChatSearch({ $, t: (key, values) => t(key, values),
+  getSession: () => state.session, getLocale: () => locale,
+  rowBody: index => chatMessages.searchBody(index), reveal: row => chatMessages.reveal(row) });
 const connectionInfo = window.createArtemioConnectionInfo({
   $, act, t: (key, values) => t(key, values), providerName, openSettings: () => act('open-dashboard', 'account'),
 });
-const teleprompter = window.createArtemioTeleprompter({ $, act, t: (key, values) => t(key, values), getState: () => state });
+const teleprompter = window.createArtemioTeleprompter({ $, act, providerName, t: (key, values) => t(key, values), getState: () => state });
 const imagePreview = window.createArtemioImagePreview({ $, act, imageName, isCompact: () => !!state?.compact });
 const quickSettings = window.createArtemioQuickSettings({ $, act, t: (key, values) => t(key, values), updateOptions, getState: () => state });
 const meetingTracker = window.createArtemioMeetingTracker({ $, act, t: key => t(key), showEntry: showTranscriptEntry });
@@ -87,12 +89,13 @@ const recordingView = window.createArtemioRecordingView({
 const assistantWave = window.createArtemioWave({ $ });
 const liveView = window.createArtemioLive({
   $, act, t: key => t(key), getState: () => state, onLevel: assistantWave.onLevel, report: renderProblem,
-  onStart(resuming) { quickSettings.close(false); closeFileMentions(); if (!resuming) showChat(); },
+  onStart(resuming) { quickSettings.close(false); closeFileMentions(); if (!resuming) showAnswerView(); },
 });
 const chatVisible = () => currentView === 'chat' || currentView === 'split';
 const chatViewport = window.createArtemioChatViewport({
   $, isCompact: () => !!state?.compact, isCurrentView: chatVisible,
   hasSession: () => !!state, ensureChatView: showChat, expand: expandPanel,
+  revealMessage: row => chatMessages.reveal(row),
 });
 
 function renderProblem(value) {
@@ -110,11 +113,14 @@ function providerName(id) {
 function showChat() {
   if (!chatVisible()) showView('chat');
 }
+function showAnswerView() {
+  if (!state?.detachedViews?.includes('chat')) showChat();
+}
 
 let restoringWorkspace = false;
 let workspaceTimer;
 function saveWorkspace() {
-  if (!state?.session || state.session.incognito || restoringWorkspace || currentView === 'tracker') return;
+  if (!state?.session || state.session.incognito || restoringWorkspace) return;
   window.artemio.saveWorkspace?.({
     page: currentView, top: $('content').scrollTop, transcriptTop: $('transcript').scrollTop,
     zen: document.body.classList.contains('zen'), notes: $('transcript').classList.contains('notes-expanded'),
@@ -130,7 +136,7 @@ $('teleprompter').addEventListener('click', saveReadingPosition);
 $('prompter-speed').addEventListener('input', saveReadingPosition);
 
 function restoreWorkspace(view) {
-  if (!state?.session || !['chat', 'transcript', 'split'].includes(view.page)) return;
+  if (!state?.session || !['chat', 'transcript', 'split', 'tracker'].includes(view.page)) return;
   restoringWorkspace = true;
   try {
     restoreSplit = !!view.restoreSplit;
@@ -156,8 +162,36 @@ function updateChatActions(s) {
 
 // Chat and tracker share the main scroller. The transcript scrolls independently.
 const readingPositions = new Map();
+const detachedLabel = view => view === 'chat' ? 'Open chat in a separate window' : 'Open transcript in a separate window';
+function renderDetachedTabs() {
+  $('open-notepad').classList.toggle('open', !!state?.detachedViews?.includes('notepad'));
+  $('open-notepad').disabled = !!state?.capturing;
+  const button = $('detach-view');
+  button.hidden = currentView === 'tracker';
+  button.disabled = !!state?.capturing;
+  labelButton(button, t(detachedLabel(currentView)));
+  for (const tab of [$('show-chat'), $('show-session')]) {
+    const detached = state?.detachedViews?.includes(tab.dataset.view);
+    tab.classList.toggle('detached', !!detached);
+    if (detached) tab.title = t('Return to panel');
+    else tab.removeAttribute('title');
+  }
+}
+async function detachView(view) {
+  const from = currentView;
+  const result = await act('detach-view', view);
+  if (!result.value || currentView !== from || (from !== view && from !== 'split')) return;
+  const other = view === 'chat' ? 'transcript' : 'chat';
+  showView(state.detachedViews?.includes(other) ? 'tracker' : other, true);
+}
+$('detach-view').onclick = () => detachView(currentView === 'split' ? 'transcript' : currentView);
+$('open-notepad').onclick = () => act('detach-view', 'notepad');
+
 function showView(view, resume = false) {
   const name = view === 'notes' ? 'transcript' : view;
+  for (const detached of state?.detachedViews || []) {
+    if (name === detached || (name === 'split' && ['chat', 'transcript'].includes(detached))) void act('dock-view', detached);
+  }
   const content = $('content');
   if (name !== currentView) {
     readingPositions.set(currentView, currentView === 'transcript' ? $('transcript').scrollTop : content.scrollTop);
@@ -178,6 +212,7 @@ function showView(view, resume = false) {
   const saved = resume ? readingPositions.get(name) : undefined;
   const revealTranscript = currentView === 'chat' && split;
   currentView = name;
+  renderDetachedTabs();
   changeClickRegion(false);
   $('panel-conversation').classList.toggle('split', split);
   content.hidden = name === 'transcript';
@@ -508,8 +543,13 @@ function renderComposer(s) {
   const { assist, screenshot } = s.preferences.shortcuts || {};
   const paused = (s.requesting && s.live?.phase !== 'connected') || s.capturing || importingFiles;
   const liveFiles = s.live && s.attachments?.length && !question.value.trim();
-  const stopLabel = s.busy ? 'Stop answer' : s.voiceActive ? 'Stop speaking' : '';
+  const stopLabel = s.busy || s.mcp?.running ? 'Stop answer' : s.voiceActive ? 'Stop speaking' : '';
   const canSend = s.connected && !paused;
+  const mcpButton = $('mcp-open');
+  mcpButton.hidden = !s.mcp?.enabled || !!s.live || !!s.session?.incognito || !!s.mini;
+  mcpButton.disabled = !!stopLabel || (s.mcp?.tools.length > 0 && !canSend);
+  if (mcpDialog.open && (mcpButton.hidden || mcpButton.disabled || mcpSession !== s.session?.id ||
+      mcpRevision !== s.mcp?.revision)) mcpDialog.close();
   send.type = stopLabel ? 'button' : 'submit';
   send.disabled = !stopLabel && !canSend;
   $('send-icon').toggleAttribute('hidden', !!stopLabel);
@@ -518,7 +558,8 @@ function renderComposer(s) {
   commandStop.hidden = !stopLabel;
   if (stopLabel) commandStop.querySelector('span').textContent = t(stopLabel);
   const progress = $('answer-progress');
-  const status = s.generatingNotes ? t('Generating notes…') : s.busy ? t('Generating answer…') : '';
+  const status = s.mcp?.running ? t('Using MCP…') : s.generatingNotes ? t('Generating notes…') : s.busy ? t('Generating answer…')
+    : s.webhooks?.notice ? t(s.webhooks.notice) : '';
   if (progress.textContent !== status) progress.textContent = status;
   $('screen').disabled = $('image').disabled = paused;
   const hint = s.preferences.transcribeMode ? 'Transcribe mode · queued screenshots are sent as text' : 'Enter your question…';
@@ -527,6 +568,7 @@ function renderComposer(s) {
   question.placeholder = t(s.live ? liveHint : s.transcribing ? 'Transcribing screenshots…' : hint);
 
   const withShortcut = (label, key) => t(label) + (key ? ' · ' + formatShortcut(key, s).replaceAll('+', '–') : '');
+  $('open-notepad').title = withShortcut('My notes', s.preferences.shortcuts?.notepad);
   const liveAction = liveFiles ? 'Send files to GPT Live' : 'End Live and send as text';
   if (!stopLabel) send.title = withShortcut(s.live ? liveAction : 'Send message, attached files and new speech', assist);
   const canadian = !s.windows && !s.linux && screenshot === "Control+Alt+'";
@@ -545,6 +587,7 @@ function restoreDraft(session) {
   question.value = session.draft || '';
 }
 
+let scheduleMask;
 function render(s) {
   const focused = document.activeElement;
   const enteringMini = s.mini && !state?.mini;
@@ -553,7 +596,10 @@ function render(s) {
   const languageChanged = locale !== nextLocale;
   locale = nextLocale;
   t = translator(locale);
-  localizeDocument(document, locale);
+  if (!state || languageChanged) {
+    localizeDocument(document, locale);
+    document.body.hidden = false;
+  }
   window.ArtemioControls.renderHideWindowsButton(s);
   const expanding = state?.compact && !s.compact;
   const collapsing = state?.compact === false && s.compact;
@@ -573,6 +619,15 @@ function render(s) {
   }
   restoreDraft(s.session);
   state = s;
+  if (s.waylandMask) {
+    scheduleMask ||= window.createPanelMask(() => state, rects => act('pointer-region', rects));
+    scheduleMask();
+  }
+  document.documentElement.toggleAttribute('data-fluent', !!s.windows);
+  document.documentElement.toggleAttribute('data-snap-layouts', !!s.snapLayouts);
+  if (s.snapLayouts) document.body.dataset.caption = s.launchName?.title || 'Artёmio';
+  desktopTools.render();
+  renderDetachedTabs();
   document.body.toggleAttribute('inert', !!s.interactionLocked);
   if (!s.clickThrough || s.compact || s.requestPreview) changeClickRegion(false);
   const incognito = !!s.session.incognito;
@@ -684,11 +739,19 @@ function renderScreenMoments(s) {
       t(target ? 'Active sources: {active} of {total}' : 'Active monitors: {active} of {total}', {active:context.active, total}));
   }
   const slots = new Map();
-  if (context?.answerIndex >= 0) slots.set($('messages').children[context.answerIndex], context.answer);
+  if (context?.answerIndex >= 0) {
+    const row = $('messages').children[context.answerIndex];
+    chatMessages.reveal(row);
+    slots.set(row, context.answer);
+  }
   for (const moment of [context?.spoken, context?.answer]) {
     if (!moment?.entry) continue;
     const index = s.session.transcriptGroups.findIndex(line => line.keys.includes(moment.entry));
-    if (index >= 0) slots.set($('transcript-lines').children[index], moment);
+    if (index >= 0) {
+      const row = $('transcript-lines').children[index];
+      virtualTranscript.reveal(row);
+      slots.set(row, moment);
+    }
   }
   for (const strip of document.querySelectorAll('.screen-moment')) {
     if (!slots.has(strip.parentElement)) strip.remove();
@@ -731,37 +794,85 @@ function renderScreenMoments(s) {
   }
 }
 
-function renderTranscriptRows(session, lines) {
-  const identity = JSON.stringify([locale, session, lines]);
-  if (transcriptKey === identity) return;
-  const content = $('transcript');
-  const remaining = content.scrollHeight - content.clientHeight - content.scrollTop;
-  const follow = (currentView === 'transcript' || currentView === 'split') && remaining < 100 && !content.contains(document.activeElement);
+function transcriptMarkup(line, index) {
   const explain = escape(t('Explain this utterance'));
-  const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
-  const html = lines.map((line, index) => {
-    const date = new Date(line.at * 1000);
-    const time = Number.isFinite(date.getTime()) ? clock.format(date) : date.toString();
-    return `<article class="transcript-line" data-transcript-index="${index}">
-        <div class="who">${escape(transcriptSpeaker(line, t))}<time>${time}</time></div>
+  const date = new Date(line.at * 1000);
+  const time = Number.isFinite(date.getTime()) ? transcriptRows.clock.format(date) : date.toString();
+  return `<div class="who">${escape(transcriptSpeaker(line, t))}<time>${time}</time></div>
         <div class="transcript-text">${escape(line.text)}${line.corrections?.length
           ? `<details class="original-speech"><summary>${escape(t('Original recognition'))}</summary>${escape(line.corrections.join('\n'))}</details>` : ''}</div>
         <button type="button" class="transcript-explain" data-transcript-explain title="${explain}" aria-label="${explain}" aria-haspopup="dialog" aria-controls="transcript-explanation">?</button>
         <div id="transcript-reply-${index}" class="transcript-reply" hidden>
           <div class="markdown" id="transcript-answer-${index}"></div>
           <button type="button" class="quiet" data-transcript-answer aria-expanded="false" aria-controls="transcript-answer-${index}" hidden></button>
-        </div>
-      </article>`;
+        </div>`;
+}
+
+const transcriptControls = new Map();
+const virtualTranscript = window.createArtemioVirtualRows($('transcript'), $('transcript-lines'),
+  (row, index) => {
+    mountTranscript(row, index);
+    updateTranscriptRow(row, transcriptControls.get(row));
+  }, row => transcriptControls.delete(row));
+
+function mountTranscript(row, index) {
+  row.innerHTML = transcriptMarkup(transcriptRows.lines[index], index);
+  transcriptControls.set(row, {
+    text: row.querySelector('.transcript-text'), explain: row.querySelector('[data-transcript-explain]'),
+    reply: row.querySelector('.transcript-reply'), index,
   });
+}
+
+function renderTranscriptRows(session, lines) {
+  const list = $('transcript-lines');
+  const previous = transcriptRows?.locale === locale && transcriptRows.session === session ? transcriptRows.keys : [];
+  // Late segments and merged utterances can replace the last group or insert
+  // an earlier one. Keep the stable prefix, including focus and open details.
+  if (previous.length && transcriptRows.lines === lines && state?.panelVersion) return;
+  const keys = lines.map((line, i) => previous[i] && state?.panelVersion && line === transcriptRows.lines[i]
+    ? previous[i] : JSON.stringify(line));
+  let start = 0;
+  while (start < keys.length && keys[start] === previous[start]) start++;
+  if (start === keys.length && start === list.children.length && transcriptRows?.session === session) {
+    transcriptRows.lines = lines;
+    return;
+  }
+  const content = $('transcript');
+  const remaining = content.scrollHeight - content.clientHeight - content.scrollTop;
+  const follow = (currentView === 'transcript' || currentView === 'split') && remaining < 100 && !content.contains(document.activeElement);
+  const clock = transcriptRows?.locale === locale ? transcriptRows.clock
+    : new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
+  const html = lines.slice(start).map((_, i) =>
+    `<article class="transcript-line" data-transcript-index="${start+i}"></article>`).join('');
   $('transcript-empty').hidden = lines.length > 0;
-  $('transcript-lines').innerHTML = html.join('');
-  transcriptKey = identity;
+  if (!start) {
+    virtualTranscript.clear();
+    transcriptControls.clear();
+    list.innerHTML = html;
+  } else {
+    while (list.children.length > start) {
+      const row = list.lastElementChild;
+      virtualTranscript.forget(row);
+      transcriptControls.delete(row);
+      row.remove();
+    }
+    if (html) list.insertAdjacentHTML('beforeend', html);
+  }
+  transcriptRows = { locale, session, keys, lines, clock };
+  // Also revisit the old tail as it enters or leaves the virtualized area.
+  const first = lines.length < 96 || previous.length < 96 ? 0 : Math.max(0, start - 8);
+  for (let i = first; i < lines.length; i++) {
+    const row = list.children[i];
+    const estimate = 22 + Math.max(1, Math.ceil(lines[i].text.length / 50)) * 22;
+    if (virtualTranscript.ready(row, i, lines.length, estimate) && !transcriptControls.has(row)) mountTranscript(row, i);
+  }
   if (follow) content.scrollTop = content.scrollHeight;
 }
 
 function showTranscriptEntry(key, noteLink) {
   const index = state.session.transcriptGroups.findIndex(line => line.keys.includes(key));
   const list = $('transcript-lines');
+  virtualTranscript.reveal(list.children[index]);
   const text = list.children[index]?.querySelector('.transcript-text');
   if (!text) return;
   const wasExpanded = $('transcript').classList.contains('notes-expanded');
@@ -926,6 +1037,7 @@ function openExplanation(group) {
 $('close-explanation').onclick = () => explanationDialog.close();
 $('regenerate-explanation').onclick = requestExplanation;
 
+let updateTranscriptRow;
 function renderTranscript(s) {
   const lines = s.session.transcriptGroups;
   renderTranscriptRows(s.session.id, lines);
@@ -937,21 +1049,25 @@ function renderTranscript(s) {
   });
   const explained = new Set(s.session.transcriptReplies?.map(reply => reply.transcriptEntry));
   if (pendingExplanation) explained.add(pendingExplanation.transcriptEntries.at(-1));
-  for (const row of $('transcript-lines').children) {
-    const { keys } = lines[Number(row.dataset.transcriptIndex)];
-    const text = row.querySelector('.transcript-text');
-    if (keys.includes(currentTranscriptEntry)) text.setAttribute('aria-current', 'true');
-    else text.removeAttribute('aria-current');
-    row.querySelector('[data-transcript-explain]').disabled = !canExplain(s) && !keys.some(key => explained.has(key));
-    const reply = row.querySelector('.transcript-reply');
+  const available = canExplain(s);
+  updateTranscriptRow = (row, { text, explain, reply, index }) => {
+    const { keys } = lines[index];
+    const current = keys.includes(currentTranscriptEntry);
+    if (current !== text.hasAttribute('aria-current')) {
+      if (current) text.setAttribute('aria-current', 'true');
+      else text.removeAttribute('aria-current');
+    }
+    const disabled = !available && !keys.some(key => explained.has(key));
+    if (explain.disabled !== disabled) explain.disabled = disabled;
     let linked;
     for (const key of keys) {
       const candidate = linkedReplies.get(key);
       if (candidate && (!linked || candidate.index > linked.index)) linked = candidate;
     }
-    reply.hidden = !linked;
+    if (reply.hidden !== !linked) reply.hidden = !linked;
     if (linked) renderTranscriptReply(reply, linked.message);
-  }
+  };
+  for (const [row, controls] of transcriptControls) updateTranscriptRow(row, controls);
   renderExplanation();
 }
 function attachmentChip(file, index) {
@@ -1021,9 +1137,12 @@ const chatMessages = window.createArtemioChatMessages({
     render(snapshot);
     question.focus({ preventScroll: true });
   },
-  onRender: session => {
-    chatViewport.renderTurn(session);
-    chatSearch.update();
+  search: chatSearch,
+  onRender: (session, streaming, changedIndex) => {
+    // A delta cannot change turn navigation. The stream listener handles
+    // scrolling after updating both the answer and any transcript preview.
+    if (!streaming) chatViewport.renderTurn(session);
+    chatSearch.update(false, changedIndex);
   },
 });
 
@@ -1147,7 +1266,7 @@ composer.onsubmit = event => {
   return submit('assist');
 };
 function stopComposer() {
-  if (state?.busy) return act('stop');
+  if (state?.busy || state?.mcp?.running) return act('stop');
   if (state?.voiceActive) return act('stop-voice');
 }
 $('send').onclick = stopComposer;
@@ -1376,6 +1495,7 @@ question.onkeydown = event => {
 };
 let passingClicks = false;
 function changeClickRegion(pass) {
+  if (state?.waylandMask) return;
   if (pass === passingClicks) return;
   passingClicks = pass;
   void act('pointer-region', pass);
@@ -1402,12 +1522,12 @@ window.ArtemioKeyboard.install({
   t: (key, values) => t(key, values), getState: () => state,
   areas: [
     ['.composer', '#question'], ['#view-nav', '[data-view][aria-pressed="true"]'],
-    ['#chat-search'], ['#teleprompter', '#prompter-input, #prompter-text'],
+    ['#chat-search'], ['#teleprompter', '#prompter-input, #prompter-add-files, #prompter-draft, #prompter-cancel, #prompter-text'],
     ['#content', '#messages > article[tabindex="0"], #tracker-edit, #tracker-plan'],
     ['.session-transcript', '#transcript-lines > article[tabindex="0"]'],
     ['#notes'], ['footer'], ['.toolbar'], ['.commandbar'],
   ],
-  horizontal: '.commandbar, #view-nav, .toolbar, footer, .prompter-tools',
+  horizontal: '.commandbar, #view-nav, .toolbar, footer, .prompter-tools, #prompter-modes',
   hints: s => [
     ['Insert a line break', 'Shift+Enter'],
     ['Message actions', '↑ / ↓, Enter'],
@@ -1436,7 +1556,7 @@ document.addEventListener('close', event => {
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
   if (chatVisible() && !state?.compact && $('quick-settings').hidden) {
-    if ($('chat-search').hidden && codeBlocks.runShortcut(event)) return;
+    if ($('chat-search').hidden && codeBlocks.runShortcut(event, chatMessages.reveal)) return;
     chatMessages.choiceShortcut(event);
   }
   if (event.key === 'Escape' && (chatMessages.popupOpen || connectionInfo.open || $('branch-picker').getAttribute('aria-expanded') === 'true')) return;
@@ -1455,7 +1575,64 @@ document.addEventListener('keydown', event => {
   else if (!event.target.matches?.('input, textarea, select, [contenteditable]')) question.focus();
 });
 const draftActions = new Set(['assist', 'screen', 'screen-transcript']);
-async function submit(kind = 'assist') {
+const mcpDialog = $('mcp-dialog');
+const mcpTool = $('mcp-tool');
+const mcpInput = $('mcp-input');
+let mcpSession, mcpRevision;
+$('mcp-open').onclick = () => openChatControl(() => {
+  if (!state?.mcp?.enabled || state.session.incognito) return;
+  if (!state.mcp.tools.length) return act('open-dashboard', 'mcp');
+  mcpSession = state.session.id;
+  mcpRevision = state.mcp.revision;
+  const kinds = { tool: 'Tool', prompt: 'Prompt', resource: 'Resource' };
+  const options = state.mcp.tools.map(item => [item.key, [item.server, t(kinds[item.kind]), item.name].join(' · ')]);
+  updateOptions(mcpTool, [['auto', t('Let the model choose')], ...options], 'auto');
+  $('mcp-question').value = question.value;
+  mcpTool.onchange();
+  mcpDialog.showModal();
+});
+mcpTool.onchange = async () => {
+  const key = mcpTool.value;
+  const item = state.mcp.tools.find(tool => tool.key === key);
+  mcpInput.value = '';
+  $('mcp-error').hidden = true;
+  $('mcp-args-row').hidden = !item || item.kind === 'resource';
+  $('mcp-details').hidden = true;
+  $('mcp-details').open = false;
+  if (!item || item.kind === 'resource') return;
+  const { value } = await act('mcp-describe', key);
+  if (!value || mcpTool.value !== key || !mcpDialog.open) return;
+  $('mcp-schema').textContent = [value.description, JSON.stringify(value.inputSchema, null, 2)].filter(Boolean).join('\n');
+  $('mcp-details').hidden = false;
+};
+$('mcp-cancel').onclick = () => mcpDialog.close();
+mcpDialog.onclose = () => {
+  mcpInput.value = $('mcp-question').value = $('mcp-schema').textContent = '';
+};
+$('mcp-form').onsubmit = event => {
+  event.preventDefault();
+  const text = $('mcp-question').value.trim();
+  if (!text) return $('mcp-question').focus();
+  if (state.session.id !== mcpSession || state.mcp?.revision !== mcpRevision) return mcpDialog.close();
+  const key = mcpTool.value;
+  const selected = state.mcp.tools.find(tool => tool.key === key);
+  const selection = { key, revision: mcpRevision };
+  if (selected?.kind === 'resource') selection.args = {};
+  else if (selected && mcpInput.value.trim()) {
+    try { selection.args = JSON.parse(mcpInput.value); } catch { selection.args = null; }
+    if (!selection.args || typeof selection.args !== 'object' || Array.isArray(selection.args)) {
+      $('mcp-error').textContent = t('Enter MCP arguments as a JSON object.');
+      $('mcp-error').hidden = false;
+      return mcpInput.focus();
+    }
+  }
+  mcpDialog.close();
+  question.value = text;
+  saveDraft();
+  return submit('assist', selection);
+};
+
+async function submit(kind = 'assist', mcp) {
   if (attachingMention || importingFiles || state?.busy || state?.capturing) return;
   if (state?.requesting && state?.live?.phase !== 'connected') return;
   if (state?.live && (kind !== 'assist' || (!question.value.trim() && !state.attachments?.length))) return;
@@ -1463,10 +1640,11 @@ async function submit(kind = 'assist') {
   quickSettings.close(false);
   const draft = draftActions.has(kind) ? question.value.trim() : null;
   if (kind === 'notes') showView('notes');
-  else showChat();
+  else showAnswerView();
   if (state?.live && !draft) return act('live-send-files', state.live.id);
   const sessionId = state?.session?.id;
-  const { ok, value } = await act('ask', { kind, text: draft ?? '', sessionId });
+  const { ok, value } = mcp ? await act('mcp-ask', { text: draft, sessionId, selection: mcp })
+    : await act('ask', { kind, text: draft ?? '', sessionId });
   // Another branch may have an identical draft by the time the request returns.
   if (ok && value !== false && sessionId === state?.session?.id && draft !== null && draft === question.value.trim()) {
     question.value = '';
@@ -1545,13 +1723,19 @@ function focusView(view) {
   (row || $(transcript ? 'transcript' : 'content')).focus();
 }
 
+const desktopTools = window.createArtemioDesktopTools({
+  act, t: key => t(key), getState: () => state, saveWorkspace, menu: $('more-toggle'),
+});
 function paletteCommands() {
   const shortcut = name => formatShortcut(state.preferences.shortcuts?.[name], state);
   const view = name => () => openPanelControl(() => focusView(name));
   const entries = [
+    ...desktopTools.commands(),
+    ['Floating toolbar', () => act(state.detachedViews?.includes('toolbar') ? 'dock-view' : 'detach-view', 'toolbar')],
     ['Find in chat', () => panelCommands.get('find-chat')(), shortcut('findChat')],
     ['Type a question', () => question.focus(), shortcut('focus')],
     ['Chat', view('chat')], ['Tracker', view('tracker')], ['Transcript', view('transcript')], ['Session notes', view('notes')],
+    ['My notes', () => $('open-notepad').click(), shortcut('notepad')],
     ['Quick settings', () => $('quick-toggle').click()],
     ['Open Dashboard', () => act('open-dashboard'), formatShortcut('CommandOrControl+,', state)],
     [miniLabel(state.mini), () => $('mini-toggle').click()],
@@ -1559,6 +1743,7 @@ function paletteCommands() {
   ];
   if (!state.mini) entries.push(
     ['Chat and transcript', view('split')],
+    ...['chat', 'transcript'].map(name => [detachedLabel(name), () => detachView(name)]),
     [document.body.classList.contains('zen') ? 'Exit focus mode' : 'Focus mode', () => openPanelControl(() => {
       $('zen-toggle').click();
       $('zen-toggle').focus();
@@ -1566,7 +1751,7 @@ function paletteCommands() {
     ['Teleprompter', () => openPanelControl(() => {
       showView('chat');
       if ($('teleprompter').hidden) $('prompter-toggle').click();
-      else ($('prompter-editor').hidden ? $('prompter-text') : $('prompter-input')).focus();
+      else teleprompter.focus();
     })],
   );
   // Use the same controls and availability rules as mouse and Tab activation.
@@ -1591,6 +1776,7 @@ function paletteCommands() {
   button('listen', null, 'listen');
   button('live-toggle');
   button('live-mute');
+  button('mcp-open', 'Use MCP');
   button('privacy-toggle');
   button('previous-answer', 'Previous reply', 'previousAnswer');
   button('next-answer', 'Next reply', 'nextAnswer');
@@ -1628,6 +1814,8 @@ const commandPalette = window.createArtemioCommandPalette({
   t: key => t(key), getState: () => state, navigate: page => act('open-dashboard', page), commands: paletteCommands,
 });
 const panelCommands = new Map([
+  ['tasks', () => openPanelControl(() => desktopTools.open('tasks'))],
+  ['workspaces', () => desktopTools.open('workspaces')],
   ['command-palette', () => {
     quickSettings.close();
     if (!$('project-menu').hidden) projectFolders.close(true);
@@ -1647,6 +1835,7 @@ const panelCommands = new Map([
 ]);
 for (const kind of ['assist', 'latest', 'screen-transcript']) panelCommands.set(kind, () => submit(kind));
 window.artemio.onCommand?.(name => {
+  if (typeof name?.pinnedFooter === 'boolean') return document.body.classList.toggle('pinned-footer', name.pinnedFooter);
   if (name?.pointerAt === null) return changeClickRegion(false);
   if (Array.isArray(name?.pointerAt)) return checkPointer({ clientX: name.pointerAt[0], clientY: name.pointerAt[1] });
   if (name?.endLive) return liveView.release(name.endLive);
@@ -1664,9 +1853,10 @@ window.artemio.onNavigate?.(async view => {
     return restoreWorkspace(view.workspace);
   }
   if (state?.compact) await expandPanel();
-  if (typeof view?.transcriptEntry === 'string') {
+  if (view?.dock) focusView(view.dock);
+  else if (typeof view?.transcriptEntry === 'string') {
     showTranscriptEntry(view.transcriptEntry);
-  } else if (view === 'chat') showChat();
+  } else if (view === 'chat') showAnswerView();
   else focusView(view);
 });
 function scrollContent(top) {
@@ -1677,7 +1867,28 @@ function scrollContent(top) {
   content.scrollBy({ top, behavior: reduced ? 'instant' : 'smooth' });
 }
 window.artemio.onScroll?.(scrollContent);
-window.artemio.onState(render);
+let panelSequence = 0;
+window.artemio.onState(packet => {
+  const sequence = ++panelSequence;
+  const patch = packet.transcriptPatch;
+  if (!patch) return render(packet);
+  const before = state;
+  if (before?.panelVersion !== patch.from || before.session.id !== packet.session.id) {
+    // Reloads and independent snapshots can break the delta chain. A new
+    // snapshot resets the sender. Never overwrite a more recent update.
+    void window.artemio.snapshot().then(full => {
+      if (panelSequence === sequence && before === state && full.session) render(full);
+    });
+    return;
+  }
+  const session = { ...packet.session };
+  for (const field of ['transcript', 'transcriptGroups']) {
+    const rows = before.session[field];
+    const change = patch[field];
+    session[field] = change ? rows.slice(0, change[0]).concat(change[1]) : rows;
+  }
+  render({ ...packet, session });
+});
 // A full state can also arrive on reload, between these lifecycle events.
 let streamBoundary;
 window.artemio.onAnswerStart?.(event => { streamBoundary = { ...event, closed: false }; });

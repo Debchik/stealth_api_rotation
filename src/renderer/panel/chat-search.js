@@ -1,31 +1,21 @@
-window.createArtemioChatSearch = function createChatSearch({ $, t }) {
-  let chatMatches = [], chatMatchIndex = 0, searchPreviousFocus;
-
-  function findChatMatches(query) {
-    if (!query) return [];
-    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-    const matches = [];
+window.createArtemioChatSearch = function createChatSearch({ $, t, rowBody, reveal, getSession, getLocale }) {
+  // Offscreen messages keep searchable text, never DOM ranges. Only a
+  // mounted row needs the text-node offsets used by CSS Highlights.
+  const textIndex = new WeakMap();
+  const list = $('messages');
+  let entries = [], query = '', pattern, total = 0, chatMatchIndex = 0, searchPreviousFocus;
+  let highlights;
+  function collectBlocks(body, mounted) {
+    const blocks = [];
     let text = '', segments = [];
-
     function finishBlock() {
-      let first = 0;
-      for (const match of text.matchAll(pattern)) {
-        const start = match.index, end = start + match[0].length;
-        while (segments[first].end <= start) first++;
-        let last = first;
-        while (segments[last].end < end) last++;
-        const range = document.createRange();
-        range.setStart(segments[first].node, start - segments[first].start);
-        range.setEnd(segments[last].node, end - segments[last].start);
-        matches.push(range);
-      }
+      if (text) blocks.push({ text, segments });
       text = '';
       segments = [];
     }
-
     function collect(node) {
       if (node.nodeType === Node.TEXT_NODE) {
-        segments.push({ node, start: text.length, end: text.length + node.length });
+        if (mounted && node.length) segments.push({ node, start: text.length, end: text.length + node.length });
         text += node.data;
         return;
       }
@@ -35,19 +25,84 @@ window.createArtemioChatSearch = function createChatSearch({ $, t }) {
       for (const child of node.childNodes) collect(child);
       if (block) finishBlock();
     }
+    collect(body);
+    finishBlock();
+    return blocks;
+  }
 
-    for (const body of $('messages').querySelectorAll('.message > :is(.text, .markdown)')) collect(body);
-    return matches;
+  function indexRow(row, index) {
+    const mounted = row.hasChildNodes();
+    const item = getSession().messages[index];
+    const saved = textIndex.get(row);
+    let blocks;
+    if (mounted) {
+      const body = row.querySelector(':scope > :is(.text, .markdown)');
+      blocks = body ? collectBlocks(body, true) : [];
+    } else {
+      const key = JSON.stringify([getLocale(), item.role, item.text, item.labelKey, item.transcriptLabel, item.codeVersions, item.state]);
+      if (saved?.key === key) blocks = saved.blocks;
+      else {
+        blocks = collectBlocks(rowBody(index), false);
+        textIndex.set(row, { key, blocks });
+      }
+    }
+    const ranges = [];
+    let count = 0;
+    for (const { text, segments } of blocks) {
+      let first = 0;
+      for (const match of text.matchAll(pattern)) {
+        count++;
+        if (!mounted) continue;
+        const start = match.index, end = start + match[0].length;
+        while (segments[first].end <= start) first++;
+        let last = first;
+        while (segments[last].end < end) last++;
+        const range = document.createRange();
+        range.setStart(segments[first].node, start - segments[first].start);
+        range.setEnd(segments[last].node, end - segments[last].start);
+        highlights.add(range);
+        ranges.push(range);
+      }
+    }
+    return { row, count, ranges };
+  }
+
+  function release(index) {
+    const entry = entries[index];
+    if (!entry) return;
+    for (const range of entry.ranges) {
+      highlights.delete(range);
+      CSS.highlights.get('chat-current-match')?.delete(range);
+    }
+    entry.ranges = [];
+  }
+
+  function refresh(row, index) {
+    if (!query || entries[index]?.row !== row) return;
+    release(index);
+    total -= entries[index].count;
+    entries[index] = indexRow(row, index);
+    total += entries[index].count;
+    chatMatchIndex = Math.min(chatMatchIndex, Math.max(0, total - 1));
+    showChatMatch();
+  }
+
+  function currentRange(scroll) {
+    let offset = chatMatchIndex;
+    for (const [index, entry] of entries.entries()) {
+      if (offset >= entry.count) { offset -= entry.count; continue; }
+      if (scroll && !entry.ranges.length) reveal(entry.row);
+      return entries[index].ranges[offset];
+    }
   }
 
   function showChatMatch(scroll = false) {
-    const total = chatMatches.length;
     const status = $('chat-search-count');
     const label = total ? t('{current} of {total}', { current: chatMatchIndex + 1, total })
       : $('chat-search-input').value.trim() ? t('No matches') : '';
     if (status.textContent !== label) status.textContent = label;
     $('chat-search-prev').disabled = $('chat-search-next').disabled = total < 2;
-    const active = chatMatches[chatMatchIndex];
+    const active = currentRange(scroll);
     if (!active) {
       CSS.highlights.delete('chat-current-match');
       return;
@@ -70,19 +125,30 @@ window.createArtemioChatSearch = function createChatSearch({ $, t }) {
     }
   }
 
-  function updateChatSearch(reset = false) {
+  function updateChatSearch(reset = false, changedIndex) {
     if ($('chat-search').hidden) return;
-    chatMatches = findChatMatches($('chat-search-input').value.trim());
-    chatMatchIndex = reset ? 0 : Math.min(chatMatchIndex, Math.max(0, chatMatches.length - 1));
-    const highlights = new Highlight();
-    for (const match of chatMatches) highlights.add(match);
+    const value = searchInput.value.trim();
+    if (value === query && changedIndex !== undefined && entries.length === list.children.length) {
+      if (value) refresh(list.children[changedIndex], changedIndex);
+      return;
+    }
+    query = value;
+    entries = [];
+    total = 0;
+    highlights = new Highlight();
+    if (query) {
+      pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+      entries = Array.from(list.children, indexRow);
+      for (const entry of entries) total += entry.count;
+    }
+    chatMatchIndex = reset ? 0 : Math.min(chatMatchIndex, Math.max(0, total - 1));
     CSS.highlights.set('chat-match', highlights);
     showChatMatch(reset);
   }
 
   function stepChatMatch(step) {
-    if (!chatMatches.length) return;
-    chatMatchIndex = (chatMatchIndex + step + chatMatches.length) % chatMatches.length;
+    if (!total) return;
+    chatMatchIndex = (chatMatchIndex + step + total) % total;
     showChatMatch(true);
   }
 
@@ -101,7 +167,10 @@ window.createArtemioChatSearch = function createChatSearch({ $, t }) {
     $('chat-search-prev').disabled = $('chat-search-next').disabled = true;
     CSS.highlights.delete('chat-match');
     CSS.highlights.delete('chat-current-match');
-    chatMatches = [];
+    entries = [];
+    query = '';
+    highlights = undefined;
+    total = 0;
     chatMatchIndex = 0;
     if (restoreFocus) {
       const target = searchPreviousFocus?.isConnected && searchPreviousFocus !== document.body ? searchPreviousFocus : $('question');
@@ -131,5 +200,5 @@ window.createArtemioChatSearch = function createChatSearch({ $, t }) {
     return false;
   }
 
-  return { open, close: closeChatSearch, update: updateChatSearch, handleKey };
+  return { open, refresh, release, close: closeChatSearch, update: updateChatSearch, handleKey };
 };

@@ -109,15 +109,19 @@ window.createArtemioCodeBlockControls = function createCodeBlockControls({ $, ac
     };
   }
 
-  function runShortcut(event) {
+  function runShortcut(event, revealMessage) {
     const primary = getState().windows || getState().linux ? event.ctrlKey && !event.metaKey : event.metaKey && !event.ctrlKey;
     if (event.target?.closest?.('input,textarea,select,[contenteditable],dialog')) return false;
     if (event.repeat || event.isComposing || event.altKey || !primary ||
         (event.code !== 'KeyG' && event.key?.toLowerCase() !== 'g')) return false;
     const selector = event.shiftKey ? '.code-explain' : '.code-run';
     const current = event.target?.closest?.('.code-block');
-    const button = current?.querySelector(selector) ||
-      [...$('messages').querySelectorAll(selector)].findLast(item => !item.hidden && !item.disabled);
+    let button = current?.querySelector(selector);
+    // The latest runnable block may be outside the visible part of the chat.
+    for (let row = $('messages').lastElementChild; !button && row; row = row.previousElementSibling) {
+      if (!row.hasChildNodes() && row.classList.contains('assistant')) revealMessage?.(row);
+      button = [...row.querySelectorAll(selector)].findLast(item => !item.hidden && !item.disabled);
+    }
     if (!button || button.hidden || button.disabled || running) return false;
     event.preventDefault();
     button.scrollIntoView?.({ block: 'nearest' });
@@ -399,6 +403,7 @@ window.createArtemioCodeBlockControls = function createCodeBlockControls({ $, ac
 
   return {
     prepare, renderDialog, openFor, copyFor, runShortcut,
+    release: row => renderedBlocks.delete(row),
     close: closeCodeLanguageDialog,
     get open() { return $('code-language-dialog').open; },
   };

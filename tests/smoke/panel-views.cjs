@@ -60,9 +60,30 @@ async function smoke() {
       web.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
       if (selector) await wait(`document.activeElement.matches(${JSON.stringify(selector)})`);
     }
-    return { win, web, run, wait, capture, key };
+    async function pressDropdown(selector) {
+      const target = `document.querySelector(${JSON.stringify(selector)})`;
+      const size = () => run(`(() => {
+        const element = ${target};
+        for (const animation of element.getAnimations()) animation.finish();
+        const { width, height } = element.getBoundingClientRect();
+        return [width, height];
+      })()`);
+      await run(`${target}.focus()`);
+      const before = await size();
+      web.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+      await wait(`${target}.matches(':active')`);
+      assert.deepEqual(await size(), before, selector + ' resized on press');
+      web.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+    }
+    return { win, web, run, wait, capture, key, pressDropdown };
   }
-  const { win, web, run, wait, capture, key } = await load('panel', fixture.panelLayout.initialSize());
+  const { win, web, run, wait, capture, key, pressDropdown } = await load('panel', fixture.panelLayout.initialSize());
+  const nativeTools = path.join(__dirname, '../../.build/ArtemioWindowFocus.node');
+  const nativeResize = process.platform === 'darwin' && fs.existsSync(nativeTools);
+  if (nativeResize) {
+    const { bindPanelResize } = require('../../src/main/windows/panel-layout.cjs');
+    bindPanelResize(win, require(nativeTools).setPanelFooter, () => true);
+  }
   const dashboard = await load('dashboard', { width: 760, height: 560 });
   console.log('GPU compositing', app.getGPUFeatureStatus().gpu_compositing);
   const choose = (target, query) => target(`(() => {
@@ -94,12 +115,60 @@ async function smoke() {
     web.send('state', snapshot);
     await wait("locale === '" + locale + "' && $('transcript-lines').childElementCount === " + lines.length);
     await dashboard.wait("locale === '" + locale + "'");
-    await dashboard.run("$('dashboard-commands').click()");
+    await dashboard.pressDropdown('#dashboard-commands');
     await dashboard.wait("document.activeElement === document.querySelector('#command-palette input')");
     await dashboard.capture('dashboard-' + locale);
     await choose(dashboard.run, locale === 'ru' ? 'оформление' : 'appearance');
     await dashboard.wait(`page === 'settings' && !document.querySelector('[data-settings-page="appearance"]').hidden`);
-    await dashboard.run("showPage('start')");
+    const onAccent = await dashboard.run("getComputedStyle(document.querySelector('button.primary')).color");
+    if (!nativeTheme.inForcedColorsMode) {
+      const marks = await dashboard.run(`[
+        getComputedStyle(document.querySelector('.theme-choice input:checked'), '::after').backgroundColor,
+        getComputedStyle(document.querySelector('input[type=checkbox]:not([role=switch]):checked'), '::before').backgroundColor,
+        getComputedStyle(document.querySelector('input[role=switch]:checked'), '::after').backgroundColor,
+      ]`);
+      assert.deepEqual(marks, [onAccent, onAccent, onAccent]);
+      await pressDropdown('#quick-toggle');
+      await wait("!$('quick-settings').hidden && $('quick-on-top').checked");
+      assert.ok(await run(`(() => {
+        const menu = $('quick-settings');
+        const animations = menu.getAnimations();
+        for (const animation of animations) animation.currentTime = 0;
+        const start = menu.getBoundingClientRect();
+        for (const animation of animations) animation.finish();
+        const end = menu.getBoundingClientRect();
+        return start.width === end.width && start.height === end.height;
+      })()`), 'Quick settings resized while opening');
+      await pressDropdown('#context-displays > summary');
+      await wait("$('context-displays').open");
+      await run("$('context-displays').open = false");
+      assert.equal(await run("getComputedStyle($('quick-on-top'), '::after').backgroundColor"), onAccent);
+      await run("$('quick-close').click()");
+    }
+    await dashboard.run("showPage('history')");
+    if (locale === 'ru') {
+      await dashboard.wait("$('usage-data').textContent !== t('Loading')");
+      await dashboard.run("$('usage-summary').textContent = 'За 30 дней · ≈1 234 567 890 123 токена · ≈12 345 678,9012 $'");
+    }
+    const usageHeading = () => dashboard.run(`(() => {
+      const card = $('history-usage');
+      const summary = card.querySelector('summary');
+      const outer = card.getBoundingClientRect();
+      const inner = summary.getBoundingClientRect();
+      return [inner.left - outer.left, inner.top - outer.top, outer.right - inner.right, inner.height];
+    })()`);
+    const closed = await usageHeading();
+    assert.ok(closed.slice(0, 3).every(gap => gap >= 0), 'Usage heading extends outside its card');
+    await dashboard.pressDropdown('#history-usage > summary');
+    await dashboard.wait("$('history-usage').open");
+    assert.deepEqual(await usageHeading(), closed);
+    await dashboard.run("$('history-usage').open = false; showPage('start')");
+    await dashboard.run("document.querySelector('.sidebar button.selected').focus()");
+    dashboard.web.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+    await dashboard.wait("document.activeElement.matches('.sidebar button.selected:active')");
+    assert.equal(await dashboard.run("getComputedStyle(document.activeElement.querySelector('span')).color"), onAccent);
+    assert.equal(await dashboard.run("getComputedStyle(document.activeElement.querySelector('path')).stroke"), onAccent);
+    dashboard.web.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
     await run(`$('question').value = ${JSON.stringify(draft)}; $('question').focus()`);
     await key('F6', '#show-chat');
     await key('Right', '#show-tracker');
@@ -153,16 +222,65 @@ async function smoke() {
     await capture('session-' + locale);
     await run("$('show-chat').click()");
     await capture('chat-' + locale);
+    if (locale === 'ru') {
+      await run(`
+        window.maskState = { waylandMask: true, clickThrough: true, preferences: { interactiveButtons: true } };
+        window.measureMask = window.createPanelMask(() => window.maskState, rects => { window.maskResult = rects; });
+        window.measureMask();
+      `);
+      await wait("window.maskResult?.length > 0");
+      assert.ok(await run("window.maskResult.every(([x,y,w,h]) => x >= 0 && y >= 0 && w > 0 && h > 0 && x+w <= innerWidth && y+h <= innerHeight)"));
+      await run("window.maskState.requestPreview = true; window.measureMask()");
+      await wait("!window.maskResult.length");
+      await run("window.maskState = undefined");
+    }
     win.setSize(930, 540);
     await wait('innerWidth === 930');
+    const panel = win.getBounds();
+    const bottomControls = () => run(`['more-toggle', 'model-toggle', 'privacy-toggle', 'connection-button'].map(id => {
+      const { top, bottom } = $(id).getBoundingClientRect();
+      return [id, innerHeight - top, innerHeight - bottom];
+    })`);
+    const offsets = await bottomControls();
+    const pinned = "document.body.classList.contains('pinned-footer')";
+    if (nativeResize) {
+      win.emit('will-resize', { preventDefault() {} }, { ...panel, height: 539 });
+      await wait(pinned);
+    }
+    for (const height of [360, 359, 310, 540]) {
+      win.setBounds({ ...panel, y: panel.y + panel.height - height, height });
+      await wait('innerHeight === ' + height);
+      assert.deepEqual(await bottomControls(), offsets, 'dragging the top edge to height ' + height);
+    }
+    if (nativeResize) {
+      win.emit('resized');
+      await wait('!' + pinned);
+      assert.equal(await run("getComputedStyle(document.querySelector('.toolbar')).opacity"), '1');
+    }
     await run("$('show-split').click()");
     await capture('wide-' + locale);
     await run("$('compact-toggle').click()");
     await wait("document.body.classList.contains('compact') && innerHeight === 180");
     assert.equal(win.getBounds().width, 930);
+    assert.deepEqual(await bottomControls(), offsets);
     await run("$('compact-toggle').click()");
     await wait("!document.body.classList.contains('compact')");
     await run("$('show-chat').click()");
+    for (const width of [360, 480, 600]) {
+      win.setSize(width, 540);
+      await wait('innerWidth === ' + width);
+      await run("$('show-split').click()");
+      await wait("currentView === 'split'");
+      const bounds = await run(`['transcript','content','session-toggle','hide-windows','more-toggle','privacy-toggle'].map(id => {
+        const { x, y, right, bottom } = $(id).getBoundingClientRect();
+        return { id, x, y, right, bottom };
+      })`);
+      assert.ok(bounds.every(rect => rect.x >= 0 && rect.right <= width && rect.bottom <= 540), JSON.stringify(bounds));
+      assert.ok(width < 590 ? bounds[0].bottom <= bounds[1].y : bounds[0].right <= bounds[1].x);
+      assert.ok(await run("!document.querySelector('.quick-strip').offsetHeight || $('content').getBoundingClientRect().bottom <= document.querySelector('.quick-strip').getBoundingClientRect().top"));
+      await capture('narrow-' + width + '-' + locale);
+      await run("$('show-chat').click()");
+    }
     win.setSize(690, 500);
     await wait('innerWidth === 690');
     console.log(locale, 'palette, split, focus, session, resize and compact passed');
@@ -178,6 +296,29 @@ async function smoke() {
   await dashboard.key('Return', '#keyboard-help .keyboard-list');
   await dashboard.key('Escape', '[data-keyboard-help]');
   console.log('Keyboard navigation passed in panel and Dashboard');
+
+  await dashboard.run("showPage('appearance'); $('palette-christmas').click()");
+  await wait("document.documentElement.dataset.palette === 'christmas'");
+  if (!nativeTheme.inForcedColorsMode) {
+    const motion = value => web.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value }],
+    });
+    const duration = () => run("parseFloat(getComputedStyle(document.querySelector('.christmas-lights i')).animationDuration)");
+    await motion('no-preference');
+    await run("$('question').blur()");
+    const idle = await duration();
+    assert.ok(await run(`[...document.querySelectorAll('.christmas-lights i')].some(lamp =>
+      lamp.offsetWidth && getComputedStyle(lamp).pointerEvents === 'none' &&
+      getComputedStyle(lamp).animationDelay !== getComputedStyle(document.querySelector('.christmas-lights i')).animationDelay)`));
+    await run("$('question').focus()");
+    assert.ok(await duration() < idle);
+    await motion('reduce');
+    assert.equal(await duration(), 0);
+    assert.equal(await run("getComputedStyle(document.querySelector('.snowfall'), '::before').animationName"), 'none');
+  }
+  await dashboard.run("$('palette-dark').click()");
+  await wait("!document.documentElement.dataset.palette");
+  assert.ok(await run("[...document.querySelectorAll('.snowfall, .christmas-lights')].every(el => !el.offsetWidth)"));
   assert.deepEqual(errors, []);
 }
 

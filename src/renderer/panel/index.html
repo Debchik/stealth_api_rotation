@@ -17,11 +17,17 @@
   <link rel="stylesheet" href="mini.css">
   <link rel="stylesheet" href="../shared/keyboard.css">
   <link rel="stylesheet" href="../../../node_modules/katex/dist/katex.min.css">
+  <link rel="stylesheet" href="../shared/desktop-tools.css">
+  <link rel="stylesheet" href="../shared/fluent.css">
+  <link rel="stylesheet" href="../shared/motion.css">
+  <link rel="stylesheet" href="responsive.css">
+  <link rel="stylesheet" href="../shared/christmas/theme.css">
 </head>
-<body>
+<body hidden>
+<div class="snowfall" aria-hidden="true"></div>
 <header class="commandbar">
   <div id="mini-heading">
-    <img src="../../../assets/artemio.svg" width="32" height="32" alt="" draggable="false">
+    <span class="app-logo"><img src="../../../assets/artemio.svg" width="32" height="32" alt="" draggable="false"></span>
     <div>
       <strong>Artёmio</strong>
       <svg id="mini-private" aria-hidden="true" viewBox="0 0 24 24" hidden><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -170,13 +176,16 @@
     <button id="image" aria-controls="attachment" type="button" title="Attach files" aria-label="Attach files" data-i18n-attrs="title,aria-label"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 13 L16 7 A3 3 0 0 1 20 11 L12 19 A5 5 0 0 1 5 12 L13 4"/></svg></button>
     <span id="incognito-badge" role="status" title="Artёmio won’t save this chat in History. Your provider may keep the data you send." data-i18n-attrs="title" hidden>
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M5 5a9.5 9.5 0 0 0 13.5 13.5M9 3a9.5 9.5 0 0 1 12 12M12 7v2M2 2l20 20"/>
+        <path fill="currentColor" stroke="none" d="M5 9l2-5a2 2 0 0 1 2.5-1.2L12 3.6l2.5-.8A2 2 0 0 1 17 4l2 5Z"/>
+        <path d="M2 11.5h20M10 17.5q2-1.5 4 0"/>
+        <circle cx="6.75" cy="17.5" r="3.25"/><circle cx="17.25" cy="17.5" r="3.25"/>
       </svg>
       <span data-i18n>Incognito</span>
     </span>
     <label class="question-field">
       <textarea id="question" rows="1" placeholder="Enter your question…" aria-label="Your question" aria-describedby="question-keys" aria-autocomplete="list" aria-controls="file-mention-options" data-i18n-attrs="placeholder,aria-label"></textarea>
     </label>
+    <button id="mcp-open" type="button" aria-haspopup="dialog" title="Use MCP" aria-label="Use MCP" data-i18n-attrs="title,aria-label" hidden>MCP</button>
     <button id="live-mute" type="button" aria-pressed="false" aria-label="Mute microphone" data-i18n-attrs="aria-label" hidden>
       <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-3 0h6"/><path id="live-slash" d="m3 3 18 18" hidden/></svg>
     </button>
@@ -189,6 +198,12 @@
       <svg id="send-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
       <svg id="stop-icon" aria-hidden="true" viewBox="0 0 24 24" hidden><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none"/></svg>
     </button>
+    <div class="christmas-lights" aria-hidden="true">
+      <span><i></i><i></i><i></i><i></i><i></i></span>
+      <span><i></i><i></i><i></i><i></i><i></i></span>
+      <span><i></i><i></i><i></i><i></i><i></i></span>
+      <span><i></i><i></i><i></i><i></i><i></i></span>
+    </div>
   </form>
   <section id="file-mentions" hidden aria-label="File suggestions" data-i18n-attrs="aria-label">
     <div class="file-mention-header">
@@ -225,6 +240,9 @@
   <button type="button" id="show-split" data-view="split" aria-pressed="false" aria-controls="chat transcript" aria-label="Chat and transcript" title="Chat and transcript" data-i18n-attrs="title,aria-label">
     <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M11 4v16"/></svg>
   </button>
+  <button type="button" id="detach-view" aria-label="Open chat in a separate window" title="Open chat in a separate window">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5M14 3h7v7m0-7L10 14"/></svg>
+  </button>
   <button type="button" id="zen-toggle" aria-pressed="false" aria-label="Focus mode" title="Focus mode" data-i18n-attrs="title,aria-label">
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5h4m8 0h4v4M4 15v4h4m8 0h4v-4"/><circle cx="12" cy="12" r="2"/></svg>
   </button>
@@ -232,9 +250,13 @@
     <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 7.5v9M18 7.5c0 7-12 2-12 9"/></svg>
     <span id="branch-count" aria-hidden="true"></span>
   </button>
-  <button type="button" id="prompter-toggle" aria-expanded="false" aria-controls="teleprompter">
+  <button type="button" id="prompter-toggle" aria-expanded="false" aria-controls="teleprompter" title="Teleprompter" aria-label="Teleprompter" data-i18n-attrs="title,aria-label">
     <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="14" rx="3"/><path d="M8 9h8m-8 4h5m-1 5v3m-4 0h8"/></svg>
     <span data-i18n>Teleprompter</span>
+  </button>
+  <button type="button" id="open-notepad" title="My notes" aria-label="My notes" data-i18n-attrs="title,aria-label">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-7M9 15l1-4 8-8a2.1 2.1 0 0 1 3 3l-8 8-4 1Zm7-10 3 3"/></svg>
+    <span data-i18n>Notes</span>
   </button>
   <button type="button" id="codex-project" aria-expanded="false" aria-controls="project-menu" hidden>
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
@@ -253,15 +275,53 @@
 </div>
 <section id="teleprompter" aria-labelledby="prompter-toggle" hidden>
   <div id="prompter-editor">
-    <textarea id="prompter-input" rows="3" maxlength="100000" aria-label="Speech text" aria-describedby="prompter-hint" placeholder="Paste your speech or outline, or drop a TXT, DOCX or PDF file here…" data-i18n-attrs="aria-label,placeholder"></textarea>
-    <p id="prompter-hint" data-i18n>Saved with this chat. The script isn’t sent to AI.</p>
-    <div class="prompter-tools">
-      <input id="prompter-file" type="file" aria-label="Add text from a file" data-i18n-attrs="aria-label" hidden>
-      <button type="button" id="prompter-import" title="Add text from a file" data-i18n-attrs="title">
-        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 14h8m-4-4v8"/></svg>
-        <span data-i18n>Add file…</span>
+    <div id="prompter-modes" class="view-switch">
+      <button type="button" id="prompter-manual-mode" aria-pressed="true" aria-controls="prompter-manual" data-i18n>My script</button>
+      <button type="button" id="prompter-ai-mode" aria-pressed="false" aria-controls="prompter-generator">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8Zm8-2v6m-3-3h6m-2 12v4m-2-2h4"/></svg>
+        <span data-i18n>Write with AI</span>
       </button>
-      <button type="button" id="prompter-done" data-i18n disabled>Done</button>
+    </div>
+    <div id="prompter-manual">
+      <textarea id="prompter-input" rows="3" maxlength="100000" aria-label="Speech text" aria-describedby="prompter-hint" placeholder="Paste your speech or outline, or drop a TXT, DOCX or PDF file here…" data-i18n-attrs="aria-label,placeholder"></textarea>
+      <p id="prompter-hint" data-i18n>Saved with this chat. The script isn’t sent to AI.</p>
+      <div class="prompter-tools">
+        <input id="prompter-file" type="file" aria-label="Add text from a file" data-i18n-attrs="aria-label" hidden>
+        <button type="button" id="prompter-import" title="Add text from a file" data-i18n-attrs="title">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 14h8m-4-4v8"/></svg>
+          <span data-i18n>Add file…</span>
+        </button>
+        <button type="button" id="prompter-done" data-i18n disabled>Done</button>
+      </div>
+    </div>
+    <div id="prompter-generator" hidden>
+      <div id="prompter-sources">
+        <input id="prompter-files" type="file" multiple aria-label="Add files…" data-i18n-attrs="aria-label" hidden>
+        <button type="button" id="prompter-add-files">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+          <span data-i18n>Add files…</span>
+          <small data-i18n>Or drop slides and documents here</small>
+        </button>
+        <ul id="prompter-source-list"></ul>
+        <textarea id="prompter-brief" rows="2" maxlength="2000" aria-label="Speech preferences (optional)" placeholder="For example, a 5-minute talk for the team. Focus on the results." data-i18n-attrs="aria-label,placeholder"></textarea>
+      </div>
+      <p id="prompter-privacy" data-i18n>AI receives the file text and your preferences.</p>
+      <div id="prompter-generation-status" role="status" hidden></div>
+      <div class="prompter-tools" id="prompter-generate-tools">
+        <label id="prompter-visual-option" hidden>
+          <input type="checkbox" id="prompter-visuals" checked>
+          <span data-i18n>Include visuals</span>
+        </label>
+        <button type="button" id="prompter-generate" aria-describedby="prompter-privacy" data-i18n disabled>Generate speech</button>
+        <button type="button" id="prompter-cancel" data-i18n hidden>Cancel</button>
+      </div>
+      <div id="prompter-preview" hidden>
+        <textarea id="prompter-draft" rows="3" maxlength="100000" aria-label="Speech draft" data-i18n-attrs="aria-label"></textarea>
+        <div class="prompter-tools">
+          <button type="button" id="prompter-back" data-i18n>Back to files</button>
+          <button type="button" id="prompter-use" data-i18n>Use script</button>
+        </div>
+      </div>
     </div>
   </div>
   <div id="prompter-reader" hidden>
@@ -300,7 +360,7 @@
     <div id="welcome" class="empty">
       <div id="welcome-art" aria-hidden="true">
         <canvas id="assistant-wave" aria-hidden="true" hidden></canvas>
-        <img src="../../../assets/artemio.svg" width="82" height="82" alt="" draggable="false">
+        <span class="app-logo"><img src="../../../assets/artemio.svg" width="82" height="82" alt="" draggable="false"></span>
       </div>
       <h2 id="welcome-title" data-i18n>Ready for your next question</h2>
       <p id="incognito-info" hidden><span data-i18n>Closing this chat or switching to another one clears its messages, transcript and notes.</span><br><span data-i18n>Artёmio won’t save this chat in History. Your provider may keep the data you send.</span></p>
@@ -394,6 +454,27 @@
   </label>
   <p id="project-hint"></p>
 </section>
+<dialog id="mcp-dialog" aria-labelledby="mcp-title">
+  <form id="mcp-form" autocomplete="off">
+    <strong id="mcp-title" data-i18n>Use MCP</strong>
+    <textarea id="mcp-question" rows="2" maxlength="32000" required aria-label="Your question" placeholder="Enter your question…" data-i18n-attrs="placeholder,aria-label"></textarea>
+    <select id="mcp-tool" aria-label="MCP" data-i18n-attrs="aria-label"></select>
+    <details id="mcp-details" hidden>
+      <summary data-i18n>Input schema</summary>
+      <pre id="mcp-schema"></pre>
+    </details>
+    <label id="mcp-args-row" hidden>
+      <span class="hint" data-i18n>Arguments (JSON). Leave blank for the model to fill in.</span>
+      <textarea id="mcp-input" rows="3" maxlength="16000" placeholder="{}" spellcheck="false"></textarea>
+    </label>
+    <p class="hint" data-i18n>The model can use your question and tool descriptions to propose calls. Review each call before it runs.</p>
+    <span id="mcp-error" role="alert" hidden></span>
+    <div class="audio-check-actions">
+      <button id="mcp-cancel" class="quiet" type="button" data-i18n>Cancel</button>
+      <button class="secondary" type="submit" data-i18n>Continue</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="memory-dialog" aria-labelledby="memory-title">
   <form id="memory-form">
     <h2 id="memory-title" data-i18n>Knowledge base note</h2>
@@ -562,6 +643,7 @@
 <script src="../shared/autosave.js"></script>
 <script src="../shared/keyboard.js"></script>
 <script src="../shared/capture-sources.js"></script>
+<script src="../shared/desktop-tools.js"></script>
 <script src="../shared/command-palette.js"></script>
 <script src="../shared/connection-info.js"></script>
 <script defer src="../shared/file-icon-theme.js"></script>
@@ -587,8 +669,10 @@
 <script defer src="prompter-paste.js"></script>
 <script defer src="prompter-speech.js"></script>
 <script defer src="prompter-pages.js"></script>
+<script defer src="prompter-generator.js"></script>
 <script defer src="teleprompter.js"></script>
 <script defer src="note-sources.js"></script>
 <script defer src="meeting-tracker.js"></script>
+<script defer src="wayland.js"></script>
 <script defer src="panel.js"></script>
 </body></html>

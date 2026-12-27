@@ -98,8 +98,8 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
     }
     $('quick-on-top').checked = s.preferences.alwaysOnTop !== false;
     $('quick-buttons').checked = s.preferences.interactiveButtons !== false;
-    $('quick-buttons').disabled = !s.clickThrough || !!s.nativeWayland;
-    $('quick-buttons').parentElement.hidden = !!s.nativeWayland;
+    $('quick-buttons').disabled = !s.clickThrough || (!!s.nativeWayland && !s.waylandMask);
+    $('quick-buttons').parentElement.hidden = !!s.nativeWayland && !s.waylandMask;
     $('quick-click-through').disabled = !!s.nativeWayland && !s.canUnlock && !s.clickThrough;
     $('quick-lock').disabled = !s.canUnlock || s.interactionLocked || !!s.requestPreview;
     $('quick-unlock').textContent = s.canUnlock
@@ -201,16 +201,6 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
   bindSelections(act, 'settings', { 'quick-mic': 'microphone' });
   bindSelections(act, 'widget-preferences', { 'quick-voice-output': 'voiceOutput' });
   const displaySelect = $('quick-display');
-  for (const event of ['focusin', 'pointerover', 'click']) {
-    displaySelect.addEventListener(event, ({ target }) => {
-      if (target instanceof HTMLOptionElement) {
-        void act('preview-display', event === 'pointerover' ? { hover: target.value } : target.value);
-      }
-    });
-  }
-  displaySelect.addEventListener('pointerout', ({ target }) => {
-    if (target instanceof HTMLOptionElement && displaySelect.matches(':open')) void act('preview-display', null);
-  });
   for (const [id,key] of [['quick-on-top','alwaysOnTop'],['quick-buttons','interactiveButtons'],['quick-auto','autoReply'],['quick-completion','speechCompletion'],['quick-completion-repair','speechCompletionRepair'],['quick-completion-question','speechCompletionQuestion'],['quick-voice-enabled','speakAnswers'],['quick-system-context','systemContext'],['quick-knowledge','knowledgeSearch'],['quick-multi','multiScreenshot']]) {
     $(id).onchange=()=>act('widget-preferences',{[key]:$(id).checked});
   }
@@ -238,7 +228,7 @@ window.createArtemioQuickSettings = function createQuickSettings({ $, act, t, up
   }
 
   function cancelDisplayPreview() {
-    if (!displaySelect.matches(':open')) return false;
+    if (!displaySelect.matches(':open') && !$('context-source').matches(':open')) return false;
     void act('preview-display', null);
     return true;
   }

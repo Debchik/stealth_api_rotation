@@ -49,8 +49,13 @@ async function smoke() {
     await web.capturePage(undefined, { stayHidden: true });
     await wait('innerWidth === ' + width + ' && innerHeight === ' + height);
     await delay(250);
+    const image = await web.capturePage(undefined, { stayHidden: true });
+    const pixels = image.toBitmap();
+    const bottom = pixels.length - image.getSize().width * 4;
+    assert.equal(pixels[bottom + 3], 0, name + ': bottom left corner');
+    assert.equal(pixels.at(-1), 0, name + ': bottom right corner');
+    assert.ok(pixels[bottom + 40 * 4 + 3] > 0, name + ': bottom edge');
     if (process.argv.includes('--capture')) {
-      const image = await web.capturePage(undefined, { stayHidden: true });
       const folder = path.join(__dirname, '../../.build');
       fs.mkdirSync(folder, { recursive: true });
       fs.writeFileSync(path.join(folder, 'mini-' + name + '.png'), image.toPNG());
@@ -68,9 +73,12 @@ async function smoke() {
   await ui('document.fonts.ready.then(() => true)');
   const original = win.getBounds();
   await check('full', 690, 500);
+  const playStroke = () => ui("getComputedStyle(document.querySelector('#session-play path')).stroke");
+  const fullPlayStroke = await playStroke();
   await ui("$('show-split').click(); $('mini-toggle').click()");
   await wait('state.mini && state.compact');
   await check('idle', 380, 104);
+  assert.equal(await playStroke(), fullPlayStroke);
   assert.equal(await ui("document.querySelector('#mini-heading strong').textContent"), 'Artёmio');
   assert.equal(await ui("currentView"), 'chat');
   web.debugger.attach();
@@ -124,6 +132,8 @@ async function smoke() {
   await ui("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await wait('state.compact');
   nativeTheme.themeSource = 'light';
+  await wait("matchMedia('(prefers-color-scheme: light)').matches");
+  assert.equal(await playStroke(), 'rgb(255, 255, 255)');
   Object.assign(fixture.recording.state, { sessionRunning: true, listening: true, captureStartedAt: Date.now() });
   prefs.contentProtection = true;
   fixture.presentation.update();

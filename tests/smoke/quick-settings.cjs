@@ -73,6 +73,9 @@ async function smoke() {
     return { left, right, y: Math.round(top + height / 2) };
   })()`);
   panel.focus();
+  // Physical mouse moves with no buttons down can release Chromium's
+  // synthetic drag early. Send only the test's events during this gesture.
+  panel.setIgnoreMouseEvents(true);
   const moveSlider = (type, fraction) => panel.webContents.sendInputEvent({
     type, button: 'left', clickCount: 1,
     modifiers: type === 'mouseUp' ? [] : ['leftbuttondown'],
@@ -95,6 +98,7 @@ async function smoke() {
   const finalOpacity = opacity();
   moveSlider('mouseUp', 0.65);
   await waitFor(async () => (await savedOpacity()) === finalOpacity);
+  panel.setIgnoreMouseEvents(false);
   assert.equal(opacity(), finalOpacity);
   await waitFor(() => readHistory(dataDir)?.preferences?.panelOpacity === finalOpacity,
     'The final opacity was not written to history');

@@ -1,4 +1,4 @@
-window.createArtemioTeleprompter = function createTeleprompter({ $, act, t, getState }) {
+window.createArtemioTeleprompter = function createTeleprompter({ $, act, t, getState, providerName }) {
   const panel = $('teleprompter');
   const toggle = $('prompter-toggle');
   const input = $('prompter-input');
@@ -19,6 +19,17 @@ window.createArtemioTeleprompter = function createTeleprompter({ $, act, t, getS
   const listening = $('prompter-listening');
   const wordModifier = ({ windows, linux }) => windows || linux ? 'Control' : 'Alt';
   const paste = window.ArtemioPrompterPaste;
+  const generator = window.createArtemioPrompterGenerator({
+    $, act, t, getState, providerName, onMode: updateEditor,
+    onUse(value) {
+      documents = [];
+      styles = [];
+      plain = false;
+      input.value = value;
+      changeText();
+      showReader();
+    },
+  });
   const pageMode = () => documents.length > 0 && !plain;
   const pages = window.createArtemioPrompterPages({ text, act,
     onLoad() {
@@ -185,13 +196,13 @@ window.createArtemioTeleprompter = function createTeleprompter({ $, act, t, getS
   $('prompter-larger').onclick = () => resize(2);
 
   function updateEditor() {
-    $('prompter-import').disabled = !!importing;
+    $('prompter-ai-mode').disabled = $('prompter-import').disabled = !!importing;
     $('prompter-hint').textContent = t(documents.length ? 'Editing the imported text removes its page formatting.' :
       getState()?.session?.incognito ? 'The script stays in this chat until you close it. It isn’t sent to AI.' :
       'Saved with this chat. The script isn’t sent to AI.');
     done.disabled = !input.value.trim() || !!importing;
     const message = importing ? t('Reading file…') : ArtemioI18n.renderMessage(t, notice);
-    status.hidden = !message;
+    status.hidden = generator.active || !message;
     status.textContent = message;
   }
 
@@ -219,11 +230,12 @@ window.createArtemioTeleprompter = function createTeleprompter({ $, act, t, getS
     edit(true);
     input.focus();
   };
-  done.onclick = () => {
+  function showReader() {
     notice = undefined;
     edit(false);
     text.focus();
-  };
+  }
+  done.onclick = showReader;
   input.oninput = () => changeText();
   function changeText(added = []) {
     notice = undefined;
@@ -270,9 +282,9 @@ window.createArtemioTeleprompter = function createTeleprompter({ $, act, t, getS
   async function addFiles(files) {
     if (importing || !files.length) return;
     stop();
-    if (files.length !== 1) {
-      notice = 'Add one file at a time.';
-      return updateEditor();
+    if (generator.active || files.length > 1) {
+      if ($('prompter-editor').hidden) edit(true);
+      return generator.addFiles(files);
     }
     const request = importing = window.artemio.readTeleprompterFile(sessionId, files[0]);
     updateEditor();
@@ -312,11 +324,16 @@ window.createArtemioTeleprompter = function createTeleprompter({ $, act, t, getS
     toggle.setAttribute('aria-expanded', String(visible));
     if (visible) measure();
   }
+  function focus() {
+    if ($('prompter-editor').hidden) text.focus();
+    else if (generator.active) generator.focus();
+    else input.focus();
+  }
   toggle.onclick = () => {
     open = !open;
     show(open);
     if (input.value.trim()) void save();
-    if (open) ($('prompter-editor').hidden ? text : input).focus();
+    if (open) focus();
   };
 
   function render(state, view) {
@@ -334,11 +351,13 @@ window.createArtemioTeleprompter = function createTeleprompter({ $, act, t, getS
       previous = input.value;
       open = !!input.value && script.open === true;
       text.textContent = '';
+      generator.reset();
       edit(!input.value);
     }
     toggle.hidden = view !== 'chat' || !!state.mini;
     const visible = open && !toggle.hidden && !state.compact;
     if (visible === panel.hidden) show(visible);
+    generator.render();
     if (language !== document.documentElement.lang) {
       language = document.documentElement.lang;
       speed.oninput();
@@ -374,7 +393,10 @@ window.createArtemioTeleprompter = function createTeleprompter({ $, act, t, getS
     const { preferences } = getState();
     if (preferences.contentProtection && preferences.noFocusWhenPrivate) void act('focus-teleprompter', editing);
   }
-  input.onpointerdown = () => privateFocus(true);
-  input.onblur = () => privateFocus(false);
-  return { render, addFiles, readingPosition, restorePosition, get importing() { return !!importing; } };
+  for (const field of [input, $('prompter-brief'), $('prompter-draft')]) {
+    field.onpointerdown = () => privateFocus(true);
+    field.onblur = () => privateFocus(false);
+  }
+  return { render, focus, addFiles, readingPosition, restorePosition,
+    get importing() { return !!importing || (generator.active && generator.busy); } };
 };

@@ -19,16 +19,17 @@ test('the offline file icon catalog matches the installed theme and has all its 
   }
 });
 
-function openView(name, respond = () => ({ ok: true })) {
+function openView(name, respond = () => ({ ok: true }), IntersectionObserver) {
   const folder = path.resolve(__dirname, '../src/renderer', name);
   const { window, document } = parseHTML(fs.readFileSync(path.join(folder, 'index.html'), 'utf8'));
   const commands = [], drafts = [];
-  let receive, meter;
+  let receive, meter, delta;
   const snapshot = JSON.parse(harness().run('JSON.stringify(snapshot())'));
   window.artemio = {
     snapshot: async () => ({}),
     onShortcutModifiers() {},
     onState: fn => { receive = fn; },
+    onAnswerDelta: fn => { delta = fn; },
     onLevel: fn => { meter = fn; },
     saveDraft: text => drafts.push(text),
     async action(command, payload) {
@@ -37,7 +38,7 @@ function openView(name, respond = () => ({ ok: true })) {
     },
   };
   const ctx = vm.createContext({
-    window, document, console, setTimeout, clearTimeout, marked: { parse: value => value },
+    window, document, console, setTimeout, clearTimeout, IntersectionObserver, marked: { parse: value => value },
     DOMPurify: { sanitize: value => value }, ArtemioI18n: require('../src/shared/i18n.js'),
     ArtemioThemes: require('../src/shared/themes.js'),
     ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
@@ -50,8 +51,30 @@ function openView(name, respond = () => ({ ok: true })) {
     vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
   }
   receive(snapshot);
-  return { window, document, commands, drafts, snapshot, receive, meter, get: id => document.getElementById(id) };
+  return { window, document, commands, drafts, snapshot, receive, meter, delta, get: id => document.getElementById(id) };
 }
+
+test('Star on GitHub links to the repository in About and on both steps of first-time setup', () => {
+  const { document, get, snapshot, receive } = openView('dashboard');
+  const about = parseHTML(fs.readFileSync(require.resolve('../src/renderer/about/index.html'), 'utf8')).document;
+  const star = document.querySelector('a.github-star');
+  const aboutStar = about.querySelector('main a.github-star');
+  assert.equal(star.hidden, true);
+  receive({ ...snapshot, permissionsOnboarding: true });
+  for (const link of [star, aboutStar]) {
+    assert.ok(!link.closest('[hidden]'));
+    assert.equal(link.textContent.trim(), 'Star on GitHub');
+    assert.equal(link.href, 'https://github.com/avslyv/artemio');
+  }
+  get('permissions-next').click();
+  receive({ ...snapshot, permissionsOnboarding: true, preferences: { ...snapshot.preferences, uiLocale: 'ru' } });
+  require('../src/shared/i18n.js').localizeDocument(about, 'ru');
+  assert.ok(!star.closest('[hidden]'));
+  assert.equal(star.textContent.trim(), 'Поставить звезду на GitHub');
+  assert.equal(aboutStar.textContent.trim(), star.textContent.trim());
+  receive(snapshot);
+  assert.equal(star.hidden, true);
+});
 
 test('Home opens incognito separately from a regular meeting, and History hides TXT export', async () => {
   const { get, snapshot, receive, commands } = openView('dashboard');
@@ -542,6 +565,7 @@ test('the Codex folder dropdown controls this chat and displays its paths safely
 
 test('changing a setting sends only the selected typed field on its own channel', async () => {
   const { commands, get } = openView('dashboard');
+  assert.equal(get('speech-completion').checked, false);
   for (const [id, field, value, channel = 'preferences'] of [
     ['auto-notes', 'autoNotes', false], ['smart', 'smart', true], ['screen-use', 'screenUse', false],
     ['hardware-acceleration', 'hardwareAcceleration', false],
@@ -645,9 +669,10 @@ test('changing context selections retains the controls on Home and Materials', (
   for (const list of lists) assert.match(list.textContent, /Renamed/);
 });
 
-test('history distinguishes loading and failure and ignores old matches after resetting filters', async () => {
+test('history distinguishes loading and failure and ignores old matches after resetting filters', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const pending = Promise.withResolvers();
-  const { get, document, snapshot, receive } = openView('dashboard', (name, value) =>
+  const { get, document, snapshot, receive, commands } = openView('dashboard', (name, value) =>
     name === 'search-history' && value.query === 'first' ? pending.promise : { ok: false });
   snapshot.sessions = ['one', 'two'].map((id, i) => ({ id, title: id, createdAt: 1, hasNotes: !i }));
   receive(snapshot);
@@ -663,6 +688,8 @@ test('history distinguishes loading and failure and ignores old matches after re
   query.value = 'second';
   await query.oninput();
   assert.match(get('history-list').textContent, /Could not search history/);
+  t.mock.timers.tick(1000);
+  assert.equal(commands.some(([name, value]) => name === 'search-history' && value.semantic), false);
   assert.equal(get('history-reset').hidden, false);
   await get('history-reset').onclick();
   pending.resolve({ ok: true, value: [{ id: 'one', source: 'chat', snippet: 'old results' }] });
@@ -894,7 +921,10 @@ test('only the composer sends, while both the composer and toolbar can stop a re
   assert.equal(button.previousElementSibling.id, 'live-toggle');
   const field = form.querySelector('label.question-field');
   assert.equal(field.querySelector('textarea'), input);
-  assert.equal(field.nextElementSibling, get('live-mute'));
+  assert.equal(field.nextElementSibling.id, 'mcp-open');
+  assert.equal(get('mcp-open').hidden, true);
+  assert.equal(get('mcp-open').type, 'button');
+  assert.equal(get('mcp-open').nextElementSibling.id, 'live-mute');
   assert.equal(button.type, 'submit');
   assert.equal(button.disabled, false);
   assert.equal(get('screen').previousElementSibling, commandStop);
@@ -1212,6 +1242,75 @@ test('a bookmark over the memory limit waits for a valid edit before saving', as
   assert.equal(get('memory-body').value, '');
 });
 
+test('the panel and settings offer independent deletion only for saved screen regions', async () => {
+  for (const view of ['panel', 'dashboard']) {
+    const { get, commands, receive, snapshot } = openView(view, name => ({ ok:true, value:name === 'quick-settings' ? 500 : {} }));
+    const screenshot = get(view === 'panel' ? 'quick-display' : 'screenshot-source');
+    const context = get('context-source');
+    const remove = select => select.querySelector('option[value="delete-region"]');
+    const { preferences } = snapshot;
+    preferences.uiLocale = 'ru';
+    preferences.displayId = 'previous';
+    preferences.screenshotTarget = { kind: 'region' }; // Unavailable regions can still be removed.
+    preferences.contextTarget = { kind: 'window', id: 'B' };
+    receive(snapshot);
+    if (view === 'panel') await get('quick-toggle').onclick();
+    assert.equal(remove(screenshot)?.textContent, 'Удалить область');
+    assert.equal(remove(context), null);
+    Object.defineProperty(screenshot, 'value', { value: 'delete-region', writable: true });
+    await screenshot.onchange();
+    assert.deepEqual(commands.at(-1), ['widget-preferences', { displayId: 'previous' }]);
+
+    preferences.screenshotTarget = null;
+    preferences.contextTarget = { kind: 'region' };
+    receive(snapshot);
+    assert.equal(remove(screenshot), null);
+    assert.equal(remove(context)?.textContent, 'Удалить область');
+    Object.defineProperty(context, 'value', { value: 'delete-region', writable: true });
+    await context.onchange();
+    assert.deepEqual(commands.at(-1), ['widget-preferences', { contextDisplays: [] }]);
+  }
+});
+
+test('named regions appear once, preview on hover and switch by ID in both source pickers and views', async () => {
+  for (const view of ['panel', 'dashboard']) {
+    const { window, get, commands, receive, snapshot } = openView(view, name => ({ ok:true, value:name === 'quick-settings' ? 500 : {} }));
+    const size = { width: 1440, height: 900 };
+    const crop = { kind:'region', displayId:'1', size, rotation:0, rect:{ x:10, y:10, width:200, height:100 } };
+    const saved = { ...crop, id:'editor', name:'<b>Editor</b>' };
+    const unavailable = { ...crop, id:'slides', name:'Slides', displayId:'2' };
+    snapshot.displays = [{ id:'1', index:1, size, rotation:0 }];
+    Object.assign(snapshot.preferences, { uiLocale:'ru', savedRegions:[saved, unavailable], screenshotTarget:saved, contextTarget:crop });
+    receive(snapshot);
+    if (view === 'panel') await get('quick-toggle').onclick();
+    const screenshot = get(view === 'panel' ? 'quick-display' : 'screenshot-source');
+    const context = get('context-source');
+    for (const select of [screenshot, context]) {
+      assert.equal(select.querySelectorAll('option[value="region:editor"]').length, 1);
+      const option = select.querySelector('option[value="region:editor"]');
+      assert.equal(option.textContent, '<b>Editor</b> · 200 × 100');
+      assert.equal(select.querySelector('b'), null);
+      assert.match(select.querySelector('option[value="region:slides"]').textContent, /^Slides · Недоступ/);
+      const before = commands.length;
+      option.dispatchEvent(new window.Event('pointerover', { bubbles: true }));
+      option.dispatchEvent(new window.Event('pointerout', { bubbles: true }));
+      assert.deepEqual(commands.slice(before), [['preview-display', { hover:'region:editor' }], ['preview-display', null]]);
+    }
+    assert.equal(screenshot.querySelector('option[value="current"]'), null);
+    assert.equal(screenshot.querySelector('option[value="edit-region"]').textContent, 'Изменить область…');
+    assert.equal(context.querySelector('option[value="edit-region"]'), null);
+    Object.defineProperty(screenshot, 'value', { value:'edit-region', writable:true });
+    await screenshot.onchange();
+    assert.equal(screenshot.value, 'region:editor');
+    assert.deepEqual(commands.at(-1), ['select-capture-target', { scope:'screenshot', kind:'region', id:'editor' }]);
+    assert.equal(screenshot.querySelector('option[value="name-region"]').textContent, 'Переименовать область…');
+    assert.equal(context.querySelector('option[value="name-region"]').textContent, 'Сохранить область…');
+    Object.defineProperty(context, 'value', { value:'region:editor', writable:true });
+    await context.onchange();
+    assert.deepEqual(commands.at(-1), ['saved-region', { operation:'select', scope:'context', id:'editor' }]);
+  }
+});
+
 test('only a selected context window offers text capture in the panel and settings', async () => {
   for (const view of ['panel', 'dashboard']) {
     const { get, commands, receive, snapshot } = openView(view, name => ({ ok:true, value:name === 'quick-settings' ? 500 : {} }));
@@ -1406,4 +1505,301 @@ test('usage statistics follow the history filters and period and reject stale re
   receive(snapshot);
   await settle();
   assert.match(usage.textContent, /За этот период данных нет/);
+});
+
+test('the teleprompter combines dropped decks and documents, previews edits and replaces the old script only on request', async () => {
+  const { get, window, snapshot, receive, commands, drafts } = openView('panel', command => ({
+    ok: true, value: command === 'teleprompter-generate' ? 'Слайд 1\nДобрый день\n\nСлайд 2\nСпасибо' : true,
+  }));
+  const files = {
+    'deck.pptx': { slides: ['Заголовок', 'Итог'] },
+    'docs.pdf': { slides: ['Страница 1', 'Страница 2'] },
+    '<notes>.md': { text: 'Заметки' },
+    'bad.zip': { notice: { key: 'No readable text found.' } },
+  };
+  const sessionId = snapshot.session.id;
+  const reads = [];
+  window.artemio.readTeleprompterFile = async (id, file, source) => {
+    reads.push([id, file.name, source]);
+    return files[file.name];
+  };
+  get('prompter-toggle').click();
+  const manual = get('prompter-input');
+  manual.value = 'Мой текст';
+  manual.oninput();
+  const drop = new window.Event('drop', { bubbles: true, cancelable: true });
+  drop.dataTransfer = { types: ['Files'], files: Object.keys(files).map(name => new File([name], name)) };
+  manual.dispatchEvent(drop);
+  await new Promise(setImmediate);
+  assert.deepEqual(reads, Object.keys(files).map(name => [sessionId, name, true]));
+  assert.equal(get('prompter-generator').hidden, false);
+  assert.equal(get('prompter-generate').disabled, true);
+  const list = get('prompter-source-list');
+  assert.match(list.textContent, /No readable text found/);
+  assert.ok(list.textContent.includes('<notes>.md'));
+  assert.equal(list.querySelector('notes'), null);
+  list.lastElementChild.querySelector('button').click();
+  assert.equal(get('prompter-generate').disabled, false);
+  assert.equal(commands.length, 1);
+  snapshot.preferences.uiLocale = 'ru';
+  receive(snapshot);
+  const [deck, pdf] = list.querySelectorAll('input');
+  assert.equal(deck.checked, true);
+  assert.equal(pdf.checked, false);
+  assert.match(list.textContent, /Слайды \(2\)/);
+  assert.equal(get('prompter-visuals').checked, true);
+  assert.match(get('prompter-privacy').textContent, /снимки слайдов/);
+  get('prompter-brief').value = 'Пять минут';
+  await get('prompter-generate').onclick();
+  assert.deepEqual(commands.at(-1), ['teleprompter-generate', {
+    sessionId, slides: ['Заголовок', 'Итог'], documents: ['Страница 1\nСтраница 2', 'Заметки'], brief: 'Пять минут',
+    decks: [{ extension: 'pptx', count: 2, bytes: { ...Buffer.from('deck.pptx') } }],
+  }]);
+  assert.equal(get('prompter-preview').hidden, false);
+  assert.equal(get('prompter-use').textContent, 'Заменить текст');
+  assert.equal(manual.value, 'Мой текст');
+  const draft = get('prompter-draft');
+  draft.value += '!';
+  draft.oninput();
+  get('prompter-manual-mode').click();
+  assert.equal(manual.value, 'Мой текст');
+  get('prompter-ai-mode').click();
+  get('prompter-use').click();
+  assert.equal(manual.value, 'Слайд 1\nДобрый день\n\nСлайд 2\nСпасибо!');
+  assert.deepEqual(commands.at(-1), ['save-teleprompter', { sessionId, text: manual.value, open: true }]);
+  assert.equal(get('prompter-text').textContent, manual.value);
+  assert.equal(list.childElementCount, 0);
+  assert.equal(draft.value, '');
+  assert.deepEqual(drafts, []);
+});
+
+test('slide images require a capable model and are omitted when the speaker opts out', async () => {
+  const { get, window, snapshot, receive, commands } = openView('panel', () => ({ ok: true }));
+  get('prompter-toggle').click();
+  get('prompter-ai-mode').click();
+  const picker = get('prompter-files');
+  const visuals = get('prompter-visuals');
+  const generate = get('prompter-generate');
+  const add = async text => {
+    window.artemio.readTeleprompterFile = async () => ({ slides: [text] });
+    picker.files = [{ name: 'Chart.pdf', arrayBuffer: assert.fail }];
+    picker.onchange();
+    await new Promise(setImmediate);
+  };
+  await add('Summary');
+  visuals.checked = false;
+  visuals.onchange();
+  assert.doesNotMatch(get('prompter-privacy').textContent, /slide images/);
+  await generate.onclick();
+  assert.deepEqual(commands.at(-1), ['teleprompter-generate', {
+    sessionId: snapshot.session.id, slides: ['Summary'], documents: [], brief: '',
+  }]);
+  await add('');
+  assert.equal(generate.disabled, true);
+  visuals.checked = true;
+  visuals.onchange();
+  assert.equal(generate.disabled, false);
+  snapshot.models[0].inputModalities = ['text'];
+  receive(snapshot);
+  assert.equal(visuals.disabled, true);
+  assert.equal(visuals.checked, false);
+  assert.equal(generate.disabled, true);
+  assert.match(get('prompter-privacy').textContent, /only accepts text/);
+});
+
+test('the teleprompter ignores cancelled drafts and clears sources, preferences and pending imports on chat change', async () => {
+  const generation = Promise.withResolvers();
+  const { get, window, snapshot, receive, commands } = openView('panel', command =>
+    command === 'teleprompter-generate' ? generation.promise : { ok: true });
+  get('prompter-toggle').click();
+  get('prompter-ai-mode').click();
+  const picker = get('prompter-files');
+  const add = async () => {
+    picker.files = [{ name: 'Report.pdf' }];
+    picker.onchange();
+    await new Promise(setImmediate);
+  };
+  window.artemio.readTeleprompterFile = async () => ({ slides: ['Report', 'Details'] });
+  await add();
+  const slides = get('prompter-source-list').querySelector('input');
+  assert.equal(slides.checked, true);
+  slides.checked = false;
+  slides.onchange();
+  get('prompter-brief').value = 'Two minutes';
+  const pending = get('prompter-generate').onclick();
+  assert.deepEqual(commands.at(-1)[1].documents, ['Report\nDetails']);
+  assert.deepEqual(commands.at(-1)[1].slides, []);
+  get('prompter-cancel').click();
+  assert.deepEqual(commands.at(-1), ['teleprompter-cancel', snapshot.session.id]);
+  generation.resolve({ ok: true, value: 'Ignore me' });
+  await pending;
+  assert.equal(get('prompter-preview').hidden, true);
+  const reading = Promise.withResolvers();
+  window.artemio.readTeleprompterFile = () => reading.promise;
+  await add();
+  snapshot.session = { ...snapshot.session, id: 'another' };
+  receive(snapshot);
+  reading.resolve({ text: 'Late import' });
+  await new Promise(setImmediate);
+  assert.equal(get('prompter-generator').hidden, true);
+  assert.equal(get('prompter-source-list').childElementCount, 0);
+  assert.equal(get('prompter-brief').value, '');
+  assert.equal(get('prompter-draft').value, '');
+  assert.equal(get('prompter-input').value, '');
+});
+
+test('appending, merging and correcting transcript groups keeps the unchanged prefix and stable row indexes', () => {
+  const { get, receive, snapshot: s } = openView('panel');
+  const list = get('transcript-lines');
+  const line = (key, text) => ({ keys: [key], text, at: 8, source: 'Computer' });
+  const lines = s.session.transcriptGroups = [line('a', 'First')];
+  receive(s);
+  const first = list.firstElementChild;
+  lines.push(line('b', '<next>'));
+  receive(s);
+  assert.ok(first === list.firstElementChild);
+  assert.equal(list.lastElementChild.dataset.transcriptIndex, '1');
+  assert.equal(list.lastElementChild.querySelector('.transcript-text').textContent, '<next>');
+  lines[1].keys.push('c');
+  lines[1].text = 'Merged';
+  receive(s);
+  assert.ok(first === list.firstElementChild);
+  assert.equal(list.lastElementChild.querySelector('.transcript-text').textContent, 'Merged');
+  lines.splice(1, 0, line('earlier', 'Late arrival'));
+  receive(s);
+  assert.equal(list.children[1].querySelector('.transcript-text').textContent, 'Late arrival');
+  assert.equal(list.children[2].dataset.transcriptIndex, '2');
+  lines.splice(1);
+  receive(s);
+  assert.equal(list.children.length, 1);
+  assert.ok(first === list.firstElementChild);
+  s.session = { ...s.session, id: 'other' };
+  receive(s);
+  assert.ok(first !== list.firstElementChild);
+});
+
+test('streamed text leaves past answers and answer navigation alone until the turn changes', () => {
+  const { get, receive, snapshot: s, delta } = openView('panel');
+  const past = Array.from({ length: 60 }, (_, i) => ({ role: 'assistant', text: 'Previous ' + i, state: 'completed' }));
+  s.session.messages = [...past, { role: 'assistant', state: 'working', streamId: 7, text: 'New' }];
+  receive(s);
+  const list = get('messages');
+  const first = list.firstElementChild;
+  const count = get('answer-count').firstChild;
+  const select = list.querySelectorAll.bind(list);
+  let scans = 0;
+  list.querySelectorAll = selector => { scans++; return select(selector); };
+  delta({ sessionId: s.session.id, streamId: 7, list: 'messages', index: 60, offset: 3, chunk: ' text' });
+  assert.equal(scans, 0);
+  assert.ok(first === list.firstElementChild && count === get('answer-count').firstChild);
+  assert.match(list.lastElementChild.querySelector('.markdown').textContent, /New text/);
+  s.session.messages[60] = { role: 'assistant', state: 'completed', text: 'New text!' };
+  receive(s);
+  assert.ok(first === list.firstElementChild);
+  assert.match(list.lastElementChild.querySelector('.markdown').textContent, /New text!/);
+});
+
+test('response stages show measured intervals only, with localized names in the panel and history', async () => {
+  const panel = openView('panel');
+  const s = panel.snapshot;
+  s.preferences.uiLocale = 'ru';
+  s.session.messages = [{ role: 'assistant', state: 'completed', provider: 'codex', text: 'Ready',
+    responseTiming: { firstMs: 223, totalMs: 310, preparationMs: 23 }, responseStages: { preparation: 23, provider: 200 } }];
+  panel.receive(s);
+  await panel.get('messages').onclick({ target: panel.document.querySelector('button.response-provider') });
+  const popup = panel.document.querySelector('.response-timing');
+  assert.match(popup.textContent, /Время по этапам/);
+  assert.match(popup.textContent, /Подготовка запроса0,023 с/);
+  assert.doesNotMatch(popup.textContent, /после расшифровки/);
+  const dashboard = openView('dashboard', () => ({ ok: true, value: [
+    { provider: 'codex', model: 'example', count: 4, first: { median: 100, p95: 150 }, full: { median: 400, p95: 900 },
+      profile: {name:'Interview', mode:'interview', range:4000, phase:'reused', effort:'low', spoken:true},
+      stages: { preparation: { count: 3, median: 20, p95: 51 } } },
+  ] }));
+  dashboard.get('history-timing').open = true;
+  await dashboard.get('history-timing').ontoggle();
+  const data = dashboard.get('timing-data');
+  assert.match(data.textContent, /Time by stage/);
+  assert.match(data.textContent, /Interview.*Speak answers.*Input tokens.*Reusing an open Codex chat/);
+  assert.deepEqual(Array.from(data.querySelector('details').querySelectorAll('td'), cell => cell.textContent),
+    ['Request preparation', '3', '20 / 51']);
+});
+
+test('panel receives transcript tails, repairs missed updates and resets across chats and windows', async () => {
+  const { createPanelTranscript } = require('../src/main/panel-transcript.cjs');
+  const { groupTranscript } = require('../src/conversation/transcript-groups.cjs');
+  const { window, receive, snapshot:s, get } = openView('panel');
+  const stream = createPanelTranscript();
+  const lines = s.session.transcript = Array.from({length:80}, (_,i)=>({
+    id:'e'+i, text:'Original '+i, source:'Computer', duration:1, at:i*10,
+  }));
+  function frame(target=1) {
+    s.session.transcriptGroups = groupTranscript(lines);
+    return structuredClone(stream.encode(s,target));
+  }
+  receive(frame());
+  const unchanged = frame();
+  assert.equal(unchanged.session.transcript,undefined);
+  assert.deepEqual(Object.keys(unchanged.transcriptPatch),['from']);
+  receive(unchanged);
+  const list = get('transcript-lines'), original = list.firstElementChild;
+  lines[79].text = 'Corrected';
+  const correction = frame();
+  assert.equal(correction.transcriptPatch.transcript[0],79);
+  receive(correction);
+  assert.ok(list.firstElementChild === original);
+  assert.match(list.lastElementChild.textContent,/Corrected/);
+  lines.push({id:'extra', text:'More',source:'Computer',at:791,duration:1});
+  const merged = frame();
+  assert.equal(merged.transcriptPatch.transcriptGroups[0],79);
+  receive(merged);
+  assert.match(list.lastElementChild.textContent,/Corrected More/);
+  lines[0].text = 'Recovered';
+  frame(); // missed during reload
+  let repairs=0;
+  window.artemio.snapshot=async()=>{repairs++;return structuredClone(s);};
+  receive(frame());
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(repairs,1);
+  assert.match(list.firstElementChild.textContent,/Recovered/);
+  assert.ok(frame(2).session.transcript);
+  s.session.id = 'other';
+  assert.ok(frame(2).session.transcript);
+  s.preferences.uiLocale='ru';
+  assert.ok(frame(2).session.transcript);
+  stream.reset();
+  assert.ok(frame(2).session.transcript);
+});
+
+test('long conversations mount the latest rows and restore earlier chat and transcript contents on demand', () => {
+  const observers = new Map();
+  class Observer {
+    constructor(callback, {root}) { observers.set(root.id, callback); }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const { get, snapshot, receive } = openView('panel', undefined, Observer);
+  const session = snapshot.session;
+  session.messages = Array.from({length:120}, (_,i)=>({role:'assistant',state:'completed',text:'Response '+i}));
+  session.transcriptGroups = Array.from({length:120}, (_,i)=>({source:'Computer',at:10*i,text:'Phrase '+i,keys:['e'+i]}));
+  receive(snapshot);
+  const chat = get('messages'), lines = get('transcript-lines');
+  assert.equal(chat.children.length,120);
+  assert.equal(lines.children.length,120);
+  assert.equal(chat.querySelectorAll('.markdown').length,8);
+  assert.equal(lines.querySelectorAll('.transcript-text').length,8);
+  assert.match(lines.lastElementChild.textContent,/Phrase 119/);
+  session.messages[5].text='Updated answer';
+  receive(snapshot);
+  for (const [view,list,expected] of [['content',chat,/Updated answer/],['transcript',lines,/Phrase 5/]]) {
+    const target = list.children[5];
+    assert.equal(target.textContent,'');
+    observers.get(view)([{target,isIntersecting:true,boundingClientRect:{bottom:250,height:90}}]);
+    assert.match(target.textContent,expected);
+  }
+  session.messages.length = session.transcriptGroups.length = 12;
+  receive(snapshot);
+  assert.equal(chat.querySelectorAll('.markdown').length,12);
+  assert.equal(lines.querySelectorAll('.transcript-text').length,12);
 });

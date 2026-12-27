@@ -100,7 +100,11 @@
 }
 
 html,body{width:100%;background:transparent}
-html{overflow:hidden}
+html {
+  overflow: hidden;
+  /* Keep the body's background inside its radius instead of painting the whole canvas. */
+  contain: style;
+}
 body {
   border-radius: 16px;
   background: var(--panel-background);
@@ -233,7 +237,7 @@ body.file-drop::after {
 }
 body.mini #incognito-badge { padding: 5px; }
 body.mini #incognito-badge span { display: none; }
-#incognito-info { margin: 7px auto 0; max-width: 62ch; text-wrap: balance; }
+#welcome #incognito-info { margin-inline: auto; max-width: 62ch; }
 #welcome:has(#incognito-info:not([hidden])) { padding-block: 12px; }
 .question-field {
   display: flex;
@@ -282,7 +286,7 @@ textarea::placeholder { color: var(--muted); }
 }
 .send:not(:disabled):hover { background: var(--accent-hover); }
 .send:focus-visible { outline-offset: 2px; }
-#live-toggle, #live-mute {
+#mcp-open, #live-toggle, #live-mute {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -294,6 +298,8 @@ textarea::placeholder { color: var(--muted); }
 }
 #live-toggle { padding: 0 11px 0 8px; gap: 5px; font-size: 13px; font-weight: 600; }
 #live-wave { stroke-width: 2.4; color: var(--accent); }
+#mcp-open { font-size: 12px; font-weight: 600; padding-inline: 9px; }
+#mcp-open:enabled:hover { background: rgb(var(--ink) / .19); }
 #live-mute { width: 32px; padding: 0; }
 #live-toggle[aria-pressed="true"], #live-mute[aria-pressed="true"] {
   background: color-mix(in srgb, var(--danger) 14%, transparent);
@@ -353,6 +359,8 @@ textarea::placeholder { color: var(--muted); }
 .remove-attachment { font-size: 18px; padding: 0; height: 28px; width: 26px; }
 
 /* Toolbar */
+/* Keep the space reserved while AppKit displays these rows during a vertical drag. */
+body.pinned-footer :is(footer, .toolbar) { opacity: 0; }
 .toolbar {
   display: grid;
   align-items: center;
@@ -724,9 +732,6 @@ details summary { padding: 8px 0; cursor: pointer; }
 .delete-branch { display: grid; place-items: center; width: 32px; color: var(--muted); }
 .delete-branch svg { width: 15px; height: 15px; }
 .delete-branch:is(:enabled:hover, :focus-visible) { color: var(--danger); background: color-mix(in srgb, currentColor 12%, transparent); }
-@media (width < 620px) {
-  #branch-picker:not([hidden]) ~ #prompter-toggle span { display: none; }
-}
 #view-nav #codex-project {
   anchor-name: --project-button;
   display: flex;
@@ -743,6 +748,11 @@ details summary { padding: 8px 0; cursor: pointer; }
 #codex-project svg:last-child { width: 10px; }
 #codex-project-name { overflow: hidden; text-overflow: ellipsis; }
 #codex-project.has-folder #codex-project-name { color: var(--answer-text); font-weight: 500; }
+@media (width < 820px) {
+  #codex-project:not(.has-folder) #project-status { display: none; }
+  #view-nav:has(#codex-project.has-folder:not([hidden])) :is(#prompter-toggle, #open-notepad) span { display: none; }
+  #view-nav:has(#branch-picker:not([hidden])) .view-switch button { padding-inline: 6px; }
+}
 #project-count { font-variant-numeric: tabular-nums; }
 #project-status {
   padding: 2px 7px;
@@ -1298,12 +1308,11 @@ body:not(.compact) .panel-main { overflow-y: auto; scrollbar-width: thin; }
 body:not(.compact) #panel-conversation { min-height: 76px; }
 body:not(.compact) #panel-conversation:has(#quick-actions:not([hidden])) { min-height: 132px; }
 body:not(.compact) #panel-conversation:has(#chat-search:not([hidden])) { min-height: 180px; }
+/* Only the composer gets shorter. Keep the status and toolbar anchored to the bottom. */
 @media (height < 360px) {
   body:not(.compact) .question-field { min-height: 32px; }
   body:not(.compact) #ask-form { padding-block: 4px; }
   body:not(.compact) #compact-toggle { height: 32px; }
-  body:not(.compact) footer { height: 26px; }
-  body:not(.compact) .toolbar { height: 40px; }
 }
 @container (height < 180px) {
   #view-nav .view-switch button { padding-inline: 8px; }
@@ -1477,7 +1486,7 @@ body:not(.compact) #panel-conversation:has(#chat-search:not([hidden])) { min-hei
 }
 .code-copy:hover,.code-language-button:hover { color: var(--answer-text); background: var(--menu); }
 .code-copy svg { width: 15px; height: 15px; }
-#memory-dialog,#request-preview,#code-language-dialog,#audio-check-dialog,#transcript-explanation {
+#mcp-dialog,#memory-dialog,#request-preview,#code-language-dialog,#audio-check-dialog,#transcript-explanation {
   width: min(390px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   padding: 16px;
@@ -1492,6 +1501,22 @@ body:not(.compact) #panel-conversation:has(#chat-search:not([hidden])) { min-hei
   padding: 18px;
   border-radius: 16px;
   scroll-padding-bottom: 60px;
+}
+#mcp-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  -webkit-app-region: no-drag;
+  .hint { margin: 0; font-size: 12px; line-height: 1.5; }
+  textarea, select {
+    width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px;
+    color: inherit; background-color: var(--input-bg); font-size: 13px;
+  }
+  select { padding-right: 32px; }
+  summary { cursor: pointer; }
+  #mcp-schema { max-height: 150px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #mcp-input { margin-top: 6px; font-family: ui-monospace, monospace; }
+  #mcp-error { color: var(--danger); }
 }
 #memory-form { display: grid; gap: 10px; -webkit-app-region: no-drag; }
 #memory-form .hint { margin: 0; line-height: 1.5; font-size: 12px; }
@@ -1540,7 +1565,7 @@ body:not(.compact) #panel-conversation:has(#chat-search:not([hidden])) { min-hei
 #outgoing-content { min-height:0;overflow:auto;user-select:text;overflow-wrap:anywhere;border-block:1px solid var(--line);padding:10px 0; }
 #outgoing-content pre { white-space:pre-wrap;font:inherit;line-height:1.45;margin:4px 0 14px; }
 #outgoing-content img { display:block;max-width:100%;margin-bottom:10px; }
-#memory-dialog::backdrop,#request-preview::backdrop,#code-language-dialog::backdrop,#audio-check-dialog::backdrop,#transcript-explanation::backdrop { background: #0005; }
+#mcp-dialog::backdrop,#memory-dialog::backdrop,#request-preview::backdrop,#code-language-dialog::backdrop,#audio-check-dialog::backdrop,#transcript-explanation::backdrop { background: #0005; }
 #transcript-explanation[open] {
   display: flex;
   flex-direction: column;

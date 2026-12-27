@@ -36,7 +36,7 @@ function mockExplanationDialog(document) {
 
 function loadPanelScripts(context) {
   context.NodeFilter = NodeFilter;
-  for (const script of ['../shared/appearance.js', '../shared/controls.js', '../shared/autosave.js', '../shared/capture-sources.js', '../shared/keyboard.js', '../shared/command-palette.js', '../shared/connection-info.js', '../shared/file-icon-theme.js', '../shared/file-icons.js', 'chat-search.js', 'image-preview.js', 'quick-settings.js', 'audio-check-view.js', 'chat-viewport.js', 'code-block-controls.js', 'chat-messages.js', 'recording-view.js', 'assistant-wave.js', 'live.js', 'project-folders.js', 'prompter-paste.js', 'prompter-speech.js', 'prompter-pages.js', 'teleprompter.js', 'note-sources.js', 'meeting-tracker.js', 'panel.js']) {
+  for (const script of ['../shared/appearance.js', '../shared/controls.js', '../shared/autosave.js', '../shared/capture-sources.js', '../shared/keyboard.js', '../shared/command-palette.js', '../shared/desktop-tools.js', '../shared/connection-info.js', '../shared/file-icon-theme.js', '../shared/file-icons.js', 'chat-search.js', 'image-preview.js', 'quick-settings.js', 'audio-check-view.js', 'chat-viewport.js', 'code-block-controls.js', 'chat-messages.js', 'recording-view.js', 'assistant-wave.js', 'live.js', 'project-folders.js', 'prompter-paste.js', 'prompter-speech.js', 'prompter-pages.js', 'prompter-generator.js', 'teleprompter.js', 'note-sources.js', 'meeting-tracker.js', 'panel.js']) {
     const filename = require.resolve('../src/renderer/panel/' + script);
     vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
   }

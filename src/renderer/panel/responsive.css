@@ -1,0 +1,64 @@
+/* The native caption remains a drag target even in compact mode. */
+:root[data-snap-layouts] {
+  body { padding-top: 32px; border-radius: 0; }
+  body::before { content: attr(data-caption); position: fixed; inset: 0 0 auto; padding-inline: 14px; color: white; font: 12px/32px system-ui; background: #202328; -webkit-app-region: drag; }
+  body.zen:not(.compact) .toolbar { top: 36px; }
+}
+@media (width < 690px) {
+  body:not(.mini) {
+    .commandbar { padding-inline: 6px; gap: 3px; }
+    .commandbar kbd, .toolbar-chevron, .separator { display: none; }
+    #screen { padding-inline: 6px; }
+    #screen svg { display: block; }
+    #screen span, #listen span, #jump-latest span, #active-material-profile, #model-label, #prompter-toggle span, #open-notepad span {
+      position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+    }
+    #input-status { min-width: 0; }
+    .toolbar { padding-inline: 6px; grid-template-columns: auto minmax(0,1fr) auto; gap: 2px; }
+    .toolbar-center, .toolbar-right { gap: 2px; }
+    .toolbar-center { justify-content: safe center; overflow-x: auto; scrollbar-width: none; }
+    .toolbar button { flex: none; padding-inline: 6px; }
+    :is(#mode-toggle, #chat-destination, #provider-toggle) { min-width: 32px; max-width: 16vw; overflow: hidden; }
+    #view-nav { gap: 2px; padding-inline: 5px; }
+    #view-nav button { flex-shrink: 0; }
+    #chat-search-input, #question { min-width: 0; }
+    .response-actions { flex-wrap: wrap; height: auto; }
+    footer { padding-inline: 10px; column-gap: 4px; }
+    .footer-end { min-width: 0; }
+    .session-heading { flex-wrap: wrap; }
+  }
+  body.zen:not(.compact) {
+    .commandbar { padding-inline-end: 6px; }
+    .toolbar { position: static; justify-content: center; border-radius: 0; flex: none; }
+  }
+}
+@media (width < 590px) {
+  body:not(.mini) {
+    #panel-conversation.split {
+      grid-template: auto auto minmax(60px, 2fr) minmax(72px, 3fr) / minmax(0, 1fr);
+      #transcript { grid-area: 3 / 1; border-inline-end: 0; border-bottom: 1px solid var(--line); }
+      #content { grid-area: 4 / 1; }
+      .quick-strip { grid-area: 5 / 1; }
+    }
+    #session-toggle span, #command-stop span, #session-paused, #screen-context-indicator span {
+      position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+    }
+    #command-stop::before { content: ''; width: 11px; height: 11px; background: currentColor; border-radius: 2px; }
+    #session-toggle, #command-stop { min-width: 30px; padding-inline: 5px; }
+    .command-actions { gap: 1px; }
+    #session-meter { width: 16px; }
+    #view-nav #codex-project { padding-inline: 5px; gap: 1px; }
+    #codex-project-name, #codex-project #project-status { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+    #view-nav .view-switch button { padding-inline: 4px; }
+    #view-nav :is(#zen-toggle, #show-split, #detach-view, #open-notepad, #prompter-toggle) { padding-inline: 5px; }
+    .toolbar .icon-button { width: 29px; }
+    .toolbar .toolbar-button { padding-inline: 4px; }
+    #ask-form { padding-inline: 6px; gap: 4px; }
+    .view { padding-inline: 10px; }
+    #chat, #transcript { padding-inline: 6px; }
+    .session-view .transcript-line { grid-template-columns: minmax(0, 1fr) 24px; gap: 4px; }
+    .who { grid-column: 1; display: flex; gap: 6px; }
+    .transcript-explain { grid-area: 1 / 2; }
+    :is(.transcript-text, .transcript-reply, .screen-moment) { grid-column: 1 / -1; }
+  }
+}

@@ -1,4 +1,73 @@
-window.createArtemioChatViewport = function createChatViewport({ $, isCompact, isCurrentView, hasSession, ensureChatView, expand }) {
+// Keep one lightweight article per entry so keyboard navigation, scroll range
+// and provider message indices stay stable. Mount the expensive contents only
+// near the viewport. The last few entries are always ready for streaming.
+window.createArtemioVirtualRows = function createVirtualRows(root, list, draw, release) {
+  const tracked = new Map();
+  const deferred = new Set();
+  const observer = typeof IntersectionObserver === 'function' && new IntersectionObserver(entries => {
+    const above = [];
+    for (const { target: row, isIntersecting, boundingClientRect: rect } of entries) {
+      if (!tracked.has(row) || row.parentElement !== list) continue;
+      if (isIntersecting) {
+        if (deferred.has(row) && rect.bottom < root.getBoundingClientRect().top) above.push([row, rect.height]);
+        reveal(row);
+      } else if (rect.height && !deferred.has(row) && canPark(row)) {
+        park(row, rect.height);
+      }
+    }
+    // Both scrollers disable scroll anchoring. Correct estimates above the reader.
+    if (above.length) root.scrollTop += above.reduce((total, [row, height]) =>
+      total + row.getBoundingClientRect().height - height, 0);
+  }, { root, rootMargin: '900px 0px' });
+
+  function canPark(row) {
+    return !row.contains(document.activeElement) && !window.getSelection()?.containsNode(row, true) &&
+      !row.querySelector('details[open], :popover-open, .screen-moment, .return-to-note, [aria-expanded="true"], .code-result:not([hidden])') &&
+      !(document.getElementById('code-language-dialog')?.open && row.querySelector('.code-block'));
+  }
+
+  function park(row, height) {
+    release(row, tracked.get(row));
+    row.replaceChildren();
+    row.style.height = height + 'px';
+    deferred.add(row);
+  }
+
+  function reveal(row) {
+    if (!deferred.delete(row)) return;
+    row.style.height = '';
+    draw(row, tracked.get(row));
+  }
+
+  function forget(row) {
+    if (tracked.delete(row)) observer.unobserve(row);
+    if (deferred.delete(row)) row.style.height = '';
+  }
+
+  function ready(row, index, length, estimate, pinned = false) {
+    if (!observer || length < 96 || index >= length - 8 || pinned) {
+      forget(row);
+      return true;
+    }
+    if (!tracked.has(row)) {
+      tracked.set(row, index);
+      observer.observe(row);
+      if (!row.hasChildNodes() || (root.hidden && canPark(row))) park(row, estimate);
+    }
+    return !deferred.has(row);
+  }
+
+  function clear() {
+    if (observer) observer.disconnect();
+    tracked.clear();
+    deferred.clear();
+  }
+
+  list.addEventListener('focusin', event => reveal(event.target.closest('article')), true);
+  return { ready, reveal, forget, clear, enabled: !!observer };
+};
+
+window.createArtemioChatViewport = function createChatViewport({ $, isCompact, isCurrentView, hasSession, ensureChatView, expand, revealMessage }) {
   const scroller = $('content');
   const list = $('messages');
   const jump = $('jump-latest');
@@ -171,7 +240,7 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
     const remaining = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     // The last 12px are the chat's bottom padding, not another message.
     const show = visible() && remaining > 12;
-    jump.hidden = !show;
+    if (jump.hidden !== !show) jump.hidden = !show;
   }
 
   // Recalculate available space on every resize. Only a new turn may move the
@@ -242,6 +311,8 @@ window.createArtemioChatViewport = function createChatViewport({ $, isCompact, i
   function showAnswer(answer) {
     if (!answer?.classList.contains('assistant')) return;
     ensureChatView();
+    revealMessage?.(answer);
+    revealMessage?.(questionFor(answer));
     cancelFollow();
     setCurrent(list, answer);
     const active = document.activeElement;
