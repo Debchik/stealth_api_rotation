@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const { homedir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { restorePreferences } = require('../src/main/preferences.cjs');
@@ -197,8 +198,8 @@ test('one approval covers the exact frame and text, with no background provider 
 
 async function fileFixture(t) {
   const h = fixture();
-  // The macOS temp folder is inside /private, which is intentionally excluded.
-  const dir = await fs.mkdtemp(path.join(__dirname, 'selected-document-'));
+  // Both the macOS temp folder and the checkout itself can be under /private.
+  const dir = await fs.mkdtemp(path.join(homedir(), 'artemio-selected-document-'));
   t.after(() => fs.rm(dir, {recursive:true, force:true}));
   const file = path.join(dir, 'report.txt');
   await fs.writeFile(file, 'First version');
