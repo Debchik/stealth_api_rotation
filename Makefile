@@ -91,15 +91,20 @@ test-asr: check-python ## Test the local Parakeet lifecycle with WAV=/path/to/sp
 	@test -n "$(WAV)" && test -f "$(WAV)" || { echo 'Pass WAV=/path/to/speech.wav (mono, 16 kHz PCM).' >&2; exit 1; }
 	$(NODE) tests/smoke/audio-idle.cjs "$(WAV)"
 
+# Mutation testing is opt-in. Keep it separate from lint, test and check.
 .PHONY: mutation mutation-js mutation-dry-run
+
+STRYKER = ./node_modules/.bin/stryker run \
+	$(if $(MUTATE),--mutate "$(MUTATE)") \
+	$(if $(TEST_FILES),--testFiles "$(TEST_FILES)")
 
 mutation: mutation-js ## Run mutation tests on the JavaScript core.
 
-mutation-js: ## Run Stryker. Set MUTATE to a source path or glob to narrow the run.
-	$(NPM) run mutation -- $(if $(MUTATE),--mutate "$(MUTATE)")
+mutation-js: ## Run Stryker. Narrow the run with MUTATE and TEST_FILES paths or globs.
+	$(STRYKER)
 
 mutation-dry-run: ## Check the Stryker sandbox and baseline tests before running mutants.
-	$(NPM) run mutation -- --dryRunOnly --tempDirName .build/stryker-dry-tmp $(if $(MUTATE),--mutate "$(MUTATE)")
+	$(STRYKER) --dryRunOnly --tempDirName .build/stryker-dry-tmp
 
 ###########################################################
 #                        Linters                          #

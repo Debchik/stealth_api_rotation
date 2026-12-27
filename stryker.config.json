@@ -2,8 +2,21 @@
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "testRunner": "tap",
   "tap": {
-    "testFiles": ["tests/{audio-processing,chat-flow,dashboard,data-migration,history-store,history,input-diagnostics,knowledge-base,privacy,window-movement,workflow}.test.cjs"]
+    "nodeArgs": ["--test-reporter=tap", "-r", "./tests/helpers/stryker-tap.cjs", "{{testFile}}", "{{hookFile}}"],
+    "testFiles": [
+      "tests/{answer-versions,automatic-replies,branches,context-budget,fit-context,gpt-live,meeting-search}.test.cjs",
+      "tests/{mode-presets,note-corrections,prompt-profile}.test.cjs",
+      "tests/{api-rates,chat-flow,conversation-branching,conversation-state,dashboard,mode-actions,notes-spelling,workflow}.test.cjs",
+      "tests/{question-intent,repair-memory,reply-pace,request-usage,smart-context,teleprompter,transcript-echo}.test.cjs",
+      "tests/{speech-completion,speech-direction,speech-paraphrase,speech-vocabulary}.test.cjs",
+      "tests/{data-migration,history,history-search,history-store,knowledge-base,knowledge-folders,knowledge-ranking}.test.cjs",
+      "tests/{detached-tabs,history-meaning,linux-desktop,note-files,response-timing,screen-context}.test.cjs",
+      "tests/{detached-tab-lifecycle,history-privacy,knowledge-chat,knowledge-isolation,notepad-ipc,session-request}.test.cjs",
+      "tests/{display-highlight,input-diagnostics,mini-layout,privacy,region-picker,window-movement,windows-recovery}.test.cjs",
+      "tests/{audio-processing,audio-worker,speaker-diarization}.test.cjs"
+    ]
   },
+  "disableTypeChecks": false,
   "coverageAnalysis": "perTest",
   "mutate": [
     "src/conversation/*.cjs",

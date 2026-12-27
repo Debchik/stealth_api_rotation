@@ -108,6 +108,10 @@ function harness({ fileSystem = {}, execFile, BrowserWindow, menu, dataDir, plat
    ...preferencesModule.exports,
    ...requireFromMain('../conversation/prompts.cjs'),
  });
+ // The VM has its own globalThis and mock process. Share the TAP runner's
+ // coverage counters and active mutant with modules compiled inside it.
+ const namespace = process.env.STRYKER_NAMESPACE;
+ if (namespace && globalThis[namespace]) context[namespace] = globalThis[namespace];
  const applicationFile = requireFromMain.resolve('./application.cjs');
  const applicationModules = new Set([
    applicationFile,
