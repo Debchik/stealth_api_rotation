@@ -46,9 +46,10 @@ import Foundation
         }
         precondition(oversized == ["unavailable": "too-large", "selection": "🪶 "])
         for invalid in ["/tmp/title.txt", "https://example.test/test", "file://attacker/tmp/a",
-                        "file:relative.txt", "file:///tmp/%00", "file:///tmp/a#anchor"] {
+                        "file:relative.txt", "file:///tmp/%00", "file:///tmp/a%00b.txt", "file:///tmp/a#anchor"] {
             precondition(WindowText.localPath(invalid) == nil)
         }
+        precondition(WindowText.localPath("file:///tmp/a%2500b.txt") == "/tmp/a%00b.txt")
         precondition(WindowText.localPath("file:///tmp/one%20two.txt") == "/tmp/one two.txt")
         print("PASS: window text respects the requested fields, protected editors, size limits and local file hints")
     }
@@ -172,6 +173,8 @@ import Foundation
     }
 
     static func main() throws {
+        // Keep completed checks visible in CI if a later precondition traps.
+        setlinebuf(stdout)
         checkBrowserPCM()
         checkCapturePlan()
         checkCommands()

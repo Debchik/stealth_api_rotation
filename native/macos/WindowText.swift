@@ -72,9 +72,12 @@ enum WindowText {
         guard let url = URL(string: address), url.isFileURL,
               url.host?.isEmpty != false || url.host?.lowercased() == "localhost",
               url.user == nil, url.password == nil, url.port == nil,
-              url.query == nil, url.fragment == nil,
-              url.path.hasPrefix("/"), !url.path.hasPrefix("//"), !url.path.contains("\0") else { return nil }
-        return url.path
+              url.query == nil, url.fragment == nil else { return nil }
+        // Foundation can leave %00 encoded in file paths. Check before %2500 becomes a literal %00.
+        guard !url.path(percentEncoded: true).contains("%00") else { return nil }
+        let path = url.path
+        guard path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\0") else { return nil }
+        return path
     }
 
     private static func selectionRange(_ item: CFTypeRef?) -> CFRange? {
