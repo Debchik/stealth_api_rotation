@@ -15,6 +15,7 @@
   "scripts": {
     "prestart": "npm run locales:build",
     "start": "electron .",
+    "sync:server": "node scripts/sync-server.cjs",
     "cli": "node src/cli/index.cjs",
     "locales:add": "node scripts/locales.cjs --add",
     "locales:check": "node scripts/locales.cjs --check",
