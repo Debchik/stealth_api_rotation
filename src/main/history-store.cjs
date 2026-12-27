@@ -7,7 +7,8 @@ const { restoreTranscriptLabels } = require('../conversation/transcript-window.c
 const { PROVIDERS } = require('../providers/catalog.cjs');
 const { restorePreferences } = require('./preferences.cjs');
 const { ensureAgendaIds } = require('./meeting-tracker.cjs');
-const { savedTarget } = require('./capture-target.cjs');
+const { savedCaptureSources } = require('./capture-target.cjs');
+const { noteFile } = require('../conversation/note-files.cjs');
 
 const CONVERSATION_VERSION = 2;
 
@@ -34,6 +35,11 @@ function restoreSession(session) {
   }
   session.id ??= randomUUID();
   session.transcript ??= [];
+  if (session.noteFiles !== undefined) {
+    if (!Array.isArray(session.noteFiles)) throw new Error('Invalid saved notes.');
+    session.noteFiles = session.noteFiles.map(noteFile);
+    if (session.noteFiles.includes(undefined)) throw new Error('Invalid saved notes.');
+  }
   if (session.agenda && (!records(session.agenda) || session.agenda.length > 60 ||
       session.agenda.some(item => typeof item.stage !== 'string' || typeof item.text !== 'string' ||
         item.stage.length > 300 || item.text.length > 300 || typeof item.done !== 'boolean'))) {
@@ -240,9 +246,8 @@ class HistoryStore {
     }
     if (settings.preferences) {
       const prefs = settings.preferences;
-      prefs.screenshotTarget = savedTarget(prefs.screenshotTarget);
+      Object.assign(prefs, savedCaptureSources(prefs));
       if (prefs.contextTarget) prefs.contextDisplays = [];
-      prefs.contextTarget = savedTarget(prefs.contextTarget);
     }
     if (settings.pendingKnowledgeRemovals) settings.pendingKnowledgeRemovals = [...settings.pendingKnowledgeRemovals];
     const changed = sessions.filter(s => !incremental || s.id === state.activeId || !this.isSaved(s));
@@ -254,8 +259,21 @@ class HistoryStore {
     const saved = this.#remember(sessions);
     // A concurrent save must stand on its own if this transaction rolls back.
     this.#saved = new WeakMap();
-    await this.#request('write', { settings, order, changed });
+    const modified = await this.#request('write', { settings, order, changed });
     if (revision === this.#revision) this.#saved = saved;
+    return modified;
+  }
+
+  prepareVectors(id, digests) {
+    return this.#request('prepareVectors', { id, digests });
+  }
+
+  saveVectors(id, digests, vectors) {
+    return this.#request('saveVectors', { id, digests, vectors });
+  }
+
+  nearestVectors(ids, vector) {
+    return this.#request('nearestVectors', { ids, vector });
   }
 
   async candidates(query) {

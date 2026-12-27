@@ -26,9 +26,18 @@ function visibleAnswer(selected, value) {
   return [text, ...suggestions].filter(Boolean).join(' · ');
 }
 
-function* fields(session, ui) {
+function* fields(session, ui, includeReplies = false) {
   for (const entry of session.transcript || []) yield ['speech', entry.text, entry];
+  if (includeReplies) {
+    for (const reply of session.transcriptReplies || []) {
+      const selected = selectedAnswer(reply);
+      if (reply.transcriptEntry) yield ['speech', visibleAnswer(selected, chatMessageText(ui, selected)), { id: reply.transcriptEntry }];
+    }
+  }
   if (session.notes) yield ['notes', visibleNotes(session.notes)];
+  for (const [index, file] of (session.noteFiles || []).entries()) {
+    yield ['noteFile', file.name + '.' + file.format + '\n' + file.text, index];
+  }
   for (const message of session.messages) {
     const selected = selectedAnswer(message);
     const value = chatMessageText(ui, selected);
@@ -38,13 +47,13 @@ function* fields(session, ui) {
 }
 
 // A match can span several speakers, or a decision and its follow-up in the notes.
-function searchMeetings(sessions, query, ui) {
+function searchMeetings(sessions, query, ui, includeReplies = false) {
   const words = [...new Set(fold(query.trim()).split(/\s+/u))];
   const result = [];
   for (const session of sessions) {
     const found = new Set();
     let best = 0, hit;
-    for (const [source, text, entry] of fields(session, ui)) {
+    for (const [source, text, entry] of fields(session, ui, includeReplies)) {
       if (!text) continue;
       const line = fold(text);
       let count = 0, offset = Infinity;
@@ -57,7 +66,8 @@ function searchMeetings(sessions, query, ui) {
       }
       if (count > best) {
         hit = { id: session.id, source, snippet: excerpt(text, offset) };
-        if (entry) hit.transcriptEntry = transcriptKey(entry);
+        if (source === 'noteFile') hit.noteIndex = entry;
+        else if (entry) hit.transcriptEntry = transcriptKey(entry);
         best = count;
         if (best === words.length) break;
       }
@@ -67,4 +77,4 @@ function searchMeetings(sessions, query, ui) {
   return result;
 }
 
-module.exports = { searchMeetings, fold, visibleNotes, visibleAnswer };
+module.exports = { searchMeetings, fields, excerpt, fold, visibleNotes, visibleAnswer };

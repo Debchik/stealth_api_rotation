@@ -147,6 +147,7 @@ test('failed history reads block autosave and exit writes until a successful rel
   const store = new HistoryStore(directory);
   t.after(() => store.close());
   for (const damaged of ['{"sessions":[', '{"sessions":[{"messages":[]},{}]}', '[]', '{"sessions":false}',
+    '{"sessions":[{"messages":[],"noteFiles":{}}]}', '{"sessions":[{"messages":[],"noteFiles":null}]}',
     '{"sessions":[{"messages":[],"transcript":[null]}]}', '{"sessions":[{"messages":[],"transcriptReplies":{}}]}']) {
     await fs.writeFile(file, damaged);
     await assert.rejects(store.load({}));

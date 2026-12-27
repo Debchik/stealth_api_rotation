@@ -2,11 +2,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { searchSchema, createHistorySearch } = require('./history-search.cjs');
+const { createHistoryVectors } = require('./history-vectors.cjs');
 
 const DATABASE = 'history.sqlite';
 const VERSION = 1;
 const PROFILE_LISTS = ['modes', 'materialProfiles', 'contextItems', 'quickReplyAttachments'];
-const CHAT_LISTS = ['messages', 'transcript', 'transcriptReplies', 'attachments'];
+const CHAT_LISTS = ['messages', 'transcript', 'transcriptReplies', 'attachments', 'noteFiles'];
 const CHAT_FIELDS = ['notes', 'lastPreparedRequest', 'teleprompter'];
 
 const schema = `
@@ -116,20 +117,31 @@ function createWriter(db, search) {
   const trimEntries = db.prepare('DELETE FROM entries WHERE session_id = ? AND kind = ? AND position >= ?');
 
   function saveEntries(id, kind, items) {
-    trimEntries.run(id, kind, items.length);
+    let modified = trimEntries.run(id, kind, items.length).changes > 0;
     for (const [position, item] of items.entries()) {
       const changed = putEntry.get(id, kind, position, JSON.stringify(item));
-      if (changed) search.index(changed.id, kind, item);
+      if (changed) {
+        modified = true;
+        search.index(changed.id, kind, item);
+      }
     }
+    return modified;
   }
 
   function saveSession(session) {
     const header = { ...session };
     for (const kind of CHAT_LISTS) header[kind] = session[kind]?.length;
     for (const kind of CHAT_FIELDS) header[kind] = session[kind] === undefined ? undefined : true;
-    const id = (putSession.get(session.id, JSON.stringify(header)) ?? sessionId.get(session.id)).id;
-    for (const kind of CHAT_LISTS) saveEntries(id, kind, session[kind] ?? []);
-    for (const kind of CHAT_FIELDS) saveEntries(id, kind, session[kind] === undefined ? [] : [session[kind]]);
+    const updated = putSession.get(session.id, JSON.stringify(header));
+    const id = (updated ?? sessionId.get(session.id)).id;
+    let modified = !!updated;
+    for (const kind of CHAT_LISTS) {
+      if (saveEntries(id, kind, session[kind] ?? []) && kind !== 'attachments') modified = true;
+    }
+    for (const kind of CHAT_FIELDS) {
+      if (saveEntries(id, kind, session[kind] === undefined ? [] : [session[kind]]) && kind === 'notes') modified = true;
+    }
+    return modified;
   }
 
   return ({ settings, order, changed }) => {
@@ -139,7 +151,10 @@ function createWriter(db, search) {
     }
     const sequence = JSON.stringify(order);
     if (set.run('sessions', sequence).changes) remove.run(sequence);
-    for (const session of changed) saveSession(session);
+    const modified = [];
+    for (const session of changed) {
+      if (saveSession(session)) modified.push(session.id);
+    }
 
     const data = { ...settings };
     for (const kind of PROFILE_LISTS) {
@@ -152,6 +167,7 @@ function createWriter(db, search) {
     for (const [name, value] of Object.entries(data)) {
       if (value !== undefined) set.run(name, JSON.stringify(value));
     }
+    return modified;
   };
 }
 
@@ -205,7 +221,7 @@ class HistoryDatabase {
       throw new Error('Load existing history before writing.');
     }
     const db = this.open();
-    transaction(db, 'BEGIN IMMEDIATE', () => {
+    const modified = transaction(db, 'BEGIN IMMEDIATE', () => {
       if (initialized(db) !== !!this.initialized) throw new Error('History changed. Reload before writing.');
       if (!this.initialized) {
         db.exec(schema);
@@ -214,10 +230,11 @@ class HistoryDatabase {
       this.search ??= createHistorySearch(db);
       this.search.refreshLabels();
       this.writer ??= createWriter(db, this.search);
-      this.writer(change);
+      return this.writer(change);
     });
     this.initialized = true;
     this.importing = false;
+    return modified;
   }
 
   candidates(query) {
@@ -226,9 +243,28 @@ class HistoryDatabase {
     return this.search.candidates(query);
   }
 
+  prepareVectors(input) {
+    if (!this.initialized) return [];
+    this.vectors ??= createHistoryVectors(this.db);
+    return transaction(this.db, 'BEGIN IMMEDIATE', () => this.vectors.prepare(input));
+  }
+
+  saveVectors(input) {
+    if (!this.initialized) return;
+    this.vectors ??= createHistoryVectors(this.db);
+    return transaction(this.db, 'BEGIN IMMEDIATE', () => this.vectors.save(input));
+  }
+
+  nearestVectors(input) {
+    if (!this.initialized) return [];
+    this.vectors ??= createHistoryVectors(this.db);
+    return this.vectors.nearest(input);
+  }
+
   close() {
     this.db?.close();
     this.db = undefined;
+    this.vectors = undefined;
   }
 }
 

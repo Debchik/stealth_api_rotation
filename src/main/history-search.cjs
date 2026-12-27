@@ -31,6 +31,7 @@ function messageText(message) {
 
 function searchableText(kind, value) {
   if (kind === 'transcript') return value.text;
+  if (kind === 'noteFiles') return value.name + '.' + value.format + '\n' + value.text;
   if (kind === 'notes' && typeof value === 'string') {
     const visible = visibleNotes(value);
     return visible === value ? value : visible + '\n' + value;
