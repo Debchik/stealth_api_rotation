@@ -4,7 +4,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { buildDeb } = require('../scripts/build-linux.cjs');
+const { buildDeb, runnerEntry } = require('../scripts/build-linux.cjs');
 const { copyNotices } = require('../scripts/package-notices.cjs');
 const { writeCliLauncher } = require('../scripts/package-runtime.cjs');
 const { APP_ID, APP_VERSION, SOURCE_ARCHIVE } = require('../src/shared/branding.cjs');
@@ -18,7 +18,7 @@ test('Debian package carries its maintainer, licence, source and component notic
   const buildPath = join(folder, 'resources/app');
   const output = join(temp, 'output');
   await fs.mkdir(output);
-  for (const name of ['src/cli/index.cjs', 'src/renderer/browser-extension', 'src/renderer/panel/diagram-icons.LICENSE.txt']) {
+  for (const name of ['src/cli/index.cjs', 'src/main/krunner.py', 'src/renderer/browser-extension', 'src/renderer/panel/diagram-icons.LICENSE.txt']) {
     await fs.cp(join(root, name), join(buildPath, name), { recursive: true });
   }
   await fs.writeFile(join(folder, 'chrome-sandbox'), 'sandbox');
@@ -34,6 +34,8 @@ test('Debian package carries its maintainer, licence, source and component notic
   assert.equal(field.trim(), 'Artem Vasilyev <avslyv.io@gmail.com>');
   const extracted = join(temp, 'extracted');
   execFileSync('dpkg-deb', ['-x', deb, extracted]);
+  assert.equal(await fs.readFile(join(extracted, 'usr/share/krunner/dbusplugins/artemio.desktop'), 'utf8'), runnerEntry());
+  await fs.access(join(extracted, 'opt', APP_ID, 'resources/app/src/main/krunner.py'));
   const file = join(extracted, 'usr/share/doc', APP_ID, 'copyright');
   assert.ok((await fs.lstat(file)).isFile());
   const text = await fs.readFile(file, 'utf8');

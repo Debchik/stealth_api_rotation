@@ -4,19 +4,26 @@ const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { APP_NAME, CAPTURE_BINARY } = require('../shared/branding.cjs');
+const { waylandPanel } = require('./windows/wayland-panel.cjs');
+const { linuxDesktop } = require('./windows/linux-desktop.cjs');
+const { windowsLauncher } = require('./process-name.cjs');
 
 function createEnvironment() {
   const runFile = promisify(execFile);
   const windows = process.platform === 'win32';
   const macOS = process.platform === 'darwin';
   const linux = process.platform === 'linux';
+  const desktop = linux ? linuxDesktop(process.env) : undefined;
   const ozone = linux && app.commandLine.getSwitchValue('ozone-platform');
   const wayland = linux && !!process.env.WAYLAND_DISPLAY && ozone !== 'x11';
   // Keep the Wayland capture portal. Prefer XWayland for pointer tracking
   // when available, unless the user explicitly selected a backend.
-  const xwayland = wayland && !!process.env.DISPLAY && (!ozone || ozone === 'auto');
+  const preferNative = (!ozone || ozone === 'auto') && process.env.ARTEMIO_WAYLAND === 'native';
+  const xwayland = wayland && !preferNative && !!process.env.DISPLAY && (!ozone || ozone === 'auto');
   if (xwayland) app.commandLine.appendSwitch('ozone-platform', 'x11');
   const nativeWayland = wayland && !xwayland;
+  if (nativeWayland && (!ozone || ozone === 'auto')) app.commandLine.appendSwitch('ozone-platform', 'wayland');
+  const panelSurface = nativeWayland && waylandPanel(app, process.env);
   const windowsBuild = windows ? Number(os.release().split('.')[2]) : 0;
   const applicationAudio = macOS || windowsBuild >= 20348;
   const supportsBackdrop = windowsBuild >= 22621;
@@ -48,7 +55,8 @@ function createEnvironment() {
     env: { ELECTRON_RUN_AS_NODE: '1' },
   } : {};
   const uiFixture = process.argv.includes('--ui-fixture');
-  return { runFile, windows, macOS, linux, wayland, nativeWayland, applicationAudio, supportsBackdrop, appDataDir, importFrom, root, rendererDir, webPreferences, python, dataDir, launchFolder, captureBinary, captureLaunch, uiFixture };
+  const launcherPath = windows && app.isPackaged ? windowsLauncher(process.execPath) : process.execPath;
+  return { runFile, panelSurface, snapLayouts: windowsBuild >= 22000, windows, macOS, linux, desktop, wayland, nativeWayland, applicationAudio, supportsBackdrop, appDataDir, importFrom, root, rendererDir, webPreferences, python, dataDir, launchFolder, launcherPath, captureBinary, captureLaunch, uiFixture };
 }
 
 module.exports = { createEnvironment };

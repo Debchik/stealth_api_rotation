@@ -27,6 +27,18 @@ function desktopEntry(executable) {
   ].join('\n');
 }
 
+function runnerEntry() {
+  return [
+    '[Desktop Entry]', 'Type=Service', `Name=${APP_NAME}`, `Icon=${BUNDLE_ID}`,
+    'X-KDE-ServiceTypes=Plasma/Runner', 'X-KDE-PluginInfo-Name=artemio',
+    'X-KDE-PluginInfo-EnabledByDefault=true', 'X-Plasma-API=DBus',
+    'X-Plasma-DBusRunner-Service=local.artemio.Runner', 'X-Plasma-DBusRunner-Path=/runner',
+    'X-Plasma-Runner-Match-Regex=^(?i:artemio) .{2,}', 'X-Plasma-Runner-Syntaxes=artemio :q:',
+    ...interfaceLocales.map(({ id }) =>
+      `Comment${id === 'en' ? '' : '[' + id + ']'}=${translator(id)('Search chats in KRunner')}`), '',
+  ].join('\n');
+}
+
 async function writeCopyright(directory, app) {
   const docs = path.join(directory, 'usr/share/doc', APP_ID);
   const bundled = path.join(app, 'resources/app');
@@ -62,14 +74,18 @@ async function buildDeb(folder, stage, arch, destination = output) {
   await writeCopyright(directory, app);
   await fs.chmod(path.join(app, 'chrome-sandbox'), 0o4755);
   await fs.symlink(`${installed}/${APP_ID}`, path.join(directory, 'usr/bin', APP_ID));
+  await fs.symlink(`${installed}/${APP_ID}-wayland`, path.join(directory, 'usr/bin', APP_ID + '-wayland'));
   await fs.symlink(`${installed}/${APP_ID}-cli`, path.join(directory, 'usr/bin', APP_ID + '-cli'));
   await fs.copyFile(path.join(project, 'assets', 'artemio.png'), path.join(icons, `${BUNDLE_ID}.png`));
   await fs.writeFile(path.join(applications, `${BUNDLE_ID}.desktop`), desktopEntry(`${installed}/${APP_ID}`));
+  const runners = path.join(directory, 'usr/share/krunner/dbusplugins');
+  await fs.mkdir(runners, { recursive: true });
+  await fs.writeFile(path.join(runners, 'artemio.desktop'), runnerEntry());
   await fs.writeFile(path.join(control, 'control'), [
     `Package: ${APP_ID}`, `Version: ${APP_VERSION}`, `Architecture: ${architecture}`,
     'Section: utils', 'Priority: optional', `Maintainer: ${maintainer.name} <${maintainer.email}>`,
     'Depends: libasound2t64 | libasound2, libatk1.0-0t64 | libatk1.0-0, libatk-bridge2.0-0t64 | libatk-bridge2.0-0, libatspi2.0-0t64 | libatspi2.0-0, libc6, libcairo2, libcups2t64 | libcups2, libdbus-1-3, libdrm2, libexpat1, libgbm1, libglib2.0-0t64 | libglib2.0-0, libgtk-3-0t64 | libgtk-3-0, libnspr4, libnss3, libpango-1.0-0, libstdc++6, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, pulseaudio-utils, xdg-utils',
-    'Recommends: python3-gi, gir1.2-atspi-2.0, python3-xlib',
+    'Recommends: python3-gi, gir1.2-atspi-2.0, python3-xlib, gir1.2-adw-1',
     `Description: ${description}`, '',
   ].join('\n'));
   const filename = `${APP_ID}_${APP_VERSION}_${architecture}.deb`;
@@ -100,6 +116,9 @@ async function main() {
     await fs.rm(source, { recursive: true, force: true });
     const publish = configureRelease(path.join(folder, 'resources'), 'linux', arch, 'tar');
     await fs.chmod(folder, 0o755);
+    const launcher = '#!/bin/sh\nroot=$(dirname "$(readlink -f "$0")")\n' +
+      'exec /usr/bin/python3 -I -B "$root/resources/app/src/main/windows/wayland_panel.py" "$@"\n';
+    await fs.writeFile(path.join(folder, APP_ID + '-wayland'), launcher, { mode: 0o755 });
     const filename = `${APP_ID}-${APP_VERSION}-linux-${arch}.tar.gz`;
     const temporary = path.join(stage, filename);
     execFileSync('tar', ['-czf', temporary, '-C', path.dirname(folder), path.basename(folder)], {
@@ -116,4 +135,4 @@ async function main() {
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
 
-module.exports = { buildDeb, desktopEntry };
+module.exports = { buildDeb, desktopEntry, runnerEntry };
