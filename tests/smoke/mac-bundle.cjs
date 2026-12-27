@@ -27,6 +27,7 @@ try {
     'const assert = require("node:assert/strict")',
     'assert.equal(typeof load("sherpa-onnx-node").OfflineRecognizer, "function")',
     'assert.equal(typeof load("onnxruntime-node").InferenceSession, "function")',
+    'assert.equal(typeof load("../ArtemioWindowFocus.node").rememberApplication, "function")',
   ].join('\n'), path.join(app, 'package.json')], {
     cwd, timeout: 30000, env: { HOME: cwd, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
   });

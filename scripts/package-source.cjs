@@ -17,7 +17,7 @@ const files = [
 const folders = ['src', 'native', 'assets', 'scripts', 'licenses', 'tests', 'docs'];
 // Preserve the CLI and audio helpers' execute bits even when packaging on Windows.
 const executableFiles = new Set(['src/cli/index.cjs', 'tests/fixtures/capture.cjs', 'tests/fixtures/asr.cjs']);
-const sourceFile = /^(?:LICENSE|.+\.(?:[cm]?js|json|html|css|md|txt|svg|icns|ico|png|gif|webp|py|c|cs|csproj|m|swift|nsi))$/;
+const sourceFile = /^(?:LICENSE|.+\.(?:[cm]?js|json|html|css|md|txt|svg|icns|ico|png|gif|webp|py|c|cc|cs|csproj|m|swift|nsi))$/;
 
 function packageSource(destination) {
   const root = path.resolve(__dirname, '..');
