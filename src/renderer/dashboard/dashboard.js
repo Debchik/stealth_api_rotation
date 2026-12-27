@@ -63,16 +63,45 @@ let apiFormSignature;
 
 const number = n => Number(n || 0).toLocaleString(locale);
 const chars = n => count(locale, n, 'characters');
-const idleOnlyEditors = new Set(['mode', 'shared-prompts', 'shortcuts', 'quick-replies']);
+const idleOnlyEditors = new Set(['mode', 'shared-prompts', 'shortcuts', 'quick-replies', 'custom-window-title']);
+let savedFade;
 const autosave = window.createArtemioAutosave({
+  savedDuration: 2000,
   paused: key => idleOnlyEditors.has(key) && (state?.busy || state?.requesting),
   status(label) {
     const status = $('autosave-status');
-    status.hidden = !label;
-    status.classList.toggle('failed', label === 'Changes not saved');
     const text = label ? t(label) : '';
-    if (status.textContent !== text) status.textContent = text;
     if ($('theme-editor').open) $('theme-status').textContent = $('theme-form').dataset.edited ? text : '';
+    function update() {
+      if (savedFade) {
+        savedFade.onfinish = null;
+        savedFade.cancel();
+        savedFade = undefined;
+      }
+      status.hidden = !label;
+      status.classList.toggle('saved', label === 'Saved');
+      status.classList.toggle('failed', label === 'Changes not saved');
+      if (status.textContent !== text) status.textContent = text;
+    }
+    const entering = label && status.hidden;
+    const leaving = !label && status.classList.contains('saved');
+    if (!entering && !leaving) return update();
+    if (!status.animate || !window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) return update();
+    if (savedFade) return;
+    if (entering) update();
+    const height = status.getBoundingClientRect().height + 'px';
+    const animation = status.animate([
+      { opacity: 1, height },
+      { opacity: 0.15, height, offset: 0.45 },
+      { opacity: 0, height: '0px', paddingBlock: '0px' },
+    ], {
+      duration: 300, easing: 'ease-in-out',
+      direction: entering ? 'reverse' : 'normal', fill: leaving ? 'forwards' : 'none',
+    });
+    if (leaving) {
+      savedFade = animation;
+      savedFade.onfinish = update;
+    }
   },
 });
 const appearanceView = window.createArtemioAppearanceView({ $, act, autosave, t: (key, values) => t(key, values) });
@@ -91,8 +120,10 @@ const chatPicker = window.createArtemioChatPicker({
   $, act, setOptions, escape, t: (key, values) => t(key, values), providerId, providerName,
   getLocale: () => locale, isVisible: () => page === 'start', onChange: render,
 });
+const syncSettings = window.createSyncSettings({ $, act, t: (key, values) => t(key, values) });
+const mcpSettings = window.createMcpSettings({ $, act, t: key => t(key) });
 const settingsSearch = window.createSettingsSearch({ $, showSettings });
-const settingsSections = ['general', 'appearance', 'account', 'shortcuts', 'guide'];
+const settingsSections = ['general', 'appearance', 'account', 'mcp', 'shortcuts', 'guide'];
 const dashboardMain = document.querySelector('main');
 let workspaceTimer;
 function saveWorkspace() {
@@ -138,6 +169,8 @@ function showPage(name, focusPage = true, top = 0) {
   }
 }
 function selectPage(name) {
+  if (name !== 'settings') mcpSettings.clearSecret();
+  if (name !== 'settings') syncSettings.clearSecret();
   settingsSearch.close();
   page = name;
   const destination = 'page-' + name;
@@ -155,6 +188,7 @@ function selectPage(name) {
 }
 function showSettings(section) {
   void autosave.flush();
+  if (section !== 'general') syncSettings.clearSecret();
   if (section !== 'shortcuts') cancelShortcutRecording();
   for (const pane of document.querySelectorAll('[data-settings-page]')) pane.hidden=pane.dataset.settingsPage!==section;
   for (const tab of document.querySelectorAll('[data-settings]')) {
@@ -163,6 +197,8 @@ function showSettings(section) {
     if(active) tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current');
   }
   if(section==='general') void loadSources();
+  if (section === 'mcp') void mcpSettings.open();
+  else mcpSettings.clearSecret();
 }
 async function loadSources() {
   const result = await act('sources', { includeBrowsers: true });
@@ -212,21 +248,28 @@ function render(s) {
   state = s;
   locale = resolveLocale(s.preferences?.uiLocale);
   t = translator(locale);
+  document.documentElement.toggleAttribute('data-fluent', !!s.windows);
+  desktopTools.render();
+  mcpSettings.render(locale, s);
+  syncSettings.render(s.historySync, locale);
   if (previousLocale !== locale) autosave.refresh();
   if (wasBusy && !s.busy && !s.requesting) void autosave.flush();
   localizeDocument(document, locale);
   window.ArtemioControls.renderHideWindowsButton(s);
   appearanceView.render(s.preferences, locale);
-  $('system-backdrop').hidden = !s.supportsBackdrop;
+  $('system-backdrop').hidden = !s.supportsBackdrop && !s.supportsKdeBlur;
+  $('kde-blur-row').hidden = !s.supportsKdeBlur;
+  $('kde-blur').checked = !!s.preferences.kdeBlur;
   $('windows-backdrop-row').hidden = !s.supportsBackdrop;
   $('windows-backdrop').value = s.preferences.windowsBackdrop;
   document.documentElement.toggleAttribute('data-windows-backdrop', !!s.backdropActive);
   const onboarding = !!s.permissionsOnboarding;
   const commandKey = formatShortcut(s.preferences.shortcuts?.commandPalette, s);
   $('dashboard-commands').hidden = onboarding;
+  $('setup-github-star').hidden = !onboarding;
   $('dashboard-commands').title = [t('Command palette'), commandKey].filter(Boolean).join(' · ');
   $('dashboard-commands').querySelector('kbd').textContent = commandKey;
-  $('dashboard-layout').hidden = false;
+  document.body.hidden = false;
   $('dashboard-layout').classList.toggle('onboarding', onboarding);
   $('dashboard-sidebar').hidden = onboarding;
   if (onboarding && page !== 'permissions') {
@@ -343,7 +386,7 @@ function renderStart(s, busy) {
   $('start-api-address').textContent = s.apiConnection?.baseURL || '';
   materialsView.renderStart(s);
   const incognito = !!s.session?.incognito;
-  const continuing = !!(incognito || target || s.session?.messages?.length || s.session?.transcript?.length || s.session?.notes || s.session?.agenda?.length || s.session?.codexProject || s.sessionRunning);
+  const continuing = !!(incognito || target || s.session?.messages?.length || s.session?.transcript?.length || s.session?.notes || s.session?.noteCount || s.session?.agenda?.length || s.session?.codexProject || s.sessionRunning);
   $('start').className = continuing ? 'secondary' : 'primary';
   $('start').querySelector('span').textContent = t(incognito ? 'Continue incognito chat' : continuing ? 'Continue current chat' : 'New meeting');
   $('start').title = incognito ? $('start-incognito').title : continuing ? t('Return to “{title}”', {title:sessionTitle(t, s.session)}) : '';
@@ -432,13 +475,13 @@ function renderReleases(update) {
     const label = document.createElement('strong');
     label.textContent = version;
     const type = document.createElement('span');
-    type.textContent = t(version === '0.1.0' ? 'First release' : patch ? 'Fixes' : minor ? 'New features' : 'Major update');
+    type.textContent = t(patch ? 'Fixes' : minor ? 'New features' : 'Major update');
     const date = document.createElement('time');
     date.dateTime = published;
     date.textContent = new Date(published).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
     heading.append(label, type, date);
     const description = document.createElement('p');
-    description.textContent = notes || t(version === '0.1.0' ? 'First public release of Artёmio.' : 'No release notes.');
+    description.textContent = notes || t('No release notes.');
     entry.append(heading, description);
     list.append(entry);
   }
@@ -653,9 +696,29 @@ function renderSettings(s, busy) {
     : s.windows ? 'Capture exclusion requested: {capture} · Keyboard: {keyboard}' : 'Capture exclusion requested: {capture} · Dock: {dock} · Keyboard: {keyboard}',{capture:t(privacy.contentProtection?'yes':'no'),dock:t(privacy.dockVisible?'visible':'hidden'),keyboard:t(privacy.keyboardFocus?'enabled':'shortcuts only')}) : '';
   if (s.linux) $('privacy-help').textContent = t('The window can appear in screenshots and screen sharing.');
   else if (s.windows) $('privacy-help').textContent = t('Hides the taskbar button and requests screen-capture exclusion from Windows.');
+  renderProcessName(s, busy);
   renderShortcuts(p.shortcuts || {});
   renderQuickReplies(s, busy);
   localizeDocument(document, locale);
+}
+
+function renderProcessName({ preferences, launchName, windows }, busy) {
+  const mode = preferences.processNameMode || 'default';
+  const input = $('custom-window-title');
+  $('process-name-mode').value = mode;
+  $('process-name-mode').disabled = input.disabled = busy;
+  $('custom-window-title-row').hidden = mode !== 'custom';
+  if (!autosave.pending(input.id) && document.activeElement !== input) input.value = preferences.customWindowTitle || '';
+  const help = mode === 'random' ? t('Each launch gives the main process and windows a new random name.')
+    : mode === 'custom' ? t('On the next launch, only the window title will change.')
+    : t('Artёmio will use its standard names on the next launch.');
+  $('process-name-help').textContent = help + (mode === 'random' && windows
+    ? ' ' + t('Windows requires a packaged app in a writable folder that supports hard links.') : '');
+  const status = $('process-name-status');
+  status.hidden = !launchName?.failed && !launchName?.processName;
+  status.classList.toggle('warning', !!launchName?.failed);
+  status.textContent = launchName?.failed ? t('The process name could not be changed. Only the window title changed.')
+    : launchName?.processName ? t('The current process name is {name}.', { name: launchName.processName }) : '';
 }
 
 const apiEdits = new Map();
@@ -907,11 +970,16 @@ bindActions(act, {
   start: 'start',
 });
 
+$('kde-blur').onchange = () => act('kde-blur', $('kde-blur').checked);
 $('windows-backdrop').onchange = () => act('windows-backdrop', $('windows-backdrop').value);
+const desktopTools = window.createArtemioDesktopTools({
+  act, t: key => t(key), getState: () => state, saveWorkspace, menu: $('dashboard-menu'),
+});
 const commandPalette = window.createArtemioCommandPalette({
   t: key => t(key), getState: () => state, navigate: showPage,
   commands() {
     const commands = [
+      ...desktopTools.commands(),
       [state.session?.incognito ? 'Continue incognito chat' : $('start-new').hidden ? 'New meeting' : 'Continue current chat', () => $('start').click()],
       ['Open widget', () => $('start-mini').click()],
     ];
@@ -920,6 +988,7 @@ const commandPalette = window.createArtemioCommandPalette({
     if (!$('project-chat').disabled) commands.push(['Continue project chat', () => $('project-chat').click()]);
     if (!$('provider-chats').hidden) commands.push(['Continue in an existing chat', () => showPage('provider-chats')]);
     commands.push(['Permissions', () => showPage('permissions')]);
+    if (!$('connect-obsidian').disabled) commands.push(['Connect Obsidian…', () => { showPage('materials'); $('connect-obsidian').click(); }]);
     commands.push(['Create theme', () => { showPage('appearance'); $('create-theme').click(); }]);
     for (const [label, id] of [
       ['New profile', 'new-material-profile'], ['Paste text…', 'add-text'],
@@ -933,6 +1002,7 @@ const commandPalette = window.createArtemioCommandPalette({
 });
 $('dashboard-commands').onclick = commandPalette.open;
 window.artemio.onCommand?.(name => {
+  if ((name === 'tasks' || name === 'workspaces') && !shortcutRecording) desktopTools.open(name);
   if (name === 'command-palette' && !shortcutRecording) commandPalette.open();
 });
 const dashboardMenu = $('dashboard-menu');
@@ -1142,6 +1212,15 @@ bindSetting('voice-enabled', 'speakAnswers', 'checked', 'widget-preferences');
 bindSetting('voice-output', 'voiceOutput', 'value', 'widget-preferences');
 $('refresh-voice-outputs').onclick = loadSources;
 bindSetting('language', 'language', 'value');
+bindSetting('process-name-mode', 'processNameMode', 'value');
+$('custom-window-title').oninput = event => {
+  const customWindowTitle = event.target.value;
+  autosave.schedule('custom-window-title', async () => {
+    const result = await act('preferences', { customWindowTitle });
+    return result.ok;
+  });
+};
+$('custom-window-title').onchange = () => autosave.flush('custom-window-title');
 bindSetting('speech-to-text', 'speechToText', 'value');
 bindSetting('diarization-engine', 'diarizationEngine', 'value');
 bindSetting('whisper-language', 'whisperLanguage', 'value');

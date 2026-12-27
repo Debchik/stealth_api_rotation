@@ -9,16 +9,23 @@
   <link rel="stylesheet" href="dashboard-forms.css">
   <link rel="stylesheet" href="history-view.css">
   <link rel="stylesheet" href="dashboard-settings.css">
+  <link rel="stylesheet" href="mcp-settings.css">
   <link rel="stylesheet" href="appearance-view.css">
   <link rel="stylesheet" href="theme-editor.css">
   <link rel="stylesheet" href="../shared/select.css">
   <link rel="stylesheet" href="../shared/connection-info.css">
   <link rel="stylesheet" href="../shared/command-palette.css">
   <link rel="stylesheet" href="../shared/keyboard.css">
+  <link rel="stylesheet" href="../shared/desktop-tools.css">
+  <link rel="stylesheet" href="../shared/github-star.css">
+  <link rel="stylesheet" href="../shared/fluent.css">
+  <link rel="stylesheet" href="../shared/motion.css">
+  <link rel="stylesheet" href="../shared/christmas/theme.css">
 </head>
-<body>
+<body hidden>
+<div class="snowfall" aria-hidden="true"></div>
 <header class="titlebar">
-  <img src="../../../assets/artemio.svg" width="24" height="24" alt="" draggable="false">
+  <span class="app-logo"><img src="../../../assets/artemio.svg" width="24" height="24" alt="" draggable="false"></span>
   <span>Artёmio</span>
   <button type="button" id="dashboard-commands" aria-haspopup="dialog" aria-label="Command palette" data-i18n-attrs="aria-label" hidden>
     <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -26,6 +33,9 @@
     </svg>
     <kbd></kbd>
   </button>
+  <a id="setup-github-star" class="github-star" href="https://github.com/avslyv/artemio" title="Project on GitHub" data-i18n-attrs="title" hidden>
+    <span data-i18n>Star on GitHub</span>
+  </a>
   <button id="hide-windows" type="button" aria-label="Hide Artёmio" data-i18n-attrs="aria-label">
     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="m3 3 18 18M6.5 6.5A16 16 0 0 0 2 12s3.5 7 10 7c2.1 0 4-.7 5.5-1.5M10 5.2Q11 5 12 5c6.5 0 10 7 10 7s-.6 1.3-2 2.8M10 10a3 3 0 0 0 4 4"/></svg>
   </button>
@@ -35,7 +45,7 @@
     </svg>
   </button>
 </header>
-<div class="layout" id="dashboard-layout" hidden>
+<div class="layout" id="dashboard-layout">
 <nav class="sidebar" id="dashboard-sidebar" aria-label="Dashboard pages" data-i18n-attrs="aria-label">
   <button data-page="start" class="selected" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9v12h14V9M10 21v-6h4v6"/></svg><span data-i18n>Home</span></button>
   <button data-page="modes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg><span data-i18n>Modes</span></button>
@@ -70,7 +80,9 @@
       <button id="close-chat" aria-describedby="current-chat-title" class="link" type="button" hidden data-i18n>Close current chat</button>
       <button id="start-incognito" class="secondary" type="button" aria-label="New incognito chat" title="Artёmio won’t save this chat in History. Your provider may keep the data you send." data-i18n-attrs="aria-label,title">
         <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M5 5a9.5 9.5 0 0 0 13.5 13.5M9 3a9.5 9.5 0 0 1 12 12M12 7v2M2 2l20 20"/>
+          <path fill="currentColor" stroke="none" d="M5 9l2-5a2 2 0 0 1 2.5-1.2L12 3.6l2.5-.8A2 2 0 0 1 17 4l2 5Z"/>
+          <path d="M2 11.5h20M10 17.5q2-1.5 4 0"/>
+          <circle cx="6.75" cy="17.5" r="3.25"/><circle cx="17.25" cy="17.5" r="3.25"/>
         </svg>
         <span data-i18n>Incognito</span>
       </button>
@@ -242,13 +254,46 @@
     <section class="materials-section" aria-labelledby="materials-knowledge-title">
       <h2 id="materials-knowledge-title" data-i18n>Knowledge base</h2>
       <p id="materials-knowledge-help" class="hint" data-i18n>When the knowledge base is on, Artёmio searches only checked files and notes on your device. The model receives relevant matches. Use the bookmark under a reply to save it as a note.</p>
-      <p class="hint" data-i18n>Artёmio imports files from all subfolders and keeps the folder structure. With the knowledge base on, it searches on your device and sends the model relevant passages and their paths within the folder.</p>
       <div class="actions">
         <button type="button" id="add-knowledge-files" class="secondary" aria-describedby="materials-knowledge-help" data-i18n>Add files…</button>
         <button type="button" id="add-knowledge-note" class="secondary" aria-controls="knowledge-note-editor" aria-describedby="materials-knowledge-help" data-i18n>Add note…</button>
         <button type="button" id="add-knowledge-folder" class="secondary" aria-describedby="materials-knowledge-help" data-i18n>Add folder…</button>
+        <button type="button" id="connect-obsidian" class="secondary" aria-describedby="obsidian-help materials-knowledge-help" data-i18n>Connect Obsidian…</button>
         <span id="knowledge-import-status" class="hint inline" role="status" hidden></span>
         <button type="button" id="stop-knowledge-import" class="link" hidden data-i18n>Stop import</button>
+      </div>
+      <p class="hint" id="obsidian-help" data-i18n>Choose an Obsidian vault or subfolder to search .md files. Type [[Note title]] to ask about a specific note. Saving is off by default.</p>
+      <div id="obsidian-saving" class="card" hidden>
+        <label class="row"><span data-i18n>Save meeting notes and tasks to Obsidian</span>
+          <select id="obsidian-meeting-vault" aria-describedby="obsidian-saving-help"></select>
+        </label>
+        <p id="obsidian-saving-help" class="hint" data-i18n>Artёmio saves session notes and the results of Team meeting → Tasks. By default, tasks appear in the meeting note or in a separate checklist if you choose a different folder. Incognito chats are skipped.</p>
+        <div id="obsidian-generation" hidden>
+          <div class="item">
+            <div class="item-main">
+              <strong id="obsidian-notes-label" data-i18n>Meeting notes folder</strong>
+              <small id="obsidian-notes-folder" dir="auto"></small>
+            </div>
+            <button type="button" class="link" id="reset-obsidian-notes" aria-labelledby="reset-obsidian-notes obsidian-notes-label" data-i18n hidden>Default</button>
+            <button type="button" class="secondary" id="choose-obsidian-notes" aria-labelledby="choose-obsidian-notes obsidian-notes-label" aria-describedby="obsidian-notes-folder" data-i18n>Choose folder</button>
+          </div>
+          <div class="item">
+            <div class="item-main">
+              <strong id="obsidian-tasks-label" data-i18n>Task folder</strong>
+              <small id="obsidian-tasks-folder" dir="auto"></small>
+            </div>
+            <button type="button" class="link" id="reset-obsidian-tasks" aria-labelledby="reset-obsidian-tasks obsidian-tasks-label" hidden>With meeting notes</button>
+            <button type="button" class="secondary" id="choose-obsidian-tasks" aria-labelledby="choose-obsidian-tasks obsidian-tasks-label" aria-describedby="obsidian-tasks-folder" data-i18n>Choose folder</button>
+          </div>
+          <label class="row"><span data-i18n>Save each task as a separate note</span>
+            <input id="obsidian-task-notes" type="checkbox" aria-describedby="obsidian-task-notes-help">
+          </label>
+          <p id="obsidian-task-notes-help" class="hint" data-i18n>Each task gets a checkbox and a link to the meeting note. If you extract tasks first, Artёmio creates the meeting note and fills it in when you generate notes.</p>
+          <label class="row"><span data-i18n>Generate notes at the end of each session in all profiles</span>
+            <input id="obsidian-auto-notes" type="checkbox" aria-describedby="obsidian-generation-help">
+          </label>
+          <p id="obsidian-generation-help" class="hint" data-i18n>When you end a session, Artёmio sends new transcript fragments and existing notes to the selected provider. With a cloud provider, this data leaves your device even if speech recognition is local.</p>
+        </div>
       </div>
       <form class="card" id="knowledge-note-editor" hidden>
         <label class="stack"><span data-i18n>Name (optional)</span><input id="knowledge-note-name" type="text" maxlength="80"></label>
@@ -384,6 +429,7 @@
       </div>
       <button id="history-edit" class="secondary" aria-controls="history-list history-edit-tools" aria-expanded="false">Edit</button>
     </div>
+    <p id="history-meaning-status" class="hint" role="status" hidden></p>
     <div class="history-filters">
       <label hidden><span data-i18n>Materials profile</span><select id="history-profile" aria-controls="history-list"></select></label>
       <label hidden><input id="history-with-transcript-or-notes" type="checkbox" aria-controls="history-list"><span data-i18n>Only chats with a transcript or notes</span></label>
@@ -489,6 +535,7 @@
         <button data-settings="general" class="selected" data-i18n>General settings</button>
         <button data-settings="appearance" data-i18n>Appearance</button>
         <button data-settings="account" data-i18n>Account</button>
+        <button data-settings="mcp">MCP</button>
         <button data-settings="shortcuts" data-i18n>Keyboard shortcuts</button>
         <button data-settings="guide" data-i18n>Guide</button>
       </nav>
@@ -537,6 +584,20 @@
         <p class="hint" id="privacy-help" data-i18n>Hides Artёmio from the Dock, menu bar, and Mission Control. Artёmio asks macOS to exclude the window from capture, but it may still appear during screen sharing.</p>
         <label class="row"><span data-i18n>Keep focus in other apps</span><input type="checkbox" id="no-focus" aria-describedby="privacy-status"></label>
         <p id="privacy-status" class="hint" role="status"></p>
+        <label class="row">
+          <span data-i18n>Process name and window title</span>
+          <select id="process-name-mode" aria-describedby="process-name-help process-name-status">
+            <option value="default" data-i18n>Default</option>
+            <option value="custom" data-i18n>Custom</option>
+            <option value="random" data-i18n>Random</option>
+          </select>
+        </label>
+        <label class="row" id="custom-window-title-row" hidden>
+          <span data-i18n>Window title</span>
+          <input type="text" id="custom-window-title" maxlength="60" placeholder="Artёmio" autocomplete="off" aria-describedby="process-name-help">
+        </label>
+        <p id="process-name-help" class="hint"></p>
+        <p id="process-name-status" class="hint" role="status" hidden></p>
       </div>
       <div class="card">
         <h2 data-i18n>Audio</h2>
@@ -592,7 +653,7 @@
         <p id="audio-processing-status" class="hint" role="status" hidden></p>
         <p id="audio-locked" class="hint" hidden data-i18n>Pause Listen in Artёmio to change audio sources.</p>
         <label class="row"><span data-i18n>Hardware acceleration</span><input type="checkbox" id="hardware-acceleration" aria-describedby="hardware-acceleration-help"></label>
-        <p id="hardware-acceleration-help" class="hint" data-i18n>Speeds up echo suppression and speaker labeling with Community-1. If acceleration is unavailable, processing continues as usual. Restart Artёmio to apply changes.</p>
+        <p id="hardware-acceleration-help" class="hint" data-i18n>Speeds up semantic search, echo suppression and speaker labeling with Community-1. If acceleration is unavailable, processing continues as usual. Restart Artёmio to apply changes.</p>
       </div>
       <div class="card">
         <h2 data-i18n>Answers</h2>
@@ -667,6 +728,40 @@
           <p id="request-details-help" class="hint" data-i18n>See whether a screenshot was attached, how many transcript segments were included, and which mode was used. Expand the details to read the request text.</p>
         </div>
       </div>
+      <div class="card" id="sync-settings">
+        <h2 data-i18n>Encrypted sync</h2>
+        <p class="hint" data-i18n>Sync chat text, transcripts and notes. Deletions sync too. Save the key separately.</p>
+        <p class="hint" data-i18n>Use the same address, access token and key on each device. Drafts and unsent files stay here.</p>
+        <form id="sync-form" autocomplete="off" hidden>
+          <label class="stack"><span data-i18n>Server address</span><input id="sync-url" type="url" required maxlength="2048" placeholder="https://example.com/sync" spellcheck="false"></label>
+          <label class="stack"><span data-i18n>Access token</span><input id="sync-token" type="password" required minlength="24" maxlength="4096" autocomplete="new-password"></label>
+          <label class="stack"><span data-i18n>Sync key</span><input id="sync-key" type="password" required minlength="43" maxlength="43" autocomplete="new-password" spellcheck="false"></label>
+          <div class="actions">
+            <button type="button" class="secondary" id="sync-generate" data-i18n>Generate key</button>
+            <button type="button" class="secondary" id="sync-copy" data-i18n>Copy key</button>
+          </div>
+          <fieldset id="sync-scopes">
+            <legend data-i18n>Also sync</legend>
+            <label class="row"><span data-i18n>Sent images, document text and canvas images</span><input type="checkbox" value="attachments"></label>
+            <label class="row"><span data-i18n>Appearance and language</span><input type="checkbox" value="settings"></label>
+            <label class="row"><span data-i18n>Workspaces</span><input type="checkbox" value="workspaces"></label>
+            <label class="row"><span data-i18n>Materials</span><input type="checkbox" value="materials"></label>
+          </fieldset>
+          <label class="row"><span data-i18n>I saved my key. It cannot be recovered from the server.</span><input id="sync-saved" type="checkbox" required></label>
+          <div class="actions">
+            <button type="submit" class="primary" data-i18n>Enable sync</button>
+            <button type="button" class="secondary" id="sync-cancel" data-i18n>Cancel</button>
+          </div>
+        </form>
+        <div id="sync-review"></div>
+        <p id="sync-status" class="hint" role="status"></p>
+        <p id="sync-error" class="hint" role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" class="secondary" id="sync-setup" data-i18n>Set up sync</button>
+          <button type="button" class="secondary" id="sync-now" hidden data-i18n>Sync now</button>
+          <button type="button" class="secondary" id="sync-disable" hidden data-i18n>Turn off sync</button>
+        </div>
+      </div>
       <div class="card" id="profile-transfer">
         <h2 data-i18n>Transfer profile</h2>
         <p class="hint" data-i18n>Save chats, attachments, settings, modes and materials in one JSON file. Choose what to restore before importing.</p>
@@ -704,6 +799,9 @@
           </div>
         </div>
         <div class="setting-option" id="system-backdrop" hidden>
+          <label class="row" id="kde-blur-row" hidden>
+            <span data-i18n>KWin blur</span><input id="kde-blur" type="checkbox" role="switch">
+          </label>
           <label class="row" id="windows-backdrop-row" hidden>
             <span data-i18n>Dashboard background</span>
             <select id="windows-backdrop">
@@ -800,6 +898,73 @@
         <label id="answer-speed-row" class="row"><span data-i18n>Answer speed</span><select id="answer-speed"></select></label>
         <p id="model-description" class="hint" hidden></p>
         <p id="model-help" class="hint"></p>
+      </div>
+    </div>
+    <div id="mcp-settings" data-settings-page="mcp" hidden>
+      <div class="card">
+        <h2 tabindex="-1">Model Context Protocol</h2>
+        <label class="row"><span data-i18n>Enable MCP</span><input id="mcp-enable" type="checkbox" role="switch" disabled></label>
+        <p class="hint" data-i18n>Choose which tools the model can use. Each call needs your approval. In chat, click MCP to use them for one question.</p>
+        <div class="actions">
+          <button class="secondary" type="button" id="mcp-add" disabled data-i18n>Add server</button>
+          <button class="secondary" type="button" id="mcp-n8n" disabled data-i18n>Connect n8n</button>
+        </div>
+      </div>
+      <form class="card" id="mcp-form" autocomplete="off" hidden>
+        <h2 tabindex="-1" data-i18n>MCP server</h2>
+        <p class="hint" id="mcp-n8n-help" data-i18n hidden>In n8n, publish the workflow and copy the Production URL from MCP Server Trigger. Choose Bearer auth and enter just the token below.</p>
+        <label class="stack"><span data-i18n>Name</span><input type="text" id="mcp-name" maxlength="70" required></label>
+        <label class="row"><span data-i18n>Transport</span><select id="mcp-transport">
+          <option value="http">Streamable HTTP</option><option value="stdio">stdio</option>
+        </select></label>
+        <label class="stack" id="mcp-http"><span data-i18n>Server address</span><input id="mcp-url" type="url" maxlength="2048" placeholder="https://example.com/mcp" spellcheck="false"></label>
+        <div id="mcp-stdio" hidden>
+          <label class="stack"><span data-i18n>Program path</span><input type="text" id="mcp-command" maxlength="1024" spellcheck="false"></label>
+          <label class="stack"><span data-i18n>Arguments, one per line</span><textarea rows="3" id="mcp-args" spellcheck="false"></textarea></label>
+          <p class="hint" data-i18n>Only add programs you trust. This program runs with your user permissions.</p>
+        </div>
+        <label class="stack"><span id="mcp-secret-title"></span><input type="password" id="mcp-secret" maxlength="16384" autocomplete="new-password"></label>
+        <p class="hint" data-i18n>Use this field for secrets. Addresses and arguments are stored as plain text. Leave blank to keep credentials for the same destination.</p>
+        <label class="row" id="mcp-clear-row" hidden><span data-i18n>Remove saved credentials</span><input type="checkbox" id="mcp-clear"></label>
+        <div class="actions">
+          <button type="submit" class="primary" data-i18n>Save and connect</button>
+          <button type="button" class="secondary" id="mcp-cancel" data-i18n>Cancel</button>
+        </div>
+      </form>
+      <p class="hint" id="mcp-status" role="status" hidden></p>
+      <div id="mcp-servers"></div>
+      <form class="card" id="webhook-form" autocomplete="off" inert>
+        <h2 tabindex="-1" data-i18n>Outgoing webhooks</h2>
+        <p class="hint" data-i18n>Set a URL for each destination. You approve each delivery separately. Webhooks work independently of MCP and are off in incognito chats and Live.</p>
+        <label class="row"><span data-i18n>Event</span>
+          <select id="webhook-event">
+            <option value="notes.created" selected data-i18n>Notes generated</option>
+            <option value="summary.created" data-i18n>Summary generated</option>
+            <option value="action_items.created" data-i18n>Tasks extracted</option>
+            <option value="answer.shared" data-i18n>Answer shared manually</option>
+            <option value="session.ended" data-i18n>Session ended</option>
+          </select>
+        </label>
+        <label class="row" id="webhook-target-row" hidden><span data-i18n>Destination</span><select id="webhook-target"></select></label>
+        <p class="hint" id="webhook-hint"></p>
+        <label class="stack"><span data-i18n>Webhook URL</span><input id="webhook-url" type="url" required maxlength="2048" placeholder="https://example.com/webhook/…" spellcheck="false"></label>
+        <label class="stack"><span data-i18n>Bearer token</span><input type="password" id="webhook-secret" maxlength="16384" autocomplete="new-password"></label>
+        <p class="hint" data-i18n>URLs are stored as plain text. Enter the token without “Bearer”. Leave it blank to keep the saved token for this URL.</p>
+        <p class="hint" id="webhook-warning" hidden></p>
+        <label class="row" id="webhook-clear-row" hidden><span data-i18n>Remove saved credentials</span><input type="checkbox" id="webhook-clear"></label>
+        <label class="row" id="webhook-enable-row" hidden><span data-i18n>Enable webhook</span><input id="webhook-enable" type="checkbox" role="switch"></label>
+        <div class="actions">
+          <button type="submit" class="primary" data-i18n>Save and enable</button>
+          <button type="button" class="secondary" id="webhook-test" disabled data-i18n>Send test event</button>
+          <button type="button" class="secondary" id="webhook-remove" hidden data-i18n>Remove</button>
+        </div>
+        <p class="hint" role="status" id="webhook-status" hidden></p>
+      </form>
+      <div class="card">
+        <h2 tabindex="-1" data-i18n>n8n workflows</h2>
+        <p class="hint" data-i18n>Import the JSON file into n8n, connect your accounts and publish the workflow. Copy the Production URL from Webhook or MCP Server Trigger.</p>
+        <div id="webhook-templates"></div>
+        <p class="hint" role="status" id="webhook-export-status" hidden></p>
       </div>
     </div>
     <div data-settings-page="shortcuts" hidden>
@@ -922,6 +1087,7 @@
 <script src="../shared/autosave.js"></script>
 <script src="../shared/capture-sources.js"></script>
 <script src="../shared/keyboard.js"></script>
+<script src="../shared/desktop-tools.js"></script>
 <script src="../shared/command-palette.js"></script>
 <script src="../shared/connection-info.js"></script>
 <script src="../shared/file-icon-theme.js"></script>
@@ -929,5 +1095,8 @@
 <script src="theme-editor.js"></script><script src="theme-transfer.js"></script><script src="appearance-view.js"></script>
 <script src="settings-search.js"></script>
 <script src="transfer-view.js"></script><script src="history-view.js"></script><script src="mode-editor.js"></script><script src="materials-view.js"></script><script src="provider-chat-picker.js"></script>
+<script src="webhook-settings.js"></script>
+<script src="mcp-settings.js"></script>
+<script src="sync-settings.js"></script>
 <script src="navigation.js"></script><script src="dashboard.js"></script>
 </body></html>

@@ -233,6 +233,45 @@ test('accent editing leaves composition alone and keeps focus after undoing an e
   assert.ok(active() === hex);
 });
 
+test('only a successful region pick prompts for a name, using the new crop before the next snapshot', async t => {
+  const { window, document, get, navigate, active, state } = dashboard(t);
+  const size = { width: 1440, height: 900 };
+  const crop = { kind: 'region', displayId: '1', size, rotation: 0, rect: { x: 9, y: 7, width: 200, height: 100 } };
+  state.displays = [{ id: '1', index: 1, size, rotation: 0 }];
+  state.preferences.uiLocale = 'ru';
+  navigate('general');
+  const select = get('screenshot-source');
+  Object.defineProperty(select, 'value', { value: '', writable: true });
+  const dialog = document.createElement('dialog');
+  dialog.showModal = () => {
+    dialog.open = true;
+    const input = dialog.querySelector('input');
+    input.select = () => input.focus();
+  };
+  dialog.close = () => dialog.onclose();
+  const create = document.createElement.bind(document);
+  t.mock.method(document, 'createElement', name => name === 'dialog' ? dialog : create(name));
+  const replies = [{ ok: true }, { ok: false, error: 'Unavailable' }, { ok: true, value: crop }];
+  const actions = [];
+  for (const reply of replies) {
+    window.artemio.action = async (name, payload) => {
+      actions.push([name, { ...payload }]);
+      return name === 'select-capture-target' ? reply : { ok: true, value: true };
+    };
+    assert.equal(get('region-name'), null);
+    select.value = 'region';
+    await select.onchange();
+  }
+  assert.equal(get('region-description').textContent, 'Область экрана · 200 × 100');
+  assert.equal(active().value, 'Область экрана 1');
+  active().value = 'Задача';
+  await dialog.querySelector('form').onsubmit({ preventDefault() {} });
+  assert.deepEqual(actions.at(-1), ['saved-region', {
+    operation: 'save', source: crop, scope: 'screenshot', name: 'Задача',
+  }]);
+  assert.equal(get('region-name'), null);
+});
+
 test('capture window navigation follows the grid and refresh respects focus changes during loading', async t => {
   const { window, document, get, navigate, key, active, state } = dashboard(t);
   state.preferences.screenshotTarget = { kind: 'window', id: 'B' };

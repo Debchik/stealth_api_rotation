@@ -27,7 +27,7 @@ function dashboard() {
     ArtemioAnswerVoice: require('../src/shared/answer-voice.js'),
     ArtemioI18n: require('../src/shared/i18n.js'),
   });
-  const scripts = ['../shared/appearance', '../shared/controls', '../shared/autosave', '../shared/capture-sources', '../shared/keyboard', '../shared/command-palette', '../shared/connection-info', '../shared/file-icon-theme', '../shared/file-icons', 'theme-editor', 'theme-transfer', 'appearance-view', 'transfer-view', 'history-view', 'mode-editor', 'materials-view', 'provider-chat-picker', 'navigation', 'settings-search', 'dashboard'];
+  const scripts = ['../shared/appearance', '../shared/controls', '../shared/autosave', '../shared/capture-sources', '../shared/keyboard', '../shared/command-palette', '../shared/desktop-tools', '../shared/connection-info', '../shared/file-icon-theme', '../shared/file-icons', 'theme-editor', 'theme-transfer', 'appearance-view', 'transfer-view', 'history-view', 'mode-editor', 'materials-view', 'provider-chat-picker', 'navigation', 'settings-search', 'webhook-settings', 'mcp-settings', 'sync-settings', 'dashboard'];
   for (const script of scripts) {
     const filename = require.resolve('../src/renderer/dashboard/' + script + '.js');
     new vm.Script(fs.readFileSync(filename, 'utf8'), { filename }).runInContext(context);
@@ -95,6 +95,7 @@ test('shortcut settings and dashboard help display the current platform keys', (
   s.preferences.shortcuts.visibility = 'Super+K';
   d.render({ ...s, windows, linux });
   assert.equal(shortcut('findChat'), `${primary}+F`);
+  assert.equal(shortcut('notepad'), `Ctrl+${alt}+M`);
   assert.equal(shortcut('listen'), `Ctrl+${alt}+L`);
   assert.equal(shortcut('visibility'), `${meta}+K`);
   assert.ok(d.document.getElementById('dashboard-return').textContent.includes(`${primary}+,`));
@@ -102,6 +103,7 @@ test('shortcut settings and dashboard help display the current platform keys', (
  const hideWindowsLabel = d.document.getElementById('shortcut-hideWindows-label');
  d.render({ ...s, preferences: { ...s.preferences, uiLocale: 'ru' } });
  assert.equal(hideWindowsLabel.textContent, 'Скрыть/показать все окна');
+ assert.equal(d.document.getElementById('shortcut-notepad-label').textContent, 'Показать или скрыть мои заметки');
  d.render({ ...s, preferences: { ...s.preferences, uiLocale: 'en' } });
  assert.equal(hideWindowsLabel.textContent, 'Hide / show all windows');
 });
@@ -119,6 +121,42 @@ test('dashboard help only suggests the macOS menu-bar icon while it is available
   s.preferences.contentProtection = false;
   d.render(s);
   assert.match(hint.textContent, /menu-bar icon/);
+});
+
+test('Privacy distinguishes saved naming preferences from the running process and preserves edits during updates', async () => {
+  const d = dashboard();
+  const s = d.fixture();
+  const $ = id => d.document.getElementById(id);
+  const mode = $('process-name-mode');
+  const input = $('custom-window-title');
+  const status = $('process-name-status');
+  choose(mode, '', true);
+  d.render(s);
+  assert.equal(mode.value, 'default');
+  assert.ok(input.parentElement.hidden && status.hidden);
+  mode.value = 'custom';
+  await mode.onchange();
+  assert.deepEqual(last(d), { name: 'preferences', value: { processNameMode: 'custom' } });
+  s.preferences.processNameMode = 'custom';
+  d.render(s);
+  assert.equal(input.parentElement.hidden, false);
+  input.value = 'Встреча';
+  input.dispatchEvent(new d.window.Event('input'));
+  d.render(s);
+  assert.equal(input.value, 'Встреча');
+  await input.onchange();
+  assert.deepEqual(last(d), { name: 'preferences', value: { customWindowTitle: 'Встреча' } });
+  s.preferences.processNameMode = 'random';
+  s.preferences.uiLocale = 'ru';
+  d.render({ ...s, launchName: { processName: 'a1b2c3d4e5f6' } });
+  assert.equal(mode.value, 'random');
+  assert.ok(input.parentElement.hidden);
+  assert.equal(status.textContent, 'Текущее имя процесса — a1b2c3d4e5f6.');
+  s.preferences.uiLocale = 'en';
+  d.render({ ...s, windows: true, launchName: { failed: true } });
+  assert.ok(status.classList.contains('warning'));
+  assert.match(status.textContent, /Only the window title changed/);
+  assert.match($('process-name-help').textContent, /hard links/);
 });
 
 test('direct API settings accept a model ID and key without exposing external chat or profile controls', async () => {
@@ -1718,6 +1756,68 @@ test('saved themes can be filtered, cloned, renamed in place and deleted with co
   assert.equal(get('edit-theme').hidden, true);
 });
 
+test('custom theme cards edit and delete the named theme without selecting it', async () => {
+  const { d, get, dialog, enter, submit } = themeEditorFixture();
+  d.h.run("preferences.uiLocale = 'ru'");
+  d.window.artemio.action = async (name, value) => {
+    d.actions.push({ name, value });
+    return { ok: true, value: await d.h.run(`action(${JSON.stringify(name)}, ${JSON.stringify(value)})`) };
+  };
+  d.render(d.fixture());
+  d.navigate('appearance');
+  get('create-theme').onclick();
+  enter('name', 'Моя <i>тема</i>');
+  await submit();
+  const id = d.fixture().preferences.theme;
+  const card = theme => get('theme-gallery').querySelector(`[value="${theme}"]`).closest('.theme-choice');
+  const edit = () => card(id).querySelector('[data-edit-theme]');
+  const remove = () => card(id).querySelector('[data-delete-theme]');
+  assert.ok(edit() && remove());
+  assert.equal(card('light').querySelector('button'), null);
+  await d.h.run("action('theme', 'light')");
+  d.render(await d.h.run("action('accent-color', '#482297')"));
+  get('theme-filters').querySelector('[data-filter=custom]').onclick();
+  assert.equal(get('edit-theme').hidden, true);
+  assert.equal(card(id).hidden, false);
+  assert.equal(edit().closest('label'), null);
+  assert.equal(remove().closest('label'), null);
+  assert.match(edit().getAttribute('aria-label'), /Изменить тему.*Моя <i>тема<\/i>/);
+  assert.equal(card(id).querySelector('i'), null);
+  edit().onclick();
+  assert.equal(dialog.open, true);
+  assert.equal(get('theme-name').value, 'Моя <i>тема</i>');
+  assert.equal(get('theme-override').hidden, true);
+  enter('name', 'Сумерки');
+  await vm.runInContext('autosave.flush()', d.context);
+  enter('bg-hex', '130A23');
+  await submit();
+  assert.equal(dialog.open, false);
+  const prefs = d.fixture().preferences;
+  assert.equal(prefs.customThemes.length, 1);
+  assert.equal(prefs.customThemes[0].id, id);
+  assert.equal(prefs.customThemes[0].name, 'Сумерки');
+  assert.equal(prefs.customThemes[0].bg, '#130a23');
+  assert.equal(prefs.theme, 'light');
+  assert.equal(prefs.accentColor, '#482297');
+  assert.equal(card('light').hidden, true);
+  assert.equal(card(id).querySelector('.theme-name').textContent, 'Сумерки');
+  assert.match(remove().getAttribute('aria-label'), /Удалить тему.*Сумерки/);
+  d.window.confirm = message => {
+    assert.equal(message, 'Удалить тему «Сумерки»?');
+    return false;
+  };
+  await remove().onclick();
+  assert.equal(last(d).name, 'save-custom-theme');
+  d.window.confirm = () => true;
+  await remove().onclick();
+  assert.deepEqual(last(d), { name: 'delete-custom-theme', value: id });
+  assert.deepEqual(d.fixture().preferences.customThemes, []);
+  assert.equal(get('theme-gallery').querySelector('[data-delete-theme]'), null);
+  assert.equal(card('light').querySelector('input').checked, true);
+  assert.equal(card('light').hidden, false);
+  assert.equal(d.fixture().preferences.accentColor, '#482297');
+});
+
 function themeTransferFixture() {
   const d = dashboard(), s = d.fixture();
   const get = id => d.document.getElementById(id);
@@ -1832,6 +1932,7 @@ test('theme search combines a scheme with a name, and the current theme button c
   const results = () => [...get('theme-gallery').children].filter(label => !label.hidden).map(label => label.textContent);
   const find = value => { search.value = value; search.oninput(); return results(); };
   assert.equal(find('artemio').length, 6);
+  assert.deepEqual(find('christmas'), ['Christmas']);
   assert.equal(find('rose pine').length, 3);
   assert.deepEqual(find('frappe'), ['Catppuccin Frappé']);
   assert.equal(find('Tokyo Night').length, 4);
@@ -1843,7 +1944,7 @@ test('theme search combines a scheme with a name, and the current theme button c
   get('current-theme').onclick();
   assert.equal(search.value, '');
   assert.equal(get('no-themes').hidden, true);
-  assert.equal(results().length, 84);
+  assert.equal(results().length, 85);
 });
 
 test('appearance controls use the same settings as the floating panel', async () => {
@@ -2238,6 +2339,21 @@ test('profile memory controls are separate from imported files and scoped to the
   assert.deepEqual(last(view), {name:'remove-knowledge-document',value:'note'});
 });
 
+test('version 0.1.0 uses the usual minor release label and GitHub notes fallback', () => {
+  const d = dashboard();
+  const s = d.fixture();
+  s.preferences.uiLocale = 'ru';
+  const release = { version: '0.1.0', published: '2026-12-17', notes: '' };
+  s.updates = { github: true, phase: 'current', version: '0.1.0', history: [release] };
+  d.render(s);
+  const list = d.document.getElementById('release-list');
+  assert.equal(list.querySelector('summary span').textContent, 'Новые возможности');
+  assert.equal(list.querySelector('p').textContent, 'К этой версии нет описания.');
+  release.notes = 'Добавили расшифровку встреч.';
+  d.render(s);
+  assert.equal(list.querySelector('p').textContent, release.notes);
+});
+
 test('GitHub update notice opens localized notes by version, postpones and locks installation during a session', () => {
   const d = dashboard();
   const s = d.fixture();
@@ -2350,6 +2466,105 @@ test('knowledge folders follow the edited profile and preserve expanded branches
   assert.deepEqual(last(d), { name: 'remove-knowledge-folder', value: { profileId:'course', folderPath:'матан/модуль 2' } });
 });
 
+test('Obsidian uses the edited profile and identifies vaults and unavailable notes in both languages', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const state = d.fixture();
+  state.materialProfiles.push({ id:'team', name:'Team' });
+  state.preferences.uiLocale = 'ru';
+  state.knowledgeDocuments = [{ id:'n', name:'Plan.md', profileId:'team', folderPath:'Vault/Daily', chars:12,
+    linked:true, obsidian:true, unavailable:true }];
+  d.render(state);
+  d.document.querySelector('[data-page="materials"]').click();
+  choose($('materials-select'), 'team');
+  $('materials-select').onchange();
+  assert.equal($('connect-obsidian').textContent, 'Подключить Obsidian…');
+  await $('connect-obsidian').onclick();
+  assert.deepEqual(last(d), { name:'connect-obsidian', value:'team' });
+  const list = $('knowledge-list');
+  assert.equal(list.querySelectorAll('.obsidian-vault').length, 1);
+  assert.match(list.querySelector('.obsidian-vault').textContent, /VaultObsidian · 1 файл/);
+  assert.match(list.textContent, /Заметка недоступна и исключена из поиска/);
+  state.preferences.uiLocale = 'en';
+  state.importingKnowledge = true;
+  d.render(state);
+  assert.equal($('connect-obsidian').disabled, true);
+  assert.equal($('connect-obsidian').textContent, 'Connect Obsidian…');
+  assert.match(list.textContent, /Note unavailable. Excluded from search/);
+  state.importingKnowledge = false;
+  state.knowledgeDocuments[0].linked = false;
+  d.render(state);
+  assert.match($('knowledge-sync-status').textContent, /Connect Obsidian/);
+  assert.doesNotMatch($('knowledge-sync-status').textContent, /Add folder/);
+});
+
+test('meeting autosave chooses a vault in the edited profile and keeps automatic generation separate', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  const state = d.fixture();
+  state.preferences.uiLocale = 'ru';
+  const vault = { id:'vault1', name:'Команда', saveMeetings:false, notesFolder:'Artemio/Meetings' };
+  state.materialProfiles.push({ id:'team', name:'Team', obsidianVaults:[vault, { id:'other', name:'Archive' }] });
+  d.render(state);
+  d.document.querySelector('[data-page="materials"]').click();
+  assert.equal($('obsidian-saving').hidden, true);
+  choose($('materials-select'), 'team');
+  $('materials-select').onchange();
+  assert.equal($('obsidian-saving').hidden, false);
+  assert.equal($('obsidian-generation').hidden, true);
+  const select = $('obsidian-meeting-vault');
+  assert.deepEqual([...select.querySelectorAll('option')].map(el => el.textContent), ['Отключено','Команда','Archive']);
+  assert.equal($('knowledge-list').querySelectorAll('summary.obsidian-vault').length, 2);
+  choose(select, 'vault1', true);
+  await select.onchange();
+  assert.deepEqual(last(d), { name:'obsidian-meeting-vault', value:{ profileId:'team', vaultId:'vault1' } });
+  vault.saveMeetings = true;
+  d.render(state);
+  assert.equal($('obsidian-generation').hidden, false);
+  assert.equal($('obsidian-notes-folder').textContent, 'Artemio/Meetings');
+  assert.equal($('obsidian-tasks-folder').textContent, 'Вместе с конспектом');
+  assert.equal($('reset-obsidian-tasks').hidden, true);
+  const taskNotes = $('obsidian-task-notes');
+  assert.equal(taskNotes.checked, false);
+  taskNotes.checked = true;
+  await taskNotes.onchange();
+  assert.deepEqual(last(d), {name:'obsidian-task-notes', value:{profileId:'team', vaultId:'vault1', enabled:true}});
+  vault.individualTasks = true;
+  d.render(state);
+  assert.equal($('obsidian-tasks-folder').textContent, 'В папке с конспектами');
+  for (const kind of ['notes', 'tasks']) {
+    await $('choose-obsidian-' + kind).onclick();
+    assert.deepEqual(last(d), {name:'obsidian-meeting-folder', value:{profileId:'team', vaultId:'vault1', kind, reset:false}});
+  }
+  Object.assign(vault, {notesFolder:'', customNotesFolder:true, tasksFolder:'Проекты/Задачи'});
+  d.render(state);
+  assert.equal($('obsidian-notes-folder').textContent, 'Корень хранилища');
+  assert.equal($('obsidian-tasks-folder').textContent, 'Проекты/Задачи');
+  for (const kind of ['tasks', 'notes']) {
+    assert.equal($('reset-obsidian-' + kind).hidden, false);
+    await $('reset-obsidian-' + kind).onclick();
+    assert.deepEqual(last(d), {name:'obsidian-meeting-folder', value:{profileId:'team', vaultId:'vault1', kind, reset:true}});
+  }
+  $('obsidian-auto-notes').checked = true;
+  await $('obsidian-auto-notes').onchange();
+  assert.deepEqual(last(d), {name:'preferences', value:{ autoNotes:true }});
+  state.preferences.autoNotes = true;
+  state.preferences.uiLocale = 'en';
+  d.render(state);
+  assert.equal(select.value, 'vault1');
+  assert.equal($('obsidian-auto-notes').checked, true);
+  assert.equal($('auto-notes').checked, true);
+  assert.match($('obsidian-saving-help').textContent, /separate checklist/);
+  assert.equal(taskNotes.checked, true);
+  assert.match($('obsidian-task-notes-help').textContent, /link to the meeting note/);
+  assert.equal($('reset-obsidian-tasks').textContent, 'Same folder as meeting notes');
+  assert.equal($('obsidian-notes-folder').textContent, 'Vault root');
+  assert.equal($('obsidian-tasks-folder').textContent, 'Проекты/Задачи');
+  select.value = '';
+  await select.onchange();
+  assert.deepEqual(last(d), { name:'obsidian-meeting-vault', value:{ profileId:'team', vaultId:'' } });
+});
+
 test('knowledge base shows automatic updates, unavailable copies and legacy linking in both languages', async () => {
   const d = dashboard();
   const $ = id => d.document.getElementById(id);
@@ -2377,6 +2592,39 @@ test('knowledge base shows automatic updates, unavailable copies and legacy link
   assert.doesNotMatch($('knowledge-sync-status').textContent, /Add folder/);
   assert.match($('knowledge-list').textContent, /Original unavailable/);
   assert.equal($('knowledge-list').querySelector('[data-link-file]'), null);
+});
+
+test('dashboard hides Saved two seconds after the latest save and keeps errors visible', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const d = dashboard();
+  const state = d.fixture();
+  state.preferences.uiLocale = 'ru';
+  d.render(state);
+  const status = d.document.getElementById('autosave-status');
+  const input = d.document.getElementById('custom-window-title');
+  const save = value => {
+    input.value = value;
+    input.oninput({ target: input });
+    return input.onchange();
+  };
+  await save('A');
+  t.mock.timers.tick(1000);
+  await save('B');
+  t.mock.timers.tick(1999);
+  assert.equal(status.textContent, 'Сохранено');
+  assert.equal(status.hidden, false);
+  t.mock.timers.tick(1);
+  assert.equal(status.hidden, true);
+  state.preferences.uiLocale = 'en';
+  d.render(state);
+  assert.equal(status.hidden, true);
+
+  await save('C');
+  d.window.artemio.action = async () => ({ ok: false });
+  await save('D');
+  t.mock.timers.tick(3000);
+  assert.equal(status.textContent, 'Changes not saved');
+  assert.equal(status.hidden, false);
 });
 
 test('quick reply edits survive stale snapshots and save automatically on navigation and after an answer', async () => {
@@ -3039,4 +3287,54 @@ test('both views of a note share edits without replacing a pending draft', async
   await openMemory();
   assert.equal(byId('profile-memory-body').value, 'Draft');
   assert.deepEqual(writes, ['m', 'm']);
+});
+
+test('history automatically appends semantic hits after immediate text matches and ignores old queries', async () => {
+  const d = dashboard();
+  const $ = id => d.document.getElementById(id);
+  d.h.run(`preferences.uiLocale='ru';
+    Object.assign(active(), {id:'literal', notes:'возврат'});
+    Object.assign(newSession(), {id:'similar', notes:'вернуть деньги'})`);
+  d.render(d.fixture());
+  d.navigate('history');
+  assert.equal($('history-meaning'), null);
+  const input = $('history-search');
+  const list = $('history-list');
+  const ids = () => Array.from(list.querySelectorAll('[data-session]'), row => row.dataset.session);
+  const original = d.window.artemio.action;
+  const late = Promise.withResolvers();
+  let requests = 0;
+  d.window.artemio.action = async (name, value) => {
+    if (name !== 'search-history' || !value.semantic) return original(name, value);
+    requests++;
+    if (value.query === 'отмена') return late.promise;
+    const hits = [{id:'literal', source:'notes', snippet:'возврат'}];
+    if (requests > 1) hits.push({id:'similar', source:'notes', snippet:'вернуть деньги', similarity:0.91});
+    return {ok:true, value:{hits, indexing:requests === 1}};
+  };
+  const waitFor = async predicate => {
+    for (let n = 0; n < 100; n++) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.fail('Timed out waiting for search results');
+  };
+  input.value = 'возврат';
+  await input.oninput();
+  assert.deepEqual(ids(), ['literal']);
+  assert.equal(requests, 0);
+  await waitFor(() => !$('history-meaning-status').hidden);
+  assert.deepEqual(ids(), ['literal']);
+  await waitFor(() => ids().length === 2);
+  assert.deepEqual(ids(), ['literal', 'similar']);
+  assert.match(list.textContent, /Похоже по смыслу/);
+  assert.ok($('history-meaning-status').hidden);
+  input.value = 'отмена';
+  await input.oninput();
+  await waitFor(() => requests === 3);
+  await $('history-reset').onclick();
+  late.resolve({ok:true, value:{hits:[],unavailable:true}});
+  await new Promise(setImmediate);
+  assert.ok($('history-meaning-status').hidden);
+  assert.deepEqual(ids(), ['similar', 'literal']);
 });

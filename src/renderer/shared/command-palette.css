@@ -63,6 +63,6 @@
   #command-palette[open] { animation: palette-open 260ms linear(0, .48 17%, .89 34%, 1.035 54%, .996 85%, 1); }
 }
 @keyframes palette-open {
-  from { transform: translateY(-12px) scale(.97); }
-  to { transform: translateY(0) scale(1); }
+  from { transform: translateY(-12px); }
+  to { transform: translateY(0); }
 }

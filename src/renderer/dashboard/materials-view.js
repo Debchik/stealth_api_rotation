@@ -519,7 +519,7 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, autos
     const enabled = item.enabled !== false;
     box.checked = enabled;
     box.toggleAttribute('checked', enabled);
-    const details = [t(item.memory ? 'Note' : 'File'), chars(item.chars)];
+    const details = [t(item.memory || item.obsidian ? 'Note' : 'File'), chars(item.chars)];
     if (!enabled) details.push(t('Excluded from search'));
     else if (item.memory) details.push(t('updated {date}', { date: shortDate(item.updatedAt) }));
     box.parentElement.querySelector('small').textContent = details.join(' · ');
@@ -552,7 +552,7 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, autos
     for (const box of list.querySelectorAll('[data-toggle-folder]')) {
       const files = box.parentElement.querySelectorAll('[data-toggle]');
       const active = [...files].filter(file => file.checked).length;
-      box.checked = active === files.length;
+      box.checked = files.length > 0 && active === files.length;
       box.indeterminate = active > 0 && active < files.length;
     }
   }
@@ -564,13 +564,13 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, autos
   }
 
   function renderKnowledgeTree(list, files, disabled, empty) {
-    const profile = editedMaterialProfile().id;
+    const { id:profile, obsidianVaults = [] } = editedMaterialProfile();
     // Progress updates can arrive many times a second for large imports.
     // Keep the previous tree in place until the batch finishes.
     const importing = disabled ? JSON.stringify([profile, getLocale(), quickLook]) : null;
     if (importing && importingProfile === importing) return;
     importingProfile = importing;
-    const signature = JSON.stringify([getLocale(), profile, quickLook, disabled, files.map(({enabled: _enabled, ...file}) => file)]);
+    const signature = JSON.stringify([getLocale(), profile, obsidianVaults, quickLook, disabled, files.map(({enabled: _enabled, ...file}) => file)]);
     const selection = files.map(file => file.enabled === false ? '0' : '1').join('');
     if (signature === treeSignature) {
       if (selection === treeSelection) return;
@@ -590,22 +590,27 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, autos
     const sync = $('knowledge-sync-status');
     const messages = [];
     if (files.some(file => file.linked)) messages.push(t('Artёmio updates linked files automatically and adds new files from all subfolders.'));
-    if (files.some(file => file.folderPath && !file.linked)) {
+    if (files.some(file => file.folderPath && !file.linked && !file.obsidian)) {
       messages.push(t('To enable updates for previously imported folders, use “Add folder…” to select each original folder once.'));
+    }
+    if (files.some(file => file.obsidian && !file.linked)) {
+      messages.push(t('To resume updates, use “Connect Obsidian…” and select the same folder.'));
     }
     sync.hidden = !messages.length;
     sync.textContent = messages.join(' ');
-    if (!files.length) {
+    if (!files.length && !obsidianVaults.length) {
       list.innerHTML = `<p class="empty">${empty}</p>`;
       return;
     }
     const open = new Set([...list.querySelectorAll('details[open]')].map(element => element.dataset.folder));
     const branch = () => ({ folders: new Map(), files: [], count: 0 });
     const root = branch();
+    for (const vault of obsidianVaults) root.folders.set(vault.name, { ...branch(), obsidian:true });
     for (const file of files) {
       let node = root;
       for (const name of file.folderPath?.split('/') || []) {
         if (!node.folders.has(name)) node.folders.set(name, branch());
+        if (node === root && file.obsidian) node.folders.get(name).obsidian = true;
         node = node.folders.get(name);
         node.count++;
       }
@@ -622,10 +627,14 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, autos
         details.toggleAttribute('open', open.has(path));
         const summary = document.createElement('summary');
         summary.innerHTML = `<strong>${escape(name)}</strong><span>${ArtemioI18n.count(getLocale(), child.count, 'files')}</span>`;
+        if (child.obsidian) {
+          summary.className = 'obsidian-vault';
+          summary.querySelector('span').prepend('Obsidian · ');
+        }
         details.append(summary);
         const box = document.createElement('input');
         box.type = 'checkbox';
-        box.disabled = disabled;
+        box.disabled = disabled || !child.count;
         box.dataset.toggleFolder = path;
         box.title = t('Include the folder “{name}” in knowledge base search', { name: path });
         box.setAttribute('aria-label', box.title);
@@ -645,7 +654,7 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, autos
         const row = knowledgeRow(file, disabled);
         if (file.unavailable) {
           const message = document.createElement('small');
-          message.textContent = t('Original unavailable. Using the last saved copy.');
+          message.textContent = t(file.obsidian ? 'Note unavailable. Excluded from search.' : 'Original unavailable. Using the last saved copy.');
           row.querySelector('.item-main').append(message);
         }
         if (!file.folderPath && !file.memory && (!file.linked || file.unavailable)) {
@@ -670,8 +679,53 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, autos
     }
   }
 
+  const importActions = ['add-knowledge-files', 'add-knowledge-folder', 'connect-obsidian'];
+  const meetingVault = $('obsidian-meeting-vault');
+  const taskNotes = $('obsidian-task-notes');
+  const generateNotes = $('obsidian-auto-notes');
+  for (const kind of ['notes', 'tasks']) {
+    const changeFolder = reset => act('obsidian-meeting-folder', {
+      profileId: editedMaterialProfile().id, vaultId: meetingVault.value, kind, reset,
+    });
+    $('choose-obsidian-' + kind).onclick = () => changeFolder(false);
+    $('reset-obsidian-' + kind).onclick = () => changeFolder(true);
+  }
+  function renderMeetingVault(s) {
+    const vaults = (editedMaterialProfile(s).obsidianVaults || []).filter(vault => !vault.paused);
+    $('obsidian-saving').hidden = !vaults.length;
+    const selected = vaults.find(vault => vault.saveMeetings);
+    setOptions(meetingVault, [['', t('Disabled')], ...vaults.map(vault => [vault.id, vault.name])], selected?.id || '');
+    meetingVault.disabled = !!s.importingKnowledge;
+    $('obsidian-generation').hidden = !selected;
+    taskNotes.checked = !!selected?.individualTasks;
+    taskNotes.disabled = !selected || meetingVault.disabled;
+    const sameFolder = taskNotes.checked ? t('Same folder as meeting notes') : t('With meeting notes');
+    const folderName = relative => relative === '' ? t('Vault root') : relative;
+    $('obsidian-notes-folder').textContent = folderName(selected?.notesFolder) ?? '';
+    $('obsidian-tasks-folder').textContent = folderName(selected?.tasksFolder) ?? sameFolder;
+    $('reset-obsidian-tasks').textContent = sameFolder;
+    $('reset-obsidian-notes').hidden = !selected?.customNotesFolder;
+    $('reset-obsidian-tasks').hidden = selected?.tasksFolder === undefined;
+    for (const button of $('obsidian-generation').querySelectorAll('button')) button.disabled = meetingVault.disabled;
+    generateNotes.checked = !!s.preferences.autoNotes;
+  }
+  meetingVault.onchange = async () => {
+    const result = await act('obsidian-meeting-vault', { profileId: editedMaterialProfile().id, vaultId: meetingVault.value });
+    if (!result.ok) renderMeetingVault(getState());
+  };
+  taskNotes.onchange = async () => {
+    const result = await act('obsidian-task-notes', {
+      profileId: editedMaterialProfile().id, vaultId: meetingVault.value, enabled: taskNotes.checked,
+    });
+    if (!result.ok) renderMeetingVault(getState());
+  };
+  generateNotes.onchange = async () => {
+    const result = await act('preferences', { autoNotes:generateNotes.checked });
+    if (!result.ok) renderMeetingVault(getState());
+  };
+
   function renderKnowledgeImport(s) {
-    $('add-knowledge-files').disabled = $('add-knowledge-folder').disabled = !!s.importingKnowledge;
+    for (const id of importActions) $(id).disabled = !!s.importingKnowledge;
     const progress = s.knowledgeImport;
     const stop = $('stop-knowledge-import');
     stop.hidden = !progress;
@@ -689,6 +743,7 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, autos
       (editingNote.id && !documents.some(item => item.id === editingNote.id)))) closeNote();
     $('add-knowledge-note').disabled = !!s.importingKnowledge;
     renderKnowledgeImport(s);
+    renderMeetingVault(s);
     $('knowledge-agent').checked = !!s.preferences.knowledgeAgent;
     const verification = {
       downloading: 'Downloading the model to check matches (119 MB). Semantic search is available.',
@@ -796,7 +851,7 @@ window.createArtemioMaterialsView = function createMaterialsView({ $, act, autos
   };
 
   // Knowledge base
-  for (const id of ['add-knowledge-files', 'add-knowledge-folder']) {
+  for (const id of importActions) {
     $(id).onclick = async () => {
       if (profileEditor.pending() && !await profileEditor.flush()) return;
       if (memoryEditor.pending() && !await memoryEditor.flush()) return;

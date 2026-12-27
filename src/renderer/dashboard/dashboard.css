@@ -84,16 +84,18 @@ body:has(.sidebar:not([hidden])) .titlebar {
   color: var(--muted);
 }
 #hide-windows { inset-inline-end: 50px; }
-#dashboard-commands {
+#dashboard-commands, #setup-github-star {
   position: absolute;
   inset-inline-end: 88px;
+  -webkit-app-region: no-drag;
+}
+#dashboard-commands {
   display: flex;
   align-items: center;
   gap: 7px;
   max-width: 22vw;
   padding: 6px 9px;
   color: var(--muted);
-  -webkit-app-region: no-drag;
 }
 #dashboard-commands svg { flex: none; }
 #dashboard-commands kbd { font: inherit; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -152,10 +154,12 @@ body:has(.sidebar:not([hidden])) .titlebar {
   font-weight: 600;
   color: var(--active-text, var(--accent));
   background: var(--selection);
+  /* Switch the fill and foreground together on press and release. */
+  transition-property: box-shadow;
 }
 .sidebar button.selected svg { color: inherit; stroke-width: 2; }
 .sidebar button.selected:focus-visible { outline-offset: 2px; }
-.sidebar button.selected:active { background: var(--accent-hover); }
+.sidebar button.selected:active { color: var(--accent-text); background: var(--accent-hover); }
 .sidebar button:active, #dashboard-menu:active { background: var(--selection); }
 
 .sidebar-status {
@@ -203,12 +207,13 @@ h1 { margin: 6px 0; font-size: 25px; font-weight: 650; letter-spacing: -.025em; 
 /* An expandable card uses its summary as a heading. */
 h2, details.card>summary { font-size: 15px; font-weight: 625; letter-spacing: -.01em; }
 h2 { margin: 0 0 10px; }
+.card, .materials-section, details.card>summary { padding: var(--card-padding-y) var(--card-padding-x); }
 details.card>summary {
   cursor: pointer;
-  margin: -15px -18px;
-  padding: 15px 18px;
+  margin: calc(-1 * var(--card-padding-y)) calc(-1 * var(--card-padding-x));
   border-radius: 13px;
 }
+details.card>summary:focus-visible { outline-offset: -2px; }
 details.card>summary:hover { color: var(--accent); background: rgb(var(--ink) / .035); }
 details.card[open]>summary { margin-bottom: 0; }
 
@@ -237,8 +242,9 @@ details.card[open]>summary { margin-bottom: 0; }
 }
 
 .card, .materials-section {
+  --card-padding-y: 15px;
+  --card-padding-x: 18px;
   margin: 0 0 12px;
-  padding: 15px 18px;
   border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--panel);
@@ -275,6 +281,7 @@ details.card[open]>summary { margin-bottom: 0; }
 
 #autosave-status {
   display: block;
+  overflow: clip;
   padding: 4px 9px;
   font-size: 12px;
   color: var(--muted);

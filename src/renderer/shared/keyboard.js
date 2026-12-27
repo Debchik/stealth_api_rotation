@@ -3,6 +3,7 @@ window.ArtemioKeyboard = (() => {
   const SHORTCUT_LABELS = {
     sessionToggle: 'Start or end a session',
     visibility: 'Show / hide Artёmio',
+    notepad: 'Show / hide my notes',
     hideWindows: 'Hide / show all windows',
     restoreInteraction: 'Restore panel interaction',
     clickThrough: 'Click through answer text',

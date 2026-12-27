@@ -60,6 +60,24 @@ async function smoke() {
       await dashboard.wait('locale === "' + locale + '"');
       await dashboard.run(`showPage('modes'); editField('mode-instructions', 'Mode ' + locale);
         editField('base-instructions', 'Shared ' + locale)`);
+      if (locale === 'ru') {
+        assert.ok(await dashboard.run(`(async () => {
+          const status = $('autosave-status');
+          const [entrance] = status.getAnimations();
+          if (matchMedia('(prefers-reduced-motion: reduce)').matches) return !entrance;
+          if (!entrance) return false;
+          entrance.pause();
+          const duration = entrance.effect.getTiming().duration;
+          entrance.currentTime = duration / 2;
+          const opacity = Number(getComputedStyle(status).opacity);
+          const height = status.offsetHeight;
+          await autosave.flush();
+          if (status.textContent !== t('Saved') || status.getAnimations()[0] !== entrance) return false;
+          entrance.finish();
+          return opacity > 0 && opacity < 1 && getComputedStyle(status).opacity === '1' &&
+            height > 0 && height < status.offsetHeight;
+        })()`), 'the status should expand and fade in once');
+      }
       await dashboard.wait(`$('autosave-status').textContent === t('Saved') && !autosave.pending()`);
       const snapshot = await reader.load({});
       assert.equal(snapshot.preferences.baseInstructions, 'Shared ' + locale);
@@ -68,6 +86,21 @@ async function smoke() {
         const image = await dashboard.web.capturePage(undefined, { stayHidden: true });
         fs.writeFileSync(path.join(__dirname, '../../.build/autosave-' + locale + '.png'), image.toPNG());
       }
+      if (await dashboard.run("matchMedia('(prefers-reduced-motion: no-preference)').matches")) {
+        await dashboard.wait(`(() => {
+          const status = $('autosave-status');
+          const opacity = Number(getComputedStyle(status).opacity);
+          return status.textContent === t('Saved') && opacity > 0 && opacity < 1;
+        })()`);
+        if (locale === 'ru') {
+          await dashboard.run("editField('base-instructions', 'Another edit')");
+          assert.ok(await dashboard.run(`$('autosave-status').textContent === t('Saving…') &&
+            getComputedStyle($('autosave-status')).opacity === '1'`));
+          await dashboard.wait('!autosave.pending()');
+          continue;
+        }
+      }
+      await dashboard.wait("$('autosave-status').hidden && !$('autosave-status').textContent");
     }
     await dashboard.run(`showPage('materials'); $('add-text').click();
       editField('text-name', 'Test'); editField('text-body', 'Context');

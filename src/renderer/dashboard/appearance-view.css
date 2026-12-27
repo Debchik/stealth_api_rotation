@@ -36,7 +36,7 @@
     content: "";
     display: block;
     height: 100%;
-    background: #101623;
+    background: contrast-color(var(--swatch));
     mask: url("../shared/checkbox-check.svg") center / 15px 15px no-repeat;
   }
   #accent-presets input:hover, #accent-presets input:checked {
@@ -87,7 +87,7 @@
 
 .gallery-heading {
   position: sticky;
-  top: 54px;
+  top: calc(var(--settings-height, 122px) - 8px);
   z-index: 1;
   background: var(--bg);
   display: grid;
@@ -126,7 +126,10 @@
 .theme-file-colors span { width: 28px; height: 26px; }
 #create-theme span:first-child { font-size: 16px; line-height: 1; margin-right: 2px; }
 #no-themes { padding: 24px 0; text-align: center; }
-main:has([data-settings-page="appearance"]:not([hidden])) { scroll-padding-block-start: 150px; }
+/* Keep focused card actions below the sticky settings tabs and theme tools. */
+main:has(#page-settings:not([hidden]) [data-settings-page="appearance"]:not([hidden])):not(:has(.settings-navigation:focus-within)) {
+  scroll-padding-block-start: calc(var(--settings-height, 122px) + var(--theme-tools-height, 74px));
+}
 #theme-filters { gap: 4px; }
 #theme-filters button { color: var(--muted); font-size: 12px; padding: 6px 10px; }
 #theme-filters button:hover { background: rgb(var(--ink) / .06); }
@@ -141,19 +144,22 @@ main:has([data-settings-page="appearance"]:not([hidden])) { scroll-padding-block
 .theme-choice {
   display: grid;
   position: relative;
-  grid-template-rows: 64px auto;
-  cursor: pointer;
   border-radius: 11px;
   border: 1px solid var(--field-line);
   background: var(--panel);
   scroll-margin-block: 10px;
 }
-.theme-choice:hover { border-color: var(--accent); }
+.theme-choice label {
+  display: grid;
+  grid-template-rows: 64px auto;
+  cursor: pointer;
+}
+.theme-choice:has(label:hover, input:hover) { border-color: var(--accent); }
 .theme-choice:has(:checked) {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
-.theme-choice:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+.theme-choice:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
 .theme-choice input {
   position: absolute;
   bottom: 9px;
@@ -172,6 +178,36 @@ main:has([data-settings-page="appearance"]:not([hidden])) { scroll-padding-block
   text-wrap: balance;
 }
 .theme-choice:has(:checked) .theme-name { color: var(--accent); font-weight: 600; }
+.theme-actions {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: flex;
+  border: 1px solid var(--field-line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 1px 3px #0002;
+}
+.theme-actions button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.theme-actions svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.theme-actions button:hover { color: var(--accent); background: var(--selection); }
+.theme-actions [data-delete-theme]:hover { color: var(--danger); background: color-mix(in srgb, currentColor 9%, transparent); }
 @media (forced-colors: none) {
   .theme-choice input { appearance: none; width: 16px; height: 16px; bottom: 8px; }
   .theme-choice input:checked {
@@ -234,6 +270,10 @@ main:has([data-settings-page="appearance"]:not([hidden])) { scroll-padding-block
   width: 46%;
   background: var(--sample-accent);
   box-shadow: 0 11px var(--sample-ink), 29px 11px var(--sample-ink);
+}
+.theme-choice:has(.theme-actions) .sample-answer::before {
+  width: 35%;
+  box-shadow: 0 11px var(--sample-ink), 14px 11px var(--sample-ink);
 }
 .sample-answer::after {
   position: absolute;

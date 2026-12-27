@@ -2,7 +2,7 @@ window.createArtemioCommandPalette = function createCommandPalette({ t, getState
   const pages = [
     ['History', 'history'], ['Materials', 'materials'], ['Modes', 'modes'], ['Settings', 'settings'],
     ['Appearance', 'appearance'], ['Keyboard shortcuts', 'shortcuts'], ['Account and models…', 'account'],
-    ['Guide', 'guide'], ['Home', 'start'],
+    ['MCP', 'mcp'], ['Guide', 'guide'], ['Home', 'start'],
   ];
   const aliases = new Map([
     ['Focus mode', 'zen концентрация'], ['Exit focus mode', 'zen концентрация'],

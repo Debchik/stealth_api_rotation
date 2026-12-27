@@ -1,13 +1,15 @@
 // One trailing write per editor. Edits made during a write replace the queued
 // value, never the active request (which may be assigning a new record ID).
-window.createArtemioAutosave = ({ status, paused, delay = 350 } = {}) => {
+window.createArtemioAutosave = ({ status, paused, delay = 350, savedDuration = 0 } = {}) => {
   const editors = new Map();
   const commit = window.artemio.commitEdits;
-  let label = '';
+  let label = '', savedTimer;
   function report(idle = '') {
+    clearTimeout(savedTimer);
     label = [...editors.values()].some(entry => entry.failed) ? 'Changes not saved'
       : [...editors.keys()].some(key => paused?.(key)) ? 'Waiting to save…'
       : editors.size ? 'Saving…' : idle;
+    if (label === 'Saved' && savedDuration > 0) savedTimer = setTimeout(report, savedDuration);
     status?.(label);
   }
 

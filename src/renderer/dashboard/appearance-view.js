@@ -13,6 +13,19 @@ window.createArtemioAppearanceView = ({ $, act, autosave, t }) => {
   let customThemes = [], choices = [], entries, lastLibrary;
   let currentColor, displayedColor, useSystem, lastLocale, lastTheme;
 
+  // Translated tabs can wrap. Keep the two sticky rows and keyboard focus clear of each other.
+  if (window.ResizeObserver) {
+    const main = gallery.closest('main');
+    const navigation = main.querySelector('.settings-navigation');
+    const heading = main.querySelector('.gallery-heading');
+    const resize = new ResizeObserver(() => {
+      main.style.setProperty('--settings-height', navigation.offsetHeight + 'px');
+      main.style.setProperty('--theme-tools-height', heading.offsetHeight + 'px');
+    });
+    resize.observe(navigation);
+    resize.observe(heading);
+  }
+
   // Render the actual palette in each miniature, independent of the current override.
   function preview(id) {
     const p = getTheme(id, customThemes) || stock[id];
@@ -28,21 +41,57 @@ window.createArtemioAppearanceView = ({ $, act, autosave, t }) => {
     return sample;
   }
 
+  function cardActions(card, id, caption) {
+    const actions = document.createElement('div');
+    actions.className = 'theme-actions';
+    function button(path) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
+      actions.append(el);
+      return el;
+    }
+    const edit = button('M15 5l4 4M4 16 17 3a2 2 0 0 1 4 4L8 20l-5 1z');
+    edit.dataset.editTheme = id;
+    edit.setAttribute('aria-haspopup', 'dialog');
+    edit.onclick = () => openEditor(id);
+    const remove = button('M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7');
+    remove.dataset.deleteTheme = id;
+    remove.onclick = async () => {
+      if (!confirmDelete(caption.textContent)) return;
+      transfer.clearStatus();
+      remove.disabled = true;
+      const result = await act('delete-custom-theme', id);
+      remove.disabled = false;
+      if (!result.ok) return;
+      onSaved(result.value);
+      focusCard();
+    };
+    card.append(actions);
+    return { edit, remove };
+  }
+
   function makeChoice(id) {
-    const label = document.createElement('label');
-    label.className = 'theme-choice';
+    const card = document.createElement('div');
+    card.className = 'theme-choice';
     const input = document.createElement('input');
+    input.id = 'palette-' + id;
     input.type = 'radio';
     input.name = 'palette';
     input.value = id;
     input.onchange = () => act('theme', id);
+    const label = document.createElement('label');
+    label.setAttribute('for', input.id);
     const caption = document.createElement('span');
     caption.className = 'theme-name';
-    label.append(input, preview(id === 'system' ? 'dark' : id));
+    label.append(preview(id === 'system' ? 'dark' : id));
     if (id === 'system') label.append(preview('light'));
     label.append(caption);
-    gallery.append(label);
-    return { id, input, label, caption, custom: !THEMES.includes(id), source: themeSource(id, customThemes) };
+    card.append(input, label);
+    const custom = !THEMES.includes(id);
+    const actions = custom ? cardActions(card, id, caption) : null;
+    gallery.append(card);
+    return { id, input, card, caption, actions, custom, source: themeSource(id, customThemes) };
   }
   const filters = $('theme-filters').querySelectorAll('button');
   // Match "rose pine", "frappe" and both spellings of Artёmio.
@@ -52,10 +101,10 @@ window.createArtemioAppearanceView = ({ $, act, autosave, t }) => {
     const query = normalize(search.value);
     for (const button of filters) button.setAttribute('aria-pressed', String(button.dataset.filter === scheme));
     let found = false;
-    for (const { id, label, caption, custom, source } of choices) {
-      label.hidden = (scheme === 'custom' ? !custom : scheme !== 'all' && source !== scheme)
+    for (const { id, card, caption, custom, source } of choices) {
+      card.hidden = (scheme === 'custom' ? !custom : scheme !== 'all' && source !== scheme)
         || (!normalize(caption.textContent).includes(query) && (custom || !normalize(id).includes(query)));
-      if (!label.hidden) found = true;
+      if (!card.hidden) found = true;
     }
     $('no-themes').hidden = found;
   }
@@ -80,7 +129,7 @@ window.createArtemioAppearanceView = ({ $, act, autosave, t }) => {
     transfer.clearStatus();
     resetFilters();
     const selected = choices.find(item => item.id === lastTheme);
-    selected.label.scrollIntoView?.({ block: 'center' });
+    selected.card.scrollIntoView?.({ block: 'center' });
     selected.input.focus({ preventScroll: true });
   }
   $('current-theme').onclick = revealSelected;
@@ -95,16 +144,30 @@ window.createArtemioAppearanceView = ({ $, act, autosave, t }) => {
       $('theme-filters').querySelector('[data-filter=custom]').focus({ preventScroll: true });
     },
   });
-  const editor = window.createArtemioThemeEditor({ $, act, t, autosave, onClosed: revealSelected, onSaved(snapshot) {
+  function confirmDelete(name) {
+    return window.confirm(t('Delete the theme “{name}”?', { name }));
+  }
+  function onSaved(snapshot) {
     // Update the palette immediately, but keep focus in the editor until it closes.
     if (snapshot?.preferences) render(snapshot.preferences, lastLocale);
-  } });
-  function openEditor(edit) {
-    transfer.clearStatus();
-    editor({ theme: lastTheme, customThemes, entries, edit, accent: currentColor, hasOverride: useSystem || !!currentColor });
   }
-  $('create-theme').onclick = () => openEditor(false);
-  $('edit-theme').onclick = () => openEditor(true);
+  function focusCard(id) {
+    const target = choices.find(item => item.id === id && !item.card.hidden)
+      || choices.find(item => !item.card.hidden);
+    (target?.actions?.edit || target?.input || search).focus();
+  }
+  const editor = window.createArtemioThemeEditor({ $, act, t, autosave, confirmDelete, onSaved,
+    onClosed(id) {
+      if (id === lastTheme) revealSelected();
+      else focusCard(id);
+    },
+  });
+  function openEditor(editId) {
+    transfer.clearStatus();
+    editor({ theme: lastTheme, customThemes, entries, editId, accent: currentColor, hasOverride: useSystem || !!currentColor });
+  }
+  $('create-theme').onclick = () => openEditor();
+  $('edit-theme').onclick = () => openEditor(lastTheme);
 
   const swatches = presets.map(([name, color]) => {
     const input = document.createElement('input');
@@ -199,8 +262,12 @@ window.createArtemioAppearanceView = ({ $, act, autosave, t }) => {
       if (!customThemes.length && scheme === 'custom') scheme = 'all';
     }
     if (localeChanged || libraryChanged) {
-      entries = choices.map(({ id, caption }) => {
+      entries = choices.map(({ id, caption, actions }) => {
         caption.textContent = getTheme(id, customThemes)?.name || t(builtins[id]);
+        if (actions) {
+          window.ArtemioControls.labelButton(actions.edit, t('Edit theme') + ' · ' + caption.textContent);
+          window.ArtemioControls.labelButton(actions.remove, t('Delete theme') + ' · ' + caption.textContent);
+        }
         return [id, caption.textContent];
       });
       window.ArtemioControls.setOptions($('theme'), entries, theme);
@@ -211,11 +278,11 @@ window.createArtemioAppearanceView = ({ $, act, autosave, t }) => {
     if (lastTheme !== theme || localeChanged || libraryChanged) {
       $('theme').value = theme;
       $('edit-theme').hidden = !customThemes.some(item => item.id === theme);
-      for (const { id, input, label, caption } of choices) {
+      for (const { id, input, card, caption } of choices) {
         input.checked = theme === id;
         if (!input.checked) continue;
         $('current-theme').textContent = caption.textContent;
-        if (lastTheme !== theme && label.hidden) resetFilters();
+        if (lastTheme !== theme && card.hidden) resetFilters();
       }
       lastTheme = theme;
     }

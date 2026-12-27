@@ -324,6 +324,7 @@ main:has(#page-modes:not([hidden]) :is(#mode-dirty, #mode-status):not([hidden]))
 }
 
 #knowledge-note-body { height: 110px; }
+#materials-knowledge-title ~ .actions > .secondary { padding-inline: 10px; }
 #text-body { height: clamp(150px, 100vh - 380px, 260px); }
 #text-editor, #knowledge-note-editor { scroll-margin-block: 16px; }
 #text-count, #knowledge-note-count { margin: 0 0 0 auto; align-self: center; font-variant-numeric: tabular-nums; }
@@ -387,6 +388,8 @@ main:has(#page-modes:not([hidden]) :is(#mode-dirty, #mode-status):not([hidden]))
   font-weight: 600;
 }
 .knowledge-branch details[open] > summary strong { background-image: url("../../../node_modules/material-icon-theme/icons/folder-open.svg"); }
+.knowledge-branch summary.obsidian-vault strong { background-image: url("../../../node_modules/material-icon-theme/icons/folder-obsidian.svg"); }
+.knowledge-branch details[open] > summary.obsidian-vault strong { background-image: url("../../../node_modules/material-icon-theme/icons/folder-obsidian-open.svg"); }
 .knowledge-branch summary:hover { color: var(--accent); }
 .knowledge-branch summary span { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .knowledge-branch details > :is(.knowledge-branch, .item) { margin-inline-start: 19px; }

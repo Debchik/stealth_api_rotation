@@ -1,10 +1,10 @@
-window.createArtemioThemeEditor = ({ $, act, autosave, t, onSaved, onClosed }) => {
+window.createArtemioThemeEditor = ({ $, act, autosave, t, confirmDelete, onSaved, onClosed }) => {
   const { stock, getTheme, isHexColor, themeVariables, themeNameKey, themeNameTaken, THEME_NAME_LIMIT } = globalThis.ArtemioThemes;
   const dialog = $('theme-editor'), name = $('theme-name'), base = $('theme-base');
   const error = $('theme-error'), discard = $('theme-discard'), remove = $('delete-theme');
   const form = $('theme-form');
   const preview = $('theme-preview');
-  let library, editing, previous, updated, revision;
+  let library, editing, activate, previous, updated, revision;
   name.maxLength = THEME_NAME_LIMIT;
 
   function clearError() {
@@ -117,14 +117,15 @@ window.createArtemioThemeEditor = ({ $, act, autosave, t, onSaved, onClosed }) =
       if (!isHexColor(hexColor(hex.value))) return invalid(hex, t('Enter a six-digit hex color, such as #7AA2F7.'));
     }
     if (Object.entries(item).some(([key, value]) => previous[key] !== value)) {
-      const result = await act('save-custom-theme', item);
+      const result = await act('save-custom-theme', activate ? item : { ...item, activate: false });
       if (!result.ok) {
         if (version === revision) invalid(null, result.error || t('Invalid theme.'));
         return false;
       }
       const preferences = result.value.preferences;
       library = preferences.customThemes;
-      editing = library.find(theme => theme.id === preferences.theme);
+      const savedId = item.id ?? preferences.theme;
+      editing = library.find(theme => theme.id === savedId);
       previous = editing;
       updated = true;
       $('theme-editor-title').textContent = t('Edit theme');
@@ -137,7 +138,7 @@ window.createArtemioThemeEditor = ({ $, act, autosave, t, onSaved, onClosed }) =
 
   function close() {
     dialog.close();
-    if (updated) onClosed();
+    if (updated) onClosed(editing.id);
   }
   async function finish(deleting = false) {
     if (form.inert) return;
@@ -160,12 +161,12 @@ window.createArtemioThemeEditor = ({ $, act, autosave, t, onSaved, onClosed }) =
   form.onsubmit = dialog.oncancel = event => { event.preventDefault(); return finish(); };
   discard.onclick = () => { autosave.cancel('custom-theme'); close(); };
   remove.onclick = () => {
-    if (editing && window.confirm(t('Delete the theme “{name}”?', { name: editing.name }))) {
+    if (editing && confirmDelete(editing.name)) {
       return finish(true);
     }
   };
 
-  return function open({ theme, entries, customThemes, edit, accent, hasOverride }) {
+  return function open({ theme, entries, customThemes, editId, accent, hasOverride }) {
     clearError();
     delete form.dataset.edited;
     updated = false;
@@ -173,9 +174,10 @@ window.createArtemioThemeEditor = ({ $, act, autosave, t, onSaved, onClosed }) =
     library = customThemes;
     const current = theme === 'system'
       ? (window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light') : theme;
-    editing = edit ? library.find(item => item.id === current) : undefined;
+    editing = library.find(item => item.id === editId);
+    activate = !editing || editing.id === theme;
     $('theme-editor-title').textContent = t(editing ? 'Edit theme' : 'Create theme');
-    $('theme-override').hidden = !hasOverride;
+    $('theme-override').hidden = !activate || !hasOverride;
     remove.hidden = !editing;
     for (const { label, hex, title } of fields) {
       label.textContent = t(title);

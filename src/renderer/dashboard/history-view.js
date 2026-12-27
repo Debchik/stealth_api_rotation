@@ -7,7 +7,7 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     onStatus(key) { historyStatus = key; renderHistory(snapshot); },
     onImport(result) {
       editingHistory = false;
-      searchSequence++;
+      cancelSearch();
       searchStatus = '';
       hits.clear();
       selectedChats.clear();
@@ -17,6 +17,7 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
       onChange(result);
     },
   });
+  const meaningStatus = $('history-meaning-status');
   const profile = $('history-profile');
   const list = $('history-list');
   const transcriptOrNotes = $('history-with-transcript-or-notes');
@@ -31,7 +32,7 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     selectedChats.clear();
     renderHistory(snapshot);
   };
-  let searchSequence = 0, searchStatus = '';
+  let searchSequence = 0, searchStatus = '', searchTimer;
   let timingSequence = 0, visibleIds = [], visibleChats = [], timingKey;
   const timing = $('history-timing');
   timing.ontoggle = loadTiming;
@@ -47,25 +48,53 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
       return;
     }
     const table = document.createElement('table');
-    const row = (tag, values) => {
+    const row = (target, tag, values) => {
       const line = document.createElement('tr');
       for (const value of values) {
         const cell = document.createElement(tag);
         cell.textContent = value;
         line.append(cell);
       }
-      table.append(line);
+      target.append(line);
     };
-    row('th', ['Model', 'Replies', 'First words on screen', 'Full answer on screen'].map(key => t(key)));
+    row(table, 'th', ['Model', 'Replies', 'First words on screen', 'Full answer on screen'].map(key => t(key)));
     const duration = item => number(item.median) + ' / ' + number(item.p95);
-    for (const item of result.value) row('td', [
-      [providerName(item.provider), item.model, t(item.automatic ? 'From speech end' : 'From request')].filter(Boolean).join(' · '),
-      number(item.count), duration(item.first), duration(item.full),
-    ]);
+    const label = ({ provider, model, automatic, profile }) => {
+      const parts = [providerName(provider), model, t(automatic ? 'From speech end' : 'From request')];
+      if (profile) {
+        const range = profile.range === 0 ? '< ' + number(4000) : profile.range === 4000
+          ? number(4000) + '–' + number(15999) : '≥ ' + number(16000);
+        parts.push(
+          profile.name ? ArtemioI18n.modeName(t, profile) : profile.mode,
+          profile.smart && t('Smart'), profile.quick ? t('Auto') : profile.brief && t('Brief answers'),
+          profile.fast && t('Fast'), profile.spoken && t('Speak answers'),
+          profile.effort && t(profile.effort), t('Input tokens') + ' ' + range,
+          profile.phase && t(ArtemioI18n.responseStageNames[profile.phase]),
+        );
+      }
+      return parts.filter(Boolean).join(' · ');
+    };
+    for (const item of result.value) row(table, 'td', [label(item), number(item.count), duration(item.first), duration(item.full)]);
     const caption = document.createElement('caption');
     caption.textContent = t('Median / 95th percentile in milliseconds');
     table.prepend(caption);
     container.append(table);
+    for (const item of result.value) {
+      if (!item.stages) continue;
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = t('Time by stage') + ' · ' + label(item);
+      const stages = document.createElement('table');
+      row(stages, 'th', [t('Stage'), t('Replies'), t('Median / 95th percentile in milliseconds')]);
+      for (const [name, title] of Object.entries(ArtemioI18n.responseStageNames)) {
+        const stats = item.stages[name];
+        if (stats) row(stages, 'td', [t(title), number(stats.count), duration(stats)]);
+      }
+      const note = document.createElement('p');
+      note.textContent = t('Some stages overlap.');
+      details.append(summary, stages, note);
+      container.append(details);
+    }
   }
 
   const period = $('usage-period');
@@ -186,19 +215,59 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     return loadUsage();
   };
 
+  function cancelSearch() {
+    clearTimeout(searchTimer);
+    meaningStatus.hidden = true;
+    searchSequence++;
+  }
+
+  function showHits(rows) {
+    hits.clear();
+    for (const hit of rows) hits.set(hit.id, hit);
+  }
+
   async function search() {
-    const sequence = ++searchSequence;
+    cancelSearch();
+    const sequence = searchSequence;
     const query = $('history-search').value.trim();
     selectedChats.clear();
     hits.clear();
     searchStatus = query ? 'Searching history…' : '';
     renderHistory(snapshot);
     if (!query) return;
-    const result = await act('search-history', { query, profileId });
+
+    // Don't debounce text matches or wait for the local model to start.
+    const literal = await act('search-history', { query, profileId });
     if (sequence !== searchSequence) return;
-    searchStatus = result.ok ? '' : 'Could not search history. Try again.';
-    if (result.ok) for (const hit of result.value) hits.set(hit.id, hit);
+    if (!literal.ok) {
+      searchStatus = 'Could not search history. Try again.';
+      renderHistory(snapshot);
+      return;
+    }
+    showHits(literal.value);
+    if (hits.size) {
+      searchStatus = '';
+      renderHistory(snapshot);
+    }
+    searchTimer = setTimeout(() => searchMeaning(query, sequence), 180);
+  }
+
+  async function searchMeaning(query, sequence) {
+    if (sequence !== searchSequence || $('page-history').hidden) return;
+    const result = await act('search-history', { query, profileId, semantic: true });
+    if (sequence !== searchSequence) return;
+    if (result.ok) showHits(result.value.hits);
+    const indexing = result.ok && result.value.indexing;
+    const unavailable = !result.ok || result.value.unavailable;
+    const progress = 'Indexing chats in the background. Results will update automatically.';
+    searchStatus = indexing && !hits.size ? progress : '';
+    meaningStatus.hidden = !unavailable && !(indexing && hits.size);
+    if (!meaningStatus.hidden) meaningStatus.textContent = t(unavailable
+      ? 'Semantic search is unavailable. Showing text matches.' : progress);
     renderHistory(snapshot);
+    if (indexing && !$('page-history').hidden) {
+      searchTimer = setTimeout(() => searchMeaning(query, sequence), 1000);
+    }
   }
 
   // Match the history search's case and е/ё folding. Only the markup we add
@@ -214,9 +283,10 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
 
   function restoreFocus(previous) {
     if (!previous || $('page-history').hidden || (document.activeElement && document.activeElement !== document.body && document.activeElement !== previous)) return;
-    const { session, historySelect, historyOpen, provider } = previous.dataset;
+    const { session, historySelect, historyOpen, historyNotes, provider } = previous.dataset;
     const row = [...list.querySelectorAll('button, input')].find(({ dataset }) =>
       (session && dataset.session === session) || (historySelect && dataset.historySelect === historySelect) ||
+      (historyNotes && dataset.historyNotes === historyNotes) ||
       (historyOpen && dataset.historyOpen === historyOpen && dataset.provider === provider));
     (row || $('history-search')).focus();
   }
@@ -242,6 +312,10 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
     $('history-reset').disabled = historyPending;
     const chats = scoped.filter(chat =>
       (!transcriptOrNotes.checked || hasTranscriptOrNotes(chat)) && (!query || hits.has(chat.id)));
+    if (query) {
+      const rank = new Map([...hits.keys()].map((id, i) => [id, i]));
+      chats.sort((a, b) => rank.get(a.id) - rank.get(b.id));
+    }
     const visible = new Set(chats.map(chat => chat.id));
     for (const id of selectedChats) if (!visible.has(id)) selectedChats.delete(id);
     const key = JSON.stringify([chats, s.session?.id, locale, editingHistory, query, searchStatus, profileId, transcriptOrNotes.checked, [...hits.values()]]);
@@ -268,20 +342,22 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
           ? `<time datetime="${date.toISOString()}" title="${escape(date.toLocaleString(locale))}">${escape(stamp.format(date))}</time>` : '';
         const provider = chat.provider && providerName(chat.provider);
         const label = [provider, title].filter(Boolean).join(' · ');
-        const meta = [provider, current && t('current'),
+        const meta = [provider, current && t('current'), chat.syncLocalOnly && t('Only on this device'),
           chat.hasTranscript && t('transcript'), chat.hasNotes && t('notes')].filter(Boolean);
         const hit = hits.get(chat.id);
-        const source = hit && t(({speech:'Transcript', notes:'Notes', chat:'Chat', title:'Title'})[hit.source]);
+        if (hit?.similarity !== undefined) meta.push(t('Similar meaning'));
+        const source = hit && t(({speech:'Transcript', notes:'Session notes', noteFile:'My notes', chat:'Chat', title:'Title'})[hit.source]);
         const snippet = hit && hit.source !== 'title'
           ? '<small class="meeting-hit"><span>' + escape(source) + '</span> ' + highlightSnippet(hit.snippet, query) + '</small>' : '';
         const caption = hit ? highlightSnippet(title, query) : escape(title);
         const details = meta.length ? '<small class="history-meta">' + meta.map(item => '<span>' + escape(item) + '</span>').join('') + '</small>' : '';
         const copy = `<span class="history-copy"><span title="${escape(title)}">${caption}</span>${time}${details}<small data-usage-chat="${escape(chat.id)}"></small>${snippet}</span>`;
         const id = escape(chat.id);
+        const notes = chat.noteCount ? `<button class="secondary history-external" data-history-notes="${id}">${t('My notes')} · ${number(chat.noteCount)}</button>` : '';
         const open = (chat.externalProviders || []).map(provider => `<button class="secondary history-external" data-history-open="${id}" data-provider="${escape(provider)}">${t('Open in {provider}', {provider:providerName(provider)})}</button>`).join('');
         return `<div class="history-row${current ? ' current' : ''}">${editingHistory
           ? `<label class="history-pick"><input type="checkbox" data-history-select="${id}" aria-label="${escape(t('Select {chat}', {chat:label}))}">${copy}</label>`
-          : `<button class="history-open" data-session="${id}"${current ? ' aria-current="true"' : ''}>${copy}</button>${open}`}</div>`;
+          : `<button class="history-open" data-session="${id}"${current ? ' aria-current="true"' : ''}>${copy}</button>${notes}${open}`}</div>`;
       }).join('') || `<div class="empty" role="status">${t(searchStatus || (filtered ? 'No matching chats.' : 'No saved chats.'))}${
         searchStatus ? '' : '<p class="hint">' + t(filtered ? 'Try a different search or reset the filters.'
           : 'Send a message or start a session to see your chats here.') + '</p>'
@@ -362,7 +438,7 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
   $('history-list').onclick = async event => {
     if (historyPending) return;
     const external = event.target.closest('[data-history-open]');
-    const row = event.target.closest('[data-session]');
+    const row = event.target.closest('[data-session], [data-history-notes]');
     if (!external && !row) return;
     const previous = document.activeElement === (external || row) && document.activeElement;
     historyPending = true; historyStatus = '';
@@ -371,9 +447,13 @@ window.createArtemioHistoryView = function createHistoryView({ $, act, escape, g
       if (external) {
         const result = await act('open-history-chat', {id:external.dataset.historyOpen, provider:external.dataset.provider});
         if (result.ok && result.value === 'terminal') historyStatus = 'Chat opened in Claude Code in Terminal.';
-      } else if ((await act('session', row.dataset.session)).ok) {
-        const hit = hits.get(row.dataset.session);
-        await act('start', hit?.transcriptEntry ? {transcriptEntry:hit.transcriptEntry} : hit?.source === 'notes' ? {notes:true} : undefined);
+      } else {
+        const id = row.dataset.historyNotes || row.dataset.session;
+        const hit = hits.get(id);
+        const notes = row.dataset.historyNotes || hit?.source === 'noteFile';
+        if ((!notes || id !== snapshot.session?.id) && !(await act('session', id)).ok) return;
+        await act('start', notes ? { noteSessionId: id, noteIndex: hit?.noteIndex }
+          : hit?.transcriptEntry ? {transcriptEntry:hit.transcriptEntry} : hit?.source === 'notes' ? {notes:true} : undefined);
       }
     } finally {
       historyPending = false;
