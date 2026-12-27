@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 52">
+  <defs>
+    <linearGradient id="brass">
+      <stop stop-color="#db7810"/>
+      <stop offset=".24" stop-color="#ffce46"/>
+      <stop offset=".37" stop-color="#fff9b0"/>
+      <stop offset=".57" stop-color="#ffcc39"/>
+      <stop offset=".9" stop-color="#eb8010"/>
+      <stop offset="1" stop-color="#ffcc3e"/>
+    </linearGradient>
+    <linearGradient id="bow" x2="0" y2="1">
+      <stop stop-color="#ff7970"/>
+      <stop offset=".5" stop-color="#e72935"/>
+      <stop offset="1" stop-color="#960c26"/>
+    </linearGradient>
+  </defs>
+  <circle cx="24" cy="44" r="7" fill="url(#brass)"/>
+  <path fill="url(#brass)" d="M5 38c10-8 0-24 19-24s9 16 19 24q5 4 0 6H5q-5-2 0-6Z"/>
+  <path fill="#b66017" d="M5 38q18-4 38 0H5Z"/>
+  <path fill="#fff3a2" d="M4 39h40v2H4Z"/>
+  <path fill="url(#bow)" d="M24 10C10-2 4-1 4 10s5 12 20 4c15 8 20 7 20-4S38-2 24 10Z"/>
+  <path fill="#a41022" d="m22 12-11-3q-5 5 0 5Zm4 0 11-3q5 5 0 5Z"/>
+  <rect x="18" y="6" width="12" height="12" rx="5" fill="url(#bow)"/>
+</svg>

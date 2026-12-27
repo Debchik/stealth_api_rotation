@@ -1,0 +1,31 @@
+.github-star {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  text-decoration: none;
+}
+
+.github-star::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("star.svg") center / contain no-repeat;
+}
+
+.github-star:is(:hover, :focus-visible) {
+  color: var(--text);
+  background: rgb(var(--ink) / .06);
+}
+
+.github-star:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

@@ -5,17 +5,23 @@ html {
 
 body {
   margin: 0;
+  padding-inline: 24px;
   text-align: center;
 }
 
 main {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-height: 100vh;
   max-width: 30rem;
   margin: 0 auto;
-  padding: 16px 24px 18px;
+  padding: 16px 0 18px;
 }
 
 .app-icon {
-  display: block;
+  min-height: 48px;
+  object-fit: contain;
   margin: 0 auto 6px;
 }
 
@@ -28,13 +34,17 @@ h1 {
 }
 
 .version {
-  margin: 6px 0 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 0;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .tagline {
-  margin: 16px auto 0;
+  margin: 10px auto 0;
   font-size: 1.15rem;
   font-weight: 600;
   line-height: 1.35;

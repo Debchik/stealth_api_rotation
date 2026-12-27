@@ -1,0 +1,28 @@
+/* Individual transform properties leave positioning and drag transforms intact. */
+@media (prefers-reduced-motion: no-preference) {
+  :root { --settle: linear(0, .28 10%, .73 21%, 1 32%, 1.055 42%, 1.038 52%, 1 68%, .994 78%, 1); }
+  @keyframes open-surface {
+    from { scale: var(--press-scale, .96); translate: 0 6px; }
+    to { translate: 0 0; }
+  }
+  @keyframes select-tab {
+    from { scale: .945; }
+    to { scale: 1; }
+  }
+  :where(dialog[open], [popover]:popover-open, [role=menu]:not([hidden]), #quick-settings:not([hidden]),
+    .popover:not([hidden]), details[open] > :not(summary)) {
+    animation: open-surface 320ms var(--settle);
+  }
+  :where(nav button.selected, [role=tab][aria-selected=true], [data-page][aria-current=page]) {
+    animation: select-tab 270ms var(--settle);
+  }
+  /* The opt-out also reaches icons and buttons nested inside a menu or list. */
+  :where([aria-haspopup], [aria-expanded], [popovertarget], [aria-controls="context-displays"],
+    details, select, menu, [role=combobox], [role=listbox], [role=option], [role=menu], [role^=menuitem],
+    [popover], .popover, #quick-settings, #project-menu, .list, [role=list], ul, ol,
+    dialog:has(select[size], [role=listbox], .window-list, .entries)) {
+    --press-scale: none;
+  }
+  :where(button, [role=button]) { transition: scale 270ms var(--settle); }
+  :where(button:enabled, [role=button]):active { scale: var(--press-scale, .96); transition-duration: 65ms; }
+}

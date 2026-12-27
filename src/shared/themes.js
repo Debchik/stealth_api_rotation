@@ -30,6 +30,7 @@
     highDark: ['#ffff00', '#00ffff', '#ffffff', '#7aff91'],
     highLight: ['#820040', '#002997', '#000000', '#00531d'],
     graphite: ['#ffffff', '#d8d8dc', '#bcbcc0', '#e8e8ed'],
+    christmas: ['#ff9390', '#ffe1a0', '#8ddfff', '#88e6af'],
   };
 
   function palette(id, name, scheme, bg, panel, ink, accent, [keyword, symbol, value, string]) {
@@ -47,6 +48,7 @@
     palette('artemio-oled', 'Artёmio OLED', 'dark', '#000000', '#0d0d10', '#f2f2f5', '#b6a6ff', syntax.artemio),
     palette('artemio-glass', 'Artёmio Glass', 'dark', '#161a24', '#232938', '#f1f3fb', '#baafff', syntax.artemio),
     palette('artemio-graphite', 'Artёmio Graphite', 'dark', '#1b1b1c', '#272729', '#e5e5e5', '#cbcbcd', syntax.graphite),
+    palette('christmas', 'Christmas', 'dark', '#081f1d', '#123931', '#fff8e9', '#ffc65a', syntax.christmas),
     palette('tokyo-night', 'Tokyo Night', 'dark', '#1a1b26', '#24283b', '#c0caf5', '#7aa2f7', syntax.tokyo),
     palette('catppuccin', 'Catppuccin Mocha', 'dark', '#1e1e2e', '#313244', '#cdd6f4', '#cba6f7', syntax.catppuccin),
     palette('dracula', 'Dracula', 'dark', '#282a36', '#343746', '#f8f8f2', '#bd93f9', syntax.dracula),

@@ -3,16 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'">
-  <title>About Artёmio</title>
+  <title>Artёmio</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="../shared/window-theme.css">
   <link rel="stylesheet" href="about.css">
+  <link rel="stylesheet" href="../shared/github-star.css">
+  <link rel="stylesheet" href="../shared/fluent.css">
+  <link rel="stylesheet" href="../shared/motion.css">
+  <script defer src="../../shared/locales.browser.js"></script>
+  <script defer src="../../shared/i18n.js"></script>
+  <script defer src="../../../node_modules/marked/lib/marked.umd.js"></script>
+  <script defer src="../../../node_modules/dompurify/dist/purify.min.js"></script>
+  <!-- Electron shows the window on first paint. Localize the page before that paint. -->
+  <script defer blocking="render" src="about.js"></script>
 </head>
 <body>
   <main>
     <img class="app-icon" src="../../../assets/artemio.png" width="88" height="88" alt="">
     <h1 id="app-name">Artёmio</h1>
-    <p id="app-version" class="version"></p>
+    <p class="version">
+      <span id="app-version"></span>
+      <a class="github-star" href="https://github.com/avslyv/artemio" title="Project on GitHub" data-i18n-attrs="title">
+        <span data-i18n>Star on GitHub</span>
+      </a>
+    </p>
     <p class="tagline" data-i18n>Open-source AI assistant</p>
     <p class="description" data-i18n>Artёmio transcribes conversations in real time and answers questions about screenshots, code, and project files.</p>
     <dl>
@@ -63,9 +77,5 @@
     <button type="button" id="show-licenses" data-i18n hidden>Open licenses folder</button>
     <p id="page-error" role="alert" hidden data-i18n>Could not open the requested resource.</p>
   </dialog>
-  <script src="../../shared/locales.browser.js"></script><script src="../../shared/i18n.js"></script>
-  <script src="../../../node_modules/marked/lib/marked.umd.js"></script>
-  <script src="../../../node_modules/dompurify/dist/purify.min.js"></script>
-  <script src="about.js"></script>
 </body>
 </html>

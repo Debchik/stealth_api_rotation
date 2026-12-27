@@ -1,0 +1,96 @@
+/* Windows controls share Artёmio's selected palette and the system DWM backdrop.
+   Keep the compact panel's hit areas and drag regions at their measured sizes. */
+:root[data-fluent] {
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  accent-color: var(--accent);
+  --control-fill: rgb(var(--ink) / .055);
+  --control-hover: rgb(var(--ink) / .09);
+  --control-border: rgb(var(--ink) / .12);
+  --control-edge: inset 0 0 0 1px var(--control-border), inset 0 -1px rgb(0 0 0 / .17);
+  --flyout-shadow: 0 8px 16px #0002, 0 2px 6px #0001;
+
+  h1, h2 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-weight: 600; }
+  :is(.card, .materials-section, dialog, [role="menu"], [role="listbox"], #command-palette, #desktop-tools) { border-radius: 8px; }
+  :is(.titlebar button, .sidebar button, .primary, .secondary, .toolbar-button, .icon-button, #show-source, #show-licenses, #decline, #apply,
+    .settings-tabs button, #view-nav button, #desktop-tools button, #dock, [role="option"], select, #ask-form) {
+    border-radius: 4px;
+  }
+  :is(.row, .stack, #desktop-tools) :is(input:not([type="checkbox"], [type="range"], [type="color"]), textarea) { border-radius: 4px; }
+
+  @media (forced-colors: none) {
+    &:not([data-palette^="high-contrast-"]) {
+      :is(dialog, [role="menu"], #command-palette, #desktop-tools) {
+        box-shadow: var(--flyout-shadow);
+        border-color: var(--control-border);
+      }
+      :is(.secondary, .toolbar-button, #desktop-tools button:not(.dismiss, [type="submit"]), #dock) {
+        background: var(--control-fill);
+        border-color: transparent;
+        box-shadow: var(--control-edge);
+        &:enabled:hover { background: var(--control-hover); }
+        &:enabled:active { background: var(--control-fill); box-shadow: inset 0 0 0 1px var(--control-border); }
+      }
+      :is(.primary, #desktop-tools button[type="submit"]) {
+        box-shadow: inset 0 1px #ffffff20, inset 0 -1px #0003;
+        &:enabled:hover { background: var(--accent-hover); }
+        &:enabled:active { opacity: .8; box-shadow: none; }
+      }
+      :is(#ask-form, .row input[type="text"], .stack textarea, .stack input[type="text"], #desktop-tools input, #desktop-tools textarea) {
+        box-shadow: inset 0 -1px rgb(var(--ink) / .48);
+        border: 1px solid var(--control-border);
+        &:focus-within { outline: none; box-shadow: inset 0 -2px var(--accent); background: var(--field-bg); }
+      }
+      #ask-form { border: 0; }
+      .sidebar button.selected {
+        position: relative;
+        background: var(--control-fill);
+        color: var(--text);
+        box-shadow: none;
+        &::before {
+          content: "";
+          position: absolute;
+          inset-inline-start: 0;
+          height: 16px;
+          width: 3px;
+          border-radius: 2px;
+          background: var(--accent);
+        }
+      }
+      :is(.settings-tabs, .view-switch) { background: transparent; border-color: transparent; }
+      :is(.settings-tabs, #view-nav) button.selected {
+        background: transparent;
+        color: var(--answer-text, var(--text));
+        box-shadow: inset 0 -3px var(--accent);
+      }
+      input[type="checkbox"][role="switch"] {
+        width: 40px;
+        height: 20px;
+        border: 1px solid rgb(var(--ink) / .65);
+        background: var(--control-fill);
+        &::after { top: 3px; left: 3px; height: 12px; width: 12px; background: rgb(var(--ink) / .8); }
+        &:checked { border-color: var(--accent); background: var(--accent); }
+        &:checked::after { transform: translateX(20px); background: var(--accent-text); }
+        &:enabled:hover::after { scale: 1.15; }
+      }
+      :is(button, select, summary, input[type="checkbox"]):focus-visible {
+        outline: 2px solid rgb(var(--ink));
+        outline-offset: 1px;
+      }
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :is(.titlebar, .sidebar, .settings-tabs, #view-nav, .toolbar, .actions, #desktop-tools) button {
+      transition: background-color 100ms linear, box-shadow 140ms cubic-bezier(.1,.9,.2,1);
+    }
+    .sidebar button.selected::before { animation: fluent-select 160ms cubic-bezier(.1,.9,.2,1); }
+  }
+  @media (forced-colors: active) {
+    button { border: 1px solid ButtonText; }
+    :is(button.selected, [aria-pressed="true"], [aria-selected="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+    :focus-visible { outline: 2px solid Highlight; }
+  }
+}
+@keyframes fluent-select {
+  from { transform: scaleY(.35); }
+}

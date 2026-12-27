@@ -1,0 +1,212 @@
+.app-logo { display: contents; }
+.snowfall, .christmas-lights { display: none; }
+
+@media (forced-colors: none) {
+  #palette-christmas + label .theme-preview {
+    background-image: url("holly.svg"), url("snow.svg");
+    background-position: right 6px top 5px, center;
+    background-repeat: no-repeat, repeat;
+    background-size: 24px, 185px;
+  }
+
+  :root[data-palette="christmas"] {
+    body { isolation: isolate; }
+
+    /* Both layers move one tile, so the snow loops without repainting the background. */
+    .snowfall {
+      display: block;
+      position: fixed;
+      pointer-events: none;
+      z-index: -1;
+      inset: 0;
+      overflow: clip;
+      border-radius: inherit;
+      opacity: .16;
+      mask-image: radial-gradient(ellipse, #0003, black);
+    }
+    body:not(.compact):has(#chat:not([hidden]) #welcome:not([hidden])) .snowfall {
+      opacity: .7;
+      mask-image: linear-gradient(#0002 0 24%, black 39% 51%, #0005 63%, #0002);
+    }
+    .snowfall::before, .snowfall::after {
+      content: "";
+      position: absolute;
+      inset: calc(-1 * var(--fall)) -20px 0;
+      background: url("snow.svg") repeat left top / auto var(--fall);
+      --fall: 240px;
+    }
+    .snowfall::after {
+      --fall: 156px;
+      opacity: .6;
+      background-position: 70px 95px;
+    }
+
+    .app-logo {
+      display: flex;
+      position: relative;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .app-logo::after {
+      content: "";
+      position: absolute;
+      inset: -29% auto auto -11%;
+      width: 93%;
+      aspect-ratio: 100 / 66;
+      z-index: 2;
+      background: url("hat.svg") center / contain no-repeat;
+      filter: drop-shadow(0 1px 1px #320e233d);
+    }
+    #mini-heading .app-logo { translate: 0 3px; }
+    @container (width < 140px) {
+      #mini-heading .app-logo { display: none; }
+    }
+
+    #chat:has(#welcome:not([hidden])) { container-type: inline-size; }
+    #welcome-art img { animation: none; }
+    #welcome-art::before {
+      content: "";
+      position: absolute;
+      bottom: -3px;
+      width: min(100%, 520px);
+      height: 125%;
+      z-index: 1;
+      background: url("village.svg") center bottom / contain no-repeat;
+    }
+    #welcome-art .app-logo { translate: 0 4%; }
+    @container (width < 520px) {
+      #welcome { padding-bottom: 6px; }
+      #welcome-art { height: min(17cqw, 100cqh - 206px); min-height: 44px; }
+      #welcome-art img { height: clamp(44px, min(15cqw, 100cqh - 206px), 82px); }
+    }
+    @container (height < 188px) and (width >= 630px) {
+      #welcome-art::before { display: none; }
+    }
+
+    /* The collapsed widget has only the bottom padding of the field to spare. */
+    #ask-form {
+      --bulb-size: 4px;
+      --wire-top: -5px;
+    }
+    body.compact:not(.mini) #ask-form { padding-block: 5px; }
+    @container (height >= 210px) {
+      body:not(.compact) #ask-form {
+        --bulb-size: 9px;
+        --wire-top: -2px;
+        margin-bottom: 23px;
+      }
+    }
+
+    .christmas-lights {
+      position: absolute;
+      top: calc(100% + var(--wire-top));
+      inset-inline: 2.5%;
+      display: flex;
+      font-size: var(--bulb-size);
+      pointer-events: none;
+      user-select: none;
+      z-index: 1;
+      padding-inline: 1.5em;
+    }
+    .christmas-lights::before {
+      content: "";
+      position: absolute;
+      inset: -.65em 0 auto;
+      height: 2em;
+      background: url("holly.svg") left center / 3em auto no-repeat,
+        url("holly.svg") right center / 3em auto no-repeat;
+      z-index: 1;
+    }
+    .christmas-lights::after {
+      content: "";
+      position: absolute;
+      width: 2.65em;
+      height: 2.9em;
+      top: -.5em;
+      left: 50%;
+      translate: -50%;
+      transform-origin: 50% 12%;
+      background: url("bell.svg") center / contain no-repeat;
+    }
+    .christmas-lights span {
+      flex: 1;
+      display: flex;
+      justify-content: space-evenly;
+      height: 1.2em;
+      background: url("wire.svg") center / 100% 100% no-repeat;
+    }
+    .christmas-lights span:nth-child(odd)::before {
+      content: "";
+      position: absolute;
+      width: 2.8em;
+      height: 2em;
+      top: -.6em;
+      left: calc(25% + .75em);
+      translate: -50%;
+      background: url("holly.svg") center / contain no-repeat;
+    }
+    .christmas-lights span:nth-child(3)::before { left: calc(75% - .75em); }
+    @media (width < 520px) {
+      .christmas-lights span:nth-child(n + 3), .christmas-lights span::before { display: none; }
+    }
+
+    /* Five lamps follow each quadratic arc, with the same wave repeated along the wire. */
+    .christmas-lights i {
+      position: relative;
+      flex: 0 0 .76em;
+      height: 1.08em;
+      top: .85em;
+      border-radius: 45% 45% 54% 54%;
+      background: radial-gradient(ellipse at 42% 34%, #fff 4%, currentColor 58%, #0004 140%);
+      box-shadow: 0 0 .6em currentColor, 0 0 1.5em currentColor;
+      color: #ff5055;
+      rotate: -13deg;
+    }
+    .christmas-lights i::before {
+      content: "";
+      position: absolute;
+      inset: -.31em 14% auto;
+      height: .39em;
+      border-radius: .1em;
+      background: #b08a45;
+    }
+    .christmas-lights i:nth-child(2) { top: 1.19em; color: #ffce4d; rotate: -7deg; }
+    .christmas-lights i:nth-child(3) { top: 1.3em; color: #52f9b4; rotate: 0deg; }
+    .christmas-lights i:nth-child(4) { top: 1.19em; color: #7acaff; rotate: 7deg; }
+    .christmas-lights i:nth-child(5) { color: #ffce4d; rotate: 13deg; }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root[data-palette="christmas"] {
+    .snowfall::before { animation: snowfall 10s linear infinite; }
+    .snowfall::after { animation: snowfall 14s linear -6s infinite; }
+    body:not(.compact) #welcome-art .app-logo { animation: welcome-float 6s ease-in-out infinite; }
+    .christmas-lights { --cycle: 3s; }
+    #ask-form:has(#question:focus) .christmas-lights {
+      --cycle: 1.6s;
+      &::after { animation: bell-swing .9s ease-out; }
+    }
+    .christmas-lights i {
+      animation: christmas-glow var(--cycle) ease-in-out infinite;
+      animation-delay: calc((sibling-index() - 6) * var(--cycle) / 5);
+    }
+  }
+}
+
+@keyframes snowfall {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(18px, calc(var(--fall) * .25)); }
+  75% { transform: translate(-18px, calc(var(--fall) * .75)); }
+  100% { transform: translate(0, var(--fall)); }
+}
+@keyframes christmas-glow {
+  0%, 100% { opacity: 1; }
+  42%, 58% { opacity: .37; }
+}
+@keyframes bell-swing {
+  20% { rotate: 18deg; }
+  45% { rotate: -13deg; }
+  70% { rotate: 7deg; }
+  85% { rotate: -3deg; }
+}

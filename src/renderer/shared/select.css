@@ -6,3 +6,23 @@ select {
   background-size: 12px 12px;
   padding-right: 30px;
 }
+
+/* Render capture options in Chromium so they receive pointer and keyboard events. */
+:is(#quick-display, #screenshot-source, #context-source) {
+  appearance: base-select;
+  &::picker-icon { display: none; }
+  &::picker(select) {
+    appearance: base-select;
+    max-width: min(420px, 90vw);
+    max-height: 65vh;
+    overflow-wrap: anywhere;
+    color: inherit;
+    background: var(--popover, var(--panel));
+    border: 1px solid rgb(var(--ink) / .24);
+    border-radius: 6px;
+  }
+  > button { min-width: 0; padding: 0; }
+  selectedcontent { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  option { min-height: 28px; padding: 5px 8px; }
+  option:is(:hover, :focus-visible) { background: rgb(var(--ink) / .12); }
+}
