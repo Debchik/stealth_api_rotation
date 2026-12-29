@@ -18,7 +18,7 @@ function createClients(cwd) {
   let fetcher;
   try {
     const { net } = require('electron');
-    if (typeof net?.fetch === 'function') fetcher = net.fetch.bind(net);
+    if (typeof net?.fetch === 'function') { fetcher = net.fetch.bind(net); fetcher.__electronNet = true; }
   } catch {}
   const clients = { codex: new CodexClient(cwd), claude: new ClaudeClient(cwd), antigravity: new AntigravityClient(cwd) };
   for (const item of PROVIDERS) {

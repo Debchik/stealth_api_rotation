@@ -572,8 +572,7 @@ test('a geo-blocked Gemini API reports the network location, not a generic failu
   assert.match(error.message, /network location/);
   assert.match(error.message, /VPN/);
   const unknown = apiError(502, { error: { message: 'Upstream unavailable' } });
-  assert.match(unknown.message, /HTTP 502/);
-  assert.match(unknown.message, /Upstream unavailable/);
+  assert.equal(unknown.message, 'The API could not complete the request. Check the connection and try again.');
   assert.equal(unknown.status, 502);
   assert.equal(unknown.serverMessage, 'Upstream unavailable');
 });

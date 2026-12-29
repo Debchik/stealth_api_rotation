@@ -221,7 +221,11 @@ function createProviders(environment, parts) {
         }
         providersState.connected = true;providersState.connectionAuth=result.auth || '';providersState.account=result.account;presentationState.status = null; parts.persistence.save();
       } catch (e) { providersState.accountSignInRequired = e.code === 'PROVIDER_SIGN_IN_REQUIRED'; presentationState.status = null;
-        parts.presentation.report(e, textMessage('Could not connect to {provider}. Check the connection settings and try again.', { provider: providerLabel(provider) }));
+        if (e.serverMessage) {
+          parts.presentation.report(new UiError('Could not connect to {provider}. Server: {detail}', { provider: providerLabel(provider), detail: e.serverMessage }));
+        } else {
+          parts.presentation.report(e, textMessage('Could not connect to {provider}. Check the connection settings and try again.', { provider: providerLabel(provider) }));
+        }
       }
       finally { providersState.connecting = null; parts.presentation.update(); }
     })();

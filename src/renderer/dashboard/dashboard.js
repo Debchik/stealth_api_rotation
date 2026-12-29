@@ -681,6 +681,9 @@ function renderSettings(s, busy) {
   $('language').disabled = busy;
   const speechEngine = browser ? 'gigaam' : p.speechToText || 'gigaam';
   const speechLocked = audioLocked || !!s.pendingAudio;
+  // The tinyASR worker is built for macOS and Windows only.
+  const tinyAsrOption = $('speech-to-text').querySelector('option[value="tinyasr"]');
+  if (tinyAsrOption) tinyAsrOption.hidden = !!s.linux;
   $('speech-to-text').value = speechEngine;
   $('speech-to-text').disabled = speechLocked || !!browser;
   $('whisper-language-row').hidden = speechEngine !== 'whisper';

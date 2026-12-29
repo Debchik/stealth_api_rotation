@@ -54,6 +54,12 @@ function createWindows(environment, parts) {
   });
   windowsState.detachedTabs = detached.tabs;
 
+  function showMiniOverlay() {
+    if (recordingState.permissionsOnboarding) return openDashboard();
+    if (!parts.panelLayout.state.mini) parts.panelLayout.setMini(true);
+    showWindow({ focus: false });
+  }
+
   function showWindow(options) {
     if (recordingState.permissionsOnboarding) return openDashboard();
     hideDashboard();
@@ -747,7 +753,7 @@ function createWindows(environment, parts) {
   return {
     initializeWindows, initializeTheme, openInitialWindow, closeWindowResources,
     recoverySnapshot, rememberWorkspace, restoreWorkspace,
-    showWindow, navigateToChat, openDashboard, move,
+    showWindow, showMiniOverlay, navigateToChat, openDashboard, move,
     chooseFiles, dialogParent, displayHighlight, toggleWindow, hideDashboardForCapture,
     toggleAllWindows, updateApplicationMenu, updateTray, loadAbout, applyAppearance,
     applyPrivacy, applyTopLevel, updateWindowBackground, applyTheme, bindDialogTheme,

@@ -2082,6 +2082,7 @@
     "Could not confirm webhook delivery. Check n8n before retrying.": "Não foi possível confirmar a entrega do webhook. Verifique o n8n antes de tentar novamente.",
     "URLs are stored as plain text. Enter the token without “Bearer”. Leave it blank to keep the saved token for this URL.": "As URLs são salvas em texto simples. Insira o token sem “Bearer”. Deixe o campo em branco para manter o token salvo para esta URL.",
     "The API is not available from this network location. Connect a VPN in a supported country and reconnect.": "A API não está disponível a partir da localização desta rede. Conecte-se a uma VPN em um país compatível e reconecte-se.",
-    "The API returned HTTP {code}. Server: {detail}": "A API retornou HTTP {code}. Servidor: {detail}"
+    "The API returned HTTP {code}. Server: {detail}": "A API retornou HTTP {code}. Servidor: {detail}",
+    "Could not connect to {provider}. Server: {detail}": "Não foi possível conectar a {provider}. Servidor: {detail}"
   }
 }

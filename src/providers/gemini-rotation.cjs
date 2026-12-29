@@ -93,19 +93,28 @@ class GeminiRateTracker {
   }
 }
 
+// Gemini's /models ids carry a `models/` prefix. Normalise it away for
+// chain matching, but always return the id exactly as the server listed
+// it, so the request body uses the form the API expects.
+function stripModelPrefix(id) {
+  return String(id || '').replace(/^models\//, '');
+}
+
 // Pick the model for one request. `available` is the connected model list
 // (entries with `.model`). Returns the requested model when it is not in
 // the rotation chain, or the first chain entry (preferred first) that is
 // available and has headroom; `undefined` when every chain model is
 // unavailable or exhausted.
 function pickGeminiModel({ chain, tracker, preferred, available, estimatedTokens }) {
-  const inChain = chain.find(entry => entry.model === preferred);
+  const wanted = stripModelPrefix(preferred);
+  const inChain = chain.find(entry => entry.model === wanted);
   if (!inChain) return preferred;
-  const availableIds = new Set((available || []).map(entry => entry.model));
+  const byNormalized = new Map((available || []).map(entry => [stripModelPrefix(entry.model), entry.model]));
   const ordered = [inChain, ...chain.filter(entry => entry !== inChain)];
   for (const entry of ordered) {
-    if (!availableIds.has(entry.model)) continue;
-    if (tracker.hasHeadroom(entry, estimatedTokens)) return entry.model;
+    const listed = byNormalized.get(entry.model);
+    if (!listed) continue;
+    if (tracker.hasHeadroom(entry, estimatedTokens)) return listed;
   }
   return undefined;
 }

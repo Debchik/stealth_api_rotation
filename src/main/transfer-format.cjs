@@ -207,6 +207,7 @@ function portableSettings(input) {
   // Preserve the importer's own privacy choice instead of re-running the
   // first-upgrade stealth migration on every import.
   if (typeof input.stealthVersion === 'number') result.stealthVersion = input.stealthVersion;
+  else if (typeof input.contentProtection === 'boolean' || typeof input.noFocusWhenPrivate === 'boolean') result.stealthVersion = 1;
   const normalized = restorePreferences({ ...result, conversationVersion: 2, autoNotesVersion: 1 });
   for (const key of Object.keys(result)) result[key] = normalized[key];
   return result;

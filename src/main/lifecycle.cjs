@@ -225,7 +225,7 @@ function createLifecycle(environment, parts) {
       if (!windowsReady) return;
       // Stealth launches stay in the capture-excluded mini overlay; the
       // Dashboard would be visible on screen during a call or demo.
-      if (settingsState.preferences.contentProtection && !environment.linux) parts.windows.showWindow({ focus: false });
+      if (settingsState.preferences.contentProtection && !environment.linux) parts.windows.showMiniOverlay();
       else parts.windows.openDashboard();
     });
     app.on('before-quit', event => {

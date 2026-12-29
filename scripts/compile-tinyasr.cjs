@@ -5,13 +5,18 @@ const path = require('node:path');
 // Build the tinyasr speech worker (native/tinyasr) for macOS and stage it in
 // .build/ so the packager can ship it as an extra resource. Returns the staged
 // path, or null on non-macOS / when cargo is unavailable (dev builds only).
+function ensureTarget(target) {
+  try { execFileSync('rustup', ['target', 'add', target], { stdio: 'ignore' }); } catch {}
+}
+
 function compileTinyAsr({ required = false } = {}) {
   if (process.platform !== 'darwin') return null;
   const root = path.resolve(__dirname, '..');
   const manifest = path.join(root, 'native', 'tinyasr', 'Cargo.toml');
   const target = path.join(root, '.build', 'tinyasr-worker');
+  ensureTarget('aarch64-apple-darwin');
   try {
-    execFileSync('cargo', ['build', '--release', '--locked', '--manifest-path', manifest], {
+    execFileSync('cargo', ['build', '--release', '--locked', '--target', 'aarch64-apple-darwin', '--manifest-path', manifest], {
       stdio: 'inherit',
       // The harness injects a partial GIT_CONFIG_* set that breaks cargo's git fetch.
       env: {
@@ -27,7 +32,7 @@ function compileTinyAsr({ required = false } = {}) {
   }
   try {
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(path.join(root, 'native', 'tinyasr', 'target', 'release', 'tinyasr-worker'), target);
+    fs.copyFileSync(path.join(root, 'native', 'tinyasr', 'target', 'aarch64-apple-darwin', 'release', 'tinyasr-worker'), target);
     fs.chmodSync(target, 0o755);
   } catch (error) {
     if (required) throw error;
@@ -43,12 +48,19 @@ function compileTinyAsr({ required = false } = {}) {
 function compileTinyAsrWindows(arch = 'x64', { required = false } = {}) {
   const root = path.resolve(__dirname, '..');
   const manifest = path.join(root, 'native', 'tinyasr', 'Cargo.toml');
-  const target = arch === 'arm64' ? 'aarch64-pc-windows-gnu' : 'x86_64-pc-windows-gnu';
+  const target = process.platform === 'win32'
+    ? (arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc')
+    : (arch === 'arm64' ? 'aarch64-pc-windows-gnu' : 'x86_64-pc-windows-gnu');
+  // electron-packager copies extraResource by basename; the app expects
+  // exactly `tinyasr-worker.exe` in Resources/ on every platform.
   const output = path.join(root, '.build', 'tinyasr-worker.exe');
+  ensureTarget(target);
   const env = { ...process.env, GIT_CONFIG_COUNT: '0' };
   if (process.platform !== 'win32') {
     env.CC = arch === 'arm64' ? 'aarch64-w64-mingw32-gcc' : 'x86_64-w64-mingw32-gcc';
-    env.RUSTFLAGS = `--remap-path-prefix=${require('node:os').homedir()}=/build-home --remap-path-prefix=${root}=/build`;
+    env.CXX = arch === 'arm64' ? 'aarch64-w64-mingw32-g++' : 'x86_64-w64-mingw32-g++';
+    env.AR = arch === 'arm64' ? 'aarch64-w64-mingw32-ar' : 'x86_64-w64-mingw32-ar';
+    env.RUSTFLAGS = `${process.env.RUSTFLAGS ?? ''} --remap-path-prefix=${require('node:os').homedir()}=/build-home --remap-path-prefix=${root}=/build`.trim();
   }
   try {
     execFileSync('cargo', ['build', '--release', '--locked', '--target', target, '--manifest-path', manifest], {

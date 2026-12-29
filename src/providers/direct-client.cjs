@@ -67,6 +67,7 @@ function normalizeBaseURL(value, approvedHTTP) {
 
 function apiError(status, body) {
   if (!status && Number.isInteger(body?.error?.code)) status = body.error.code;
+  if (!status && /^\d+$/.test(String(body?.error?.code ?? ''))) status = Number(body.error.code);
   const message = String(body?.error?.message || '');
   // Geo-blocks (e.g. Gemini's FAILED_PRECONDITION) must be recognised before
   // the auth branch: a 403 geo-block is not a bad key.
@@ -96,10 +97,13 @@ function apiError(status, body) {
   // user (or a bug report) needs to tell a bad key, a blocked region and
   // a broken endpoint apart.
   if (status) {
-    const detail = message.trim().slice(0, 200) || 'no details from the server';
-    const error = new UiError('The API returned HTTP {code}. Server: {detail}', { code: status, detail });
+    // Keep the verbatim server text off the persisted answer error: it can
+    // echo request fragments. Callers that show a transient banner (the
+    // connection flow) read error.serverMessage; history keeps the
+    // generic, translatable notice.
+    const error = new UiError('The API could not complete the request. Check the connection and try again.');
     error.status = status;
-    error.serverMessage = detail;
+    error.serverMessage = message.trim().slice(0, 200) || undefined;
     return error;
   }
   return new UiError('The API could not complete the request. Check the connection and try again.');
@@ -223,8 +227,13 @@ class DirectClient extends EventEmitter {
   }
 
   async request(connection, route, { signal, body } = {}) {
+    // Local HTTP servers (LM Studio, Ollama, custom) must not go through a
+    // system proxy: it would see the Bearer key in cleartext. The net.fetch
+    // wiring in providers/index.cjs is only for remote (HTTPS) endpoints.
+    const localHTTP = this.fetcher?.__electronNet && connection.baseURL.startsWith('http://') && parseBaseURL(connection.baseURL).localHTTP;
+    const fetcher = localHTTP ? fetch : this.fetcher;
     try {
-      return await this.fetcher(`${connection.baseURL}${route}`, {
+      return await fetcher(`${connection.baseURL}${route}`, {
         headers: connection.headers, redirect: 'error', signal,
         ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
       });
@@ -263,7 +272,7 @@ class DirectClient extends EventEmitter {
   // RPM/TPM/RPD budget. Retries happen only before the first delta, so a
   // partially streamed answer is never restarted on another model.
   async generate(request, signal, onDelta, onUsage) {
-    if (this.provider.id !== 'gemini' || !this.geminiRotation) {
+    if (this.provider.id !== 'gemini' || !this.geminiRotation || !this.connection || !request.model) {
       return this.generateOnce(request, signal, onDelta, onUsage);
     }
     const estimated = estimateTokens(request.text)

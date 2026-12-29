@@ -78,3 +78,15 @@ test('generate retries on the next model after a 429, before any delta', async (
   assert.equal(output, 'ok');
   assert.deepEqual(seen, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
 });
+
+test('pickGeminiModel normalises the `models/` prefix from /models ids', () => {
+  const tracker = new GeminiRateTracker({ now: () => 1_000_000 });
+  const prefixed = available.map(entry => ({ model: `models/${entry.model}` }));
+  const pick = preferred => pickGeminiModel({
+    chain: GEMINI_ROTATION_CHAIN, tracker, preferred, available: prefixed, estimatedTokens: 100,
+  });
+  assert.equal(pick('gemini-3.5-flash-lite'), 'models/gemini-3.5-flash-lite');
+  assert.equal(pick('models/gemini-3.5-flash-lite'), 'models/gemini-3.5-flash-lite');
+  tracker.markRateLimited('gemini-3.5-flash-lite');
+  assert.equal(pick('models/gemini-3.5-flash-lite'), 'models/gemini-3.1-flash-lite');
+});
