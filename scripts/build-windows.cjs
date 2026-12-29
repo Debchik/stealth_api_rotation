@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const AdmZip = require('adm-zip');
 const { APP_NAME, APP_ID, APP_VERSION, CAPTURE_BINARY, SOURCE_ARCHIVE } = require('../src/shared/branding.cjs');
+const { compileTinyAsrWindows } = require('./compile-tinyasr.cjs');
 
 const project = path.resolve(__dirname, '..');
 const output = path.join(project, '.build', 'windows');
@@ -46,7 +47,7 @@ async function main() {
       // FileDescription is blank. Packager keeps Electron's value for ''.
       win32metadata: { FileDescription: ' ' },
       electronVersion: require('electron/package.json').version, out: output, overwrite: true, asar: false,
-      icon: path.join(stage, 'assets', 'artemio.ico'), extraResource: [path.join(capture, `${CAPTURE_BINARY}.exe`)],
+      icon: path.join(stage, 'assets', 'artemio.ico'), extraResource: [path.join(capture, `${CAPTURE_BINARY}.exe`), compileTinyAsrWindows(arch, { required: process.platform === 'win32' })].filter(Boolean),
     });
     const publish = configureRelease(path.join(folder, 'resources'), 'win32', arch, installer ? 'setup' : 'zip');
     windowsSign(path.join(folder, 'resources', CAPTURE_BINARY + '.exe'));

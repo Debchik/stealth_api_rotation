@@ -6,6 +6,7 @@ const { installApplication, verifyUpdate } = require('./macos-install.cjs');
 const { compileCapture } = require('./compile-capture.cjs');
 const { compileDiarize } = require('./compile-diarize.cjs');
 const { compileWindowFocus } = require('./compile-window-focus.cjs');
+const { compileTinyAsr } = require('./compile-tinyasr.cjs');
 const { installIntents } = require('./compile-intents.cjs');
 const { configureRelease, signMac, validateRelease } = require('./release.cjs');
 const { APP_NAME, APP_ID, APP_VERSION, BUNDLE_ID, CAPTURE_BINARY } = require('../src/shared/branding.cjs');
@@ -44,7 +45,7 @@ function packageOptions(project, capture) {
     name: APP_NAME, executableName: APP_ID, appBundleId: BUNDLE_ID,
     overwrite: true, asar: false,
     icon: path.join(project, 'assets', 'artemio.icns'),
-    extraResource: [capture, compileDiarize(), compileWindowFocus()],
+    extraResource: [capture, compileDiarize(), compileWindowFocus(), compileTinyAsr({ required: true })].filter(Boolean),
     extendInfo: { CFBundleIconFile: 'artemio.icns', ...permissionDescriptions, LSMinimumSystemVersion: '15.0' }
   };
 }
@@ -68,6 +69,7 @@ async function finalizeBundle(packaged, python, signBundle) {
   signBundle(path.join(resources, CAPTURE_BINARY));
   signBundle(path.join(resources, 'ArtemioDiarize'));
   signBundle(path.join(resources, 'ArtemioWindowFocus.node'));
+  if (fs.existsSync(path.join(resources, 'tinyasr-worker'))) signBundle(path.join(resources, 'tinyasr-worker'));
   signBundle(packaged);
 }
 
@@ -76,6 +78,7 @@ async function buildMac(project, flags) {
   if (flags.has('--native-only')) {
     compileWindowFocus();
     compileDiarize();
+    compileTinyAsr();
     return buildCapture();
   }
   validateRelease('darwin');

@@ -689,6 +689,7 @@ function renderSettings(s, busy) {
     codex: 'Sends each speech segment to OpenAI through your Codex account. This undocumented service may stop working. If a request fails, Artёmio uses local Parakeet until you end this Listen session.',
     whisper: 'Choose the main language of the recording or Auto for mixed languages. Whisper runs on this device after its first download.',
     parakeet: 'Artёmio downloads Parakeet when it opens if the model is missing. Speech recognition runs on this device.',
+    tinyasr: 'tinyASR recognizes English, Russian and Ukrainian on this device after a 39 MB download. The language is detected per segment.',
     gigaam: 'GigaAM recognizes Russian and English on this device after a 242 MB download.',
   }[speechEngine]);
   const privacy = s.privacyStatus;

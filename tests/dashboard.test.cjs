@@ -583,6 +583,7 @@ test('Quick Look controls follow the original file availability, platform and pr
     { id: 'e', name: 'Local copy', linked: true, unavailable: true, chars: 12 },
     { id: 'f', name: 'Imported copy', chars: 58 },
   ];
+  state.preferences.contentProtection = false;
   render();
   const previews = () => view.document.querySelectorAll('.preview-file');
   assert.equal(previews().length, 2);
@@ -1439,7 +1440,7 @@ test('The speech engine picker explains data handling and persists the selection
     render();
     expectLanguageRow(speechToText === 'whisper');
   }
-  assert.deepEqual(Array.from(engine.options, option => option.value), ['gigaam', 'whisper', 'parakeet', 'codex']);
+  assert.deepEqual(Array.from(engine.options, option => option.value), ['gigaam', 'whisper', 'parakeet', 'tinyasr', 'codex']);
   assert.deepEqual([prefs.speechToText, prefs.whisperLanguage], ['gigaam', 'auto']);
   expectLanguageRow(false);
   assert.match(help.textContent, /GigaAM recognizes Russian and English/);

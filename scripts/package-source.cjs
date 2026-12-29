@@ -19,7 +19,7 @@ const files = [
 const folders = ['src', 'native', 'assets', 'scripts', 'licenses', 'tests', 'docs'];
 // Preserve the CLI and audio helpers' execute bits even when packaging on Windows.
 const executableFiles = new Set(['src/cli/index.cjs', 'tests/fixtures/capture.cjs', 'tests/fixtures/asr.cjs']);
-const sourceFile = /^(?:LICENSE|.+\.(?:[cm]?js|json|html|css|md|txt|svg|icns|ico|png|gif|webp|py|c|cc|cs|csproj|m|swift|nsi))$/;
+const sourceFile = /^(?:LICENSE|.+\.(?:[cm]?js|json|html|css|md|txt|svg|icns|ico|png|gif|webp|py|c|cc|cs|csproj|m|swift|nsi|rs|toml|lock))$/;
 
 function packageSource(destination) {
   const root = path.resolve(__dirname, '..');
@@ -31,7 +31,7 @@ function packageSource(destination) {
   }
   function collect(relative) {
     for (const entry of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
-      if (entry.name.startsWith('.') || ['bin', 'obj', 'node_modules', '__pycache__', 'runtime.json'].includes(entry.name)) continue;
+      if (entry.name.startsWith('.') || ['bin', 'obj', 'target', 'node_modules', '__pycache__', 'runtime.json'].includes(entry.name)) continue;
       const name = relative + '/' + entry.name;
       if (entry.isDirectory()) collect(name);
       else if (entry.isFile() && sourceFile.test(entry.name)) add(name);
