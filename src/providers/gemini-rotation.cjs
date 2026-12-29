@@ -65,15 +65,17 @@ class GeminiRateTracker {
 
   // Is `model` usable right now for a request estimated at `estimatedTokens`?
   hasHeadroom(entry, estimatedTokens, now = this.now()) {
-    if ((this.cooldownUntil.get(entry.model) || 0) > now) return false;
-    const entries = this.#prune(entry.model, now);
+    const model = stripModelPrefix(entry.model);
+    if ((this.cooldownUntil.get(model) || 0) > now) return false;
+    const entries = this.#prune(model, now);
     if (entries.length >= entry.rpm) return false;
-    if (this.#dayCount(entry.model, now) >= entry.rpd) return false;
+    if (this.#dayCount(model, now) >= entry.rpd) return false;
     const used = entries.reduce((sum, item) => sum + item.tokens, 0);
     return used + estimatedTokens <= entry.tpm;
   }
 
-  record(model, tokens, now = this.now()) {
+  record(modelId, tokens, now = this.now()) {
+    const model = stripModelPrefix(modelId);
     const entries = this.#prune(model, now);
     entries.push({ at: now, tokens: Math.max(0, Math.round(tokens || 0)) });
     this.requests.set(model, entries);
@@ -82,8 +84,8 @@ class GeminiRateTracker {
     else record.count++;
   }
 
-  markRateLimited(model, now = this.now()) {
-    this.cooldownUntil.set(model, now + COOLDOWN_MS);
+  markRateLimited(modelId, now = this.now()) {
+    this.cooldownUntil.set(stripModelPrefix(modelId), now + COOLDOWN_MS);
   }
 
   reset() {
@@ -94,7 +96,7 @@ class GeminiRateTracker {
 }
 
 // Gemini's /models ids carry a `models/` prefix. Normalise it away for
-// chain matching, but always return the id exactly as the server listed
+// chain matching and quota tracking, but return the id as the server listed
 // it, so the request body uses the form the API expects.
 function stripModelPrefix(id) {
   return String(id || '').replace(/^models\//, '');

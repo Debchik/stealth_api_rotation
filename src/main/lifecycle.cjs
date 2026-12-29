@@ -63,7 +63,9 @@ function createLifecycle(environment, parts) {
     parts.recording.preparePermissionOnboarding();
     await parts.materials.loadMaterials();
     parts.windows.initializeTheme();
-    parts.providers.initializeProvider(parts.sessions.restoreActiveSession());
+    const newChat = settingsState.preferences.startupView === 'new-chat' && !uiFixture && !initialPage &&
+      !parts.recording.state.permissionsOnboarding && !parts.recovery.hasPendingRecovery();
+    parts.providers.initializeProvider(parts.sessions.restoreActiveSession({ newChat }));
     parts.recording.initializeAudio();
     bindEvents();
     await parts.windows.initializeWindows();
@@ -75,7 +77,7 @@ function createLifecycle(environment, parts) {
     parts.screenContext.initialize();
     if (uiFixture) parts.windows.showWindow();
     else {
-    const restored = parts.recovery.startRecovery();
+      const restored = parts.recovery.startRecovery();
       if (isCommand(initialPage)) navigate(initialPage);
       else if (!restored) parts.windows.openInitialWindow(initialPage);
       else if (initialPage) parts.windows.openDashboard(initialPage);
@@ -221,13 +223,7 @@ function createLifecycle(environment, parts) {
     } else app.quit();
 
     parts.ipc.registerHandlers();
-    app.on('activate', () => {
-      if (!windowsReady) return;
-      // Stealth launches stay in the capture-excluded mini overlay; the
-      // Dashboard would be visible on screen during a call or demo.
-      if (settingsState.preferences.contentProtection && !environment.linux) parts.windows.showMiniOverlay();
-      else parts.windows.openDashboard();
-    });
+    app.on('activate', () => { if (windowsReady) parts.windows.openDashboard(); });
     app.on('before-quit', event => {
       if (lifecycleState.readyToQuit) return;
       event.preventDefault();

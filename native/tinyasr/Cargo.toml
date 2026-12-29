@@ -2,6 +2,7 @@
 name = "tinyasr-worker"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89"
 license = "GPL-3.0-or-later"
 
 [[bin]]
@@ -9,9 +10,8 @@ name = "tinyasr-worker"
 path = "src/main.rs"
 
 [dependencies]
-# Pinned to the commit Dictator ships and the model files downloaded for it.
-# https://github.com/dkaraush/tinyasr
-tinyasr = { git = "https://github.com/dkaraush/tinyasr.git", rev = "8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0" }
+# scripts/tinyasr-source.cjs verifies the files pinned in source.json before Cargo runs.
+tinyasr = { path = "../../.build/tinyasr" }
 
 [profile.release]
 opt-level = 3

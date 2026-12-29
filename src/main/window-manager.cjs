@@ -54,12 +54,6 @@ function createWindows(environment, parts) {
   });
   windowsState.detachedTabs = detached.tabs;
 
-  function showMiniOverlay() {
-    if (recordingState.permissionsOnboarding) return openDashboard();
-    if (!parts.panelLayout.state.mini) parts.panelLayout.setMini(true);
-    showWindow({ focus: false });
-  }
-
   function showWindow(options) {
     if (recordingState.permissionsOnboarding) return openDashboard();
     hideDashboard();
@@ -68,21 +62,16 @@ function createWindows(environment, parts) {
   }
 
   function openInitialWindow(page) {
-    const saved = settingsState.preferences.widgetPlacement;
-    const placed = parts.panelLayout.restoreWidgetPosition(saved);
-    // Stealth (privacy) mode always starts in the mini overlay, never the
-    // dashboard: the overlay is excluded from screen capture, so launching
-    // during a call or demo shows nothing to other participants. An explicit
-    // page or first-run onboarding still opens the dashboard.
-    // Content protection is a no-op on Linux; there the saved placement wins.
-    const stealth = !linux && !!settingsState.preferences.contentProtection;
-    if (page || recordingState.permissionsOnboarding || (!placed && !stealth) || (!stealth && saved.open !== true)) {
-      return openDashboard(page);
+    const { widgetPlacement, startInMiniMode, startupView, contentProtection, noFocusWhenPrivate } = settingsState.preferences;
+    const placed = parts.panelLayout.restoreWidgetPosition(widgetPlacement);
+    if (page || recordingState.permissionsOnboarding) return openDashboard(page);
+    if (startInMiniMode || (placed && widgetPlacement.open === true)) {
+      parts.panelLayout.setMini(true);
+      return showWindow({ focus: false });
     }
-    // Re-enter mini so a restored placement is applied even if already mini.
-    if (parts.panelLayout.state.mini) parts.panelLayout.setMini(false);
-    parts.panelLayout.setMini(true);
-    showWindow({ focus: false });
+    const focus = !(contentProtection && noFocusWhenPrivate);
+    if (startupView === 'last-chat' || startupView === 'new-chat') return showWindow({ focus });
+    return openDashboard(undefined, { focus });
   }
 
   function rememberWidget() {
@@ -322,12 +311,16 @@ function createWindows(environment, parts) {
     return window;
   }
 
-  function openDashboard(page) {
+  function openDashboard(page, { focus = true } = {}) {
     if (lifecycleState.quitting || !windowsState.win || windowsState.win.isDestroyed() || !windowsState.dashboard || windowsState.dashboard.isDestroyed()) return;
     if (page && !recordingState.permissionsOnboarding) windowsState.dashboard.webContents.send('navigate', page);
-    windowsState.win.hide(); windowsState.dashboard.show();
-    if (macOS) app.focus({ steal: true });
-    windowsState.dashboard.focus(); parts.presentation.update();
+    windowsState.win.hide();
+    if (focus) {
+      windowsState.dashboard.show();
+      if (macOS) app.focus({ steal: true });
+      windowsState.dashboard.focus();
+    } else windowsState.dashboard.showInactive();
+    parts.presentation.update();
     void parts.providers.refreshCodexProfiles();
     if (providersState.selectedProvider==='claude') void parts.providers.refreshClaudeProfiles();
   }
@@ -753,7 +746,7 @@ function createWindows(environment, parts) {
   return {
     initializeWindows, initializeTheme, openInitialWindow, closeWindowResources,
     recoverySnapshot, rememberWorkspace, restoreWorkspace,
-    showWindow, showMiniOverlay, navigateToChat, openDashboard, move,
+    showWindow, navigateToChat, openDashboard, move,
     chooseFiles, dialogParent, displayHighlight, toggleWindow, hideDashboardForCapture,
     toggleAllWindows, updateApplicationMenu, updateTray, loadAbout, applyAppearance,
     applyPrivacy, applyTopLevel, updateWindowBackground, applyTheme, bindDialogTheme,

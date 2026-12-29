@@ -623,6 +623,10 @@ function renderSettings(s, busy) {
     control.checked = Boolean(p[field]);
     control.disabled = audio ? audioLocked || !!s.pendingAudio : busy;
   }
+  for (const option of startupViews) {
+    option.checked = option.value === p.startupView;
+    option.disabled = busy;
+  }
   $('echo-suppression').parentElement.hidden = $('echo-suppression-help').hidden = !!browser;
   $('diarization').parentElement.hidden = $('diarization-help').hidden = !!browser;
   $('diarization-options').hidden = !!browser || !p.diarization;
@@ -841,6 +845,8 @@ const preferenceSwitches = [
   bindSwitch('screen-use', 'screenUse'),
   bindSwitch('smart', 'smart'),
   bindSwitch('auto-notes', 'autoNotes'),
+  bindSwitch('start-in-stealth-mode', 'startInStealthMode'),
+  bindSwitch('start-in-mini-mode', 'startInMiniMode'),
   bindSwitch('content-protection', 'contentProtection'),
   bindSwitch('no-focus', 'noFocusWhenPrivate'),
   bindSwitch('preview-requests', 'previewRequests'),
@@ -850,6 +856,11 @@ const preferenceSwitches = [
   bindSwitch('diarization', 'diarization', true),
   bindSwitch('refine-speakers', 'refineSpeakers', true),
 ];
+
+const startupViews = document.querySelectorAll('#startup-view input');
+for (const option of startupViews) {
+  option.onchange = () => act('preferences', { startupView: option.value });
+}
 
 function renderShortcuts(shortcuts) {
   const fields = $('shortcut-fields');

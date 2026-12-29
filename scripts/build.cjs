@@ -39,13 +39,13 @@ function runPython(script, ...args) {
   execFileSync(path.resolve('.venv/bin/python'), ['-EsB', script, ...args], { stdio: 'inherit' });
 }
 
-function packageOptions(project, capture) {
+async function packageOptions(project, capture) {
   return {
     dir: project, ...runtimeOptions('darwin', 'arm64'),
     name: APP_NAME, executableName: APP_ID, appBundleId: BUNDLE_ID,
     overwrite: true, asar: false,
     icon: path.join(project, 'assets', 'artemio.icns'),
-    extraResource: [capture, compileDiarize(), compileWindowFocus(), compileTinyAsr({ required: true })].filter(Boolean),
+    extraResource: [capture, compileDiarize(), compileWindowFocus(), await compileTinyAsr({ required: true })].filter(Boolean),
     extendInfo: { CFBundleIconFile: 'artemio.icns', ...permissionDescriptions, LSMinimumSystemVersion: '15.0' }
   };
 }
@@ -78,14 +78,14 @@ async function buildMac(project, flags) {
   if (flags.has('--native-only')) {
     compileWindowFocus();
     compileDiarize();
-    compileTinyAsr();
+    await compileTinyAsr();
     return buildCapture();
   }
   validateRelease('darwin');
   const { signBundle, loadIdentity } = require('./signing.cjs');
   if (!process.env.ARTEMIO_MAC_IDENTITY) loadIdentity(); // Check availability before mutating the package directory.
   const { packager } = require('@electron/packager');
-  const options = packageOptions(project, buildCapture());
+  const options = await packageOptions(project, buildCapture());
   const stage = fs.mkdtempSync(path.resolve('.build/mac-'));
   try {
     const runtime = path.join(stage, 'python');

@@ -292,7 +292,7 @@ class DirectClient extends EventEmitter {
       let emitted = false;
       try {
         return await this.generateOnce({ ...request, model }, signal,
-          delta => { emitted = true; onDelta?.(delta); },
+          onDelta && (delta => { emitted = true; onDelta(delta); }),
           value => {
             this.geminiRotation.record(model, (value?.prompt_tokens || 0) + (value?.completion_tokens || 0) || estimated);
             onUsage?.(value);

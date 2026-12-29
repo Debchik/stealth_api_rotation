@@ -48,12 +48,13 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: '1.88'
+          toolchain: '1.89.0'
+          targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
       - name: Compile the tinyASR worker
         run: |
-          cargo build --release --locked --manifest-path native/tinyasr/Cargo.toml
           node scripts/compile-tinyasr.cjs
           test -x .build/tinyasr-worker
+          cargo check --frozen --manifest-path native/tinyasr/Cargo.toml --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
   macos-capture:
     runs-on: macos-latest
     steps:
