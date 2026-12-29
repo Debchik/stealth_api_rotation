@@ -96,11 +96,19 @@ test('leaving the widget keeps its position for manual opening without reopening
     const saved = first.run('preferences.widgetPlacement');
     assert.equal(saved.open, false, reason);
     const next = fixture();
-    next.run(`preferences.widgetPlacement = ${JSON.stringify(saved)}; openInitialWindow()`);
+    // Non-stealth launches respect a closed widget; stealth launches always
+    // reopen the (capture-excluded) overlay, covered by the next test.
+    next.run(`preferences.contentProtection = false; preferences.widgetPlacement = ${JSON.stringify(saved)}; openInitialWindow()`);
     assert.equal(next.run('mini'), false, reason);
     next.run('setMini(true)');
     assert.deepEqual(next.win.getBounds(), corner);
   }
+});
+
+test('stealth (privacy) launches open the mini overlay even after the widget was closed', () => {
+  const app = fixture();
+  app.run("preferences.contentProtection = true; preferences.widgetPlacement = { x: 115, y: 97, open: false }; openInitialWindow()");
+  assert.equal(app.run('mini'), true);
 });
 
 test('startup respects explicit pages and onboarding and fits the widget to the remaining display', () => {
@@ -112,8 +120,10 @@ test('startup respects explicit pages and onboarding and fits the widget to the 
     assert.deepEqual(app.win.getBounds(), { x: 0, y: 129, width: 380, height: 104 });
   }
   const app = fixture();
+  // Stealth launches open the overlay even when the saved placement is invalid;
+  // the panel falls back to its default position until a valid one is given.
   app.run("preferences.widgetPlacement = { x: '10', y: 75, open: true }; openInitialWindow()");
-  assert.equal(app.run('mini'), false);
+  assert.equal(app.run('mini'), true);
   app.run('preferences.widgetPlacement = { x: -800, y: 243, open: true }; openInitialWindow()');
   assert.deepEqual(app.win.getBounds(), { x: 0, y: 243, width: 380, height: 104 });
 });

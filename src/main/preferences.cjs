@@ -55,7 +55,7 @@ function windowTitle(value) {
 function defaultPreferences() {
   return {
     autoUpdates: true, previewRequests: false, conversationVersion: 2, speechToText: 'gigaam', whisperLanguage: 'auto', microphoneBrowser: '', screenUse: false, transcribeMode: false, smart: false,
-    language: 'Auto', uiLocale: 'en', theme: DEFAULT_THEME, customThemes: [], accentColor: '', kdeBlur: false, autoNotes: false, autoNotesVersion: 1, contentProtection: false, noFocusWhenPrivate: false,
+    language: 'Auto', uiLocale: 'en', theme: DEFAULT_THEME, customThemes: [], accentColor: '', kdeBlur: false, autoNotes: false, autoNotesVersion: 1, contentProtection: true, noFocusWhenPrivate: true, stealthVersion: 1,
     windowsBackdrop: 'none', processNameMode: 'default', customWindowTitle: '',
     workspaces: [], savedRegions: [], krunnerSearch: false,
     permissionsOnboardingComplete: false, replyPace: 'off', liveVoice: '', speechCompletion: false, speechCompletionRepair: true, speechCompletionQuestion: false,
@@ -155,6 +155,14 @@ function restorePreferences(saved = {}, systemLocale = 'en') {
   if (saved?.conversationVersion !== 2) {
     preferences.screenUse = false;
     preferences.conversationVersion = 2;
+  }
+  // Stealth by default: exclude the overlay from screen capture, hide the Dock
+  // icon and never steal keyboard focus. One-time migration for profiles saved
+  // before privacy was the default; later toggles are respected.
+  if (saved?.stealthVersion !== 1) {
+    preferences.contentProtection = true;
+    preferences.noFocusWhenPrivate = true;
+    preferences.stealthVersion = 1;
   }
   for (const [field, key] of [['baseInstructions', 'system/base'], ['transcribeInstructions', 'system/transcription']]) {
     const value = preferences[field];

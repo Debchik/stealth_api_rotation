@@ -204,6 +204,9 @@ function portableSettings(input) {
       result[field] = input[field];
     }
   }
+  // Preserve the importer's own privacy choice instead of re-running the
+  // first-upgrade stealth migration on every import.
+  if (typeof input.stealthVersion === 'number') result.stealthVersion = input.stealthVersion;
   const normalized = restorePreferences({ ...result, conversationVersion: 2, autoNotesVersion: 1 });
   for (const key of Object.keys(result)) result[key] = normalized[key];
   return result;

@@ -64,9 +64,17 @@ function createWindows(environment, parts) {
   function openInitialWindow(page) {
     const saved = settingsState.preferences.widgetPlacement;
     const placed = parts.panelLayout.restoreWidgetPosition(saved);
-    if (!placed || saved.open !== true || page || recordingState.permissionsOnboarding) {
+    // Stealth (privacy) mode always starts in the mini overlay, never the
+    // dashboard: the overlay is excluded from screen capture, so launching
+    // during a call or demo shows nothing to other participants. An explicit
+    // page or first-run onboarding still opens the dashboard.
+    // Content protection is a no-op on Linux; there the saved placement wins.
+    const stealth = !linux && !!settingsState.preferences.contentProtection;
+    if (page || recordingState.permissionsOnboarding || (!placed && !stealth) || (!stealth && saved.open !== true)) {
       return openDashboard(page);
     }
+    // Re-enter mini so a restored placement is applied even if already mini.
+    if (parts.panelLayout.state.mini) parts.panelLayout.setMini(false);
     parts.panelLayout.setMini(true);
     showWindow({ focus: false });
   }
