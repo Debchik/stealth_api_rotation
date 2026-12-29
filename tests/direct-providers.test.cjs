@@ -565,3 +565,15 @@ test('a legacy LAN address needs consent before key decryption and can be remove
   await store.configure('custom', { removeKey: true });
   assert.equal(store.settings('custom').hasKey, false);
 });
+
+test('a geo-blocked Gemini API reports the network location, not a generic failure', async () => {
+  const { apiError } = require('../src/providers/direct-client.cjs');
+  const error = apiError(400, { error: { code: 400, message: 'User location is not supported for the API use.', status: 'FAILED_PRECONDITION' } });
+  assert.match(error.message, /network location/);
+  assert.match(error.message, /VPN/);
+  const unknown = apiError(502, { error: { message: 'Upstream unavailable' } });
+  assert.match(unknown.message, /HTTP 502/);
+  assert.match(unknown.message, /Upstream unavailable/);
+  assert.equal(unknown.status, 502);
+  assert.equal(unknown.serverMessage, 'Upstream unavailable');
+});

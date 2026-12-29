@@ -2080,6 +2080,8 @@
     "Could not read the local webhook settings.": "Impossibile leggere le impostazioni locali dei webhook.",
     "Webhook text exceeds 100,000 characters.": "Il testo del webhook supera i 100.000 caratteri.",
     "Could not confirm webhook delivery. Check n8n before retrying.": "Consegna del webhook non confermata. Controlla n8n prima di riprovare.",
-    "URLs are stored as plain text. Enter the token without “Bearer”. Leave it blank to keep the saved token for this URL.": "Gli URL sono salvati in chiaro. Inserisci il token senza “Bearer”. Lascia il campo vuoto per mantenere il token salvato per questo URL."
+    "URLs are stored as plain text. Enter the token without “Bearer”. Leave it blank to keep the saved token for this URL.": "Gli URL sono salvati in chiaro. Inserisci il token senza “Bearer”. Lascia il campo vuoto per mantenere il token salvato per questo URL.",
+    "The API is not available from this network location. Connect a VPN in a supported country and reconnect.": "L'API non è disponibile dalla posizione di questa rete. Connettersi a una VPN in un paese supportato e riconnettersi.",
+    "The API returned HTTP {code}. Server: {detail}": "L'API ha restituito HTTP {code}. Server: {detail}"
   }
 }

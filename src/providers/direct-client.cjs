@@ -3,6 +3,8 @@ const { isIPv4 } = require('node:net');
 const { StringDecoder } = require('node:string_decoder');
 const { imageMimeType, imageBytes } = require('./image-attachment.cjs');
 const { anthropicUsage, tokenCounts } = require('./token-usage.cjs');
+const { UiError } = require('../shared/errors.cjs');
+const { GEMINI_ROTATION_CHAIN, GeminiRateTracker, pickGeminiModel, estimateTokens } = require('./gemini-rotation.cjs');
 
 const CONNECT_TIMEOUT = 12000;
 const GENERATION_TIMEOUT = 15 * 60 * 1000;
@@ -65,23 +67,42 @@ function normalizeBaseURL(value, approvedHTTP) {
 
 function apiError(status, body) {
   if (!status && Number.isInteger(body?.error?.code)) status = body.error.code;
-  if (status === 401 || status === 403 || /authentication_error|permission_error/.test(body?.error?.type || '')) {
-    return new Error('The server rejected the API key. Check the key and its permissions.');
+  const message = String(body?.error?.message || '');
+  // Geo-blocks (e.g. Gemini's FAILED_PRECONDITION) must be recognised before
+  // the auth branch: a 403 geo-block is not a bad key.
+  if (/location is not supported|user location is not supported/i.test(message)) {
+    return new UiError('The API is not available from this network location. Connect a VPN in a supported country and reconnect.');
+  }
+  if (status === 401 || status === 403 || body?.error?.code === 'invalid_api_key'
+    || /authentication_error|permission_error|invalid.*(api )?key|unauthori[sz]ed/i.test(body?.error?.type || '') || /invalid.*(api )?key|unauthori[sz]ed/i.test(message)) {
+    return new UiError('The server rejected the API key. Check the key and its permissions.');
   }
   if (status === 429 || body?.error?.type === 'rate_limit_error') {
-    return new Error('The API limit was reached. Check your quota or try again later.');
+    const error = new UiError('The API limit was reached. Check your quota or try again later.');
+    error.status = 429;
+    return error;
   }
-  const message = String(body?.error?.message || '');
   if (/context[_ ](?:window|length)|prompt is too long|maximum context/i.test(message)) {
-    return new Error('Context window exceeded.');
+    return new UiError('Context window exceeded.');
   }
   if (/image|vision|multimodal/i.test(message) && (!status || status < 500)) {
-    return new Error('The server rejected an image. Choose a model that accepts images or remove the image and try again.');
+    return new UiError('The server rejected an image. Choose a model that accepts images or remove the image and try again.');
   }
   if (status === 404 || body?.error?.code === 'model_not_found') {
-    return new Error('The model or API route was not found. Check the address and model ID.');
+    return new UiError('The model or API route was not found. Check the address and model ID.');
   }
-  return new Error('The API could not complete the request. Check the connection and try again.');
+  // Keep the server's own wording instead of hiding it behind a generic
+  // fallback: the HTTP status and the verbatim server message are what a
+  // user (or a bug report) needs to tell a bad key, a blocked region and
+  // a broken endpoint apart.
+  if (status) {
+    const detail = message.trim().slice(0, 200) || 'no details from the server';
+    const error = new UiError('The API returned HTTP {code}. Server: {detail}', { code: status, detail });
+    error.status = status;
+    error.serverMessage = detail;
+    return error;
+  }
+  return new UiError('The API could not complete the request. Check the connection and try again.');
 }
 
 function modelDetails(entry) {
@@ -145,6 +166,7 @@ class DirectClient extends EventEmitter {
     this.provider = provider;
     this.fetcher = fetcher;
     this.anthropic = provider.protocol === 'anthropic';
+    if (provider.id === 'gemini') this.geminiRotation = new GeminiRateTracker();
   }
 
   async connect({ baseURL, apiKey, manualModel, approvedHTTP }) {
@@ -236,7 +258,45 @@ class DirectClient extends EventEmitter {
 
   contextBudget({ model }) { return { window: this.models?.find(entry => entry.model === model)?.window }; }
 
-  async generate({ text, instructions, baseInstructions, images, history = [], model, maxTokens, speculative }, signal, onDelta, onUsage) {
+  // Gemini only: try the requested model first, then fall through the
+  // rotation chain while a model is rate-limited or over its local
+  // RPM/TPM/RPD budget. Retries happen only before the first delta, so a
+  // partially streamed answer is never restarted on another model.
+  async generate(request, signal, onDelta, onUsage) {
+    if (this.provider.id !== 'gemini' || !this.geminiRotation) {
+      return this.generateOnce(request, signal, onDelta, onUsage);
+    }
+    const estimated = estimateTokens(request.text)
+      + (request.history || []).reduce((sum, message) => sum + estimateTokens(message.text), 0)
+      + estimateTokens(request.instructions) + estimateTokens(request.baseInstructions);
+    const attempted = new Set();
+    for (let attempt = 0; attempt < GEMINI_ROTATION_CHAIN.length; attempt++) {
+      const model = pickGeminiModel({
+        chain: GEMINI_ROTATION_CHAIN, tracker: this.geminiRotation,
+        preferred: request.model, available: this.models, estimatedTokens: estimated,
+      });
+      if (!model || attempted.has(model)) break;
+      attempted.add(model);
+      if (model !== request.model) {
+        this.emit('diagnostic', `Gemini ${request.model} is rate-limited; using ${model}.`);
+      }
+      let emitted = false;
+      try {
+        return await this.generateOnce({ ...request, model }, signal,
+          delta => { emitted = true; onDelta?.(delta); },
+          value => {
+            this.geminiRotation.record(model, (value?.prompt_tokens || 0) + (value?.completion_tokens || 0) || estimated);
+            onUsage?.(value);
+          });
+      } catch (error) {
+        if (emitted || error.status !== 429) throw error;
+        this.geminiRotation.markRateLimited(model);
+      }
+    }
+    throw new UiError('The API limit was reached. Check your quota or try again later.');
+  }
+
+  async generateOnce({ text, instructions, baseInstructions, images, history = [], model, maxTokens, speculative }, signal, onDelta, onUsage) {
     const connection = this.connection;
     if (!connection) throw new Error('Connect to the API server first.');
     if (!model) throw new Error('Choose a model before sending.');
@@ -349,4 +409,4 @@ class DirectClient extends EventEmitter {
   }
 }
 
-module.exports = { DirectClient, parseBaseURL, normalizeBaseURL };
+module.exports = { DirectClient, parseBaseURL, normalizeBaseURL, apiError };

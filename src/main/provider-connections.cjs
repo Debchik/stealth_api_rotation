@@ -208,7 +208,10 @@ function createProviders(environment, parts) {
           const previousAlias=providersState.selectedProvider==='claude' && ['fable','opus','sonnet','haiku'].includes(providersState.selectedModel);
           const equivalent=previousAlias && providersState.models.find(m=>m.model.startsWith(`claude-${providersState.selectedModel}-`));
           const manualModel = isDirectProvider(provider) && apiConnections.settings(provider).manualModel;
-          providersState.selectedModel=equivalent?.model || manualModel || providersState.models.find(m=>m.isDefault)?.model || providersState.models[0]?.model;
+          // Gemini rotation chain starts with the cheapest high-quota model.
+          // Gemini /models ids carry a `models/` prefix; match on the suffix.
+          const geminiDefault = provider === 'gemini' && providersState.models.find(m => m.model === 'gemini-3.5-flash-lite' || m.model.endsWith('/gemini-3.5-flash-lite'))?.model;
+          providersState.selectedModel=equivalent?.model || manualModel || geminiDefault || providersState.models.find(m=>m.isDefault)?.model || providersState.models[0]?.model;
         }
         const model = providersState.models.find(m => m.model === providersState.selectedModel);
         providersState.selectedServiceTier=normalizeServiceTier(model,providersState.selectedServiceTier);
