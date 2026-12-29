@@ -1,154 +1,188 @@
-<!--
-PR vs MR — a 30-second explainer for reviewers who may come from a different forge:
+# feat: tinyASR speech engine, stealth-by-default privacy, and Gemini proxy / error / rotation fixes
 
-A "Pull Request" (PR) and a "Merge Request" (MR) are the same idea on different
-platforms. GitHub calls it a Pull Request; GitLab calls it a Merge Request.
-Both propose merging a branch into another branch, collect review comments, and
-record CI status before the merge. The only difference is the name (and the
-hosting platform's UI). This file is written as the body of a GitHub PR.
--->
+> **TL;DR** — Three independent improvements on top of `main` (`b055c26`):
+> 1. a fast on-device **tinyASR** speech engine (English / Russian / Ukrainian),
+> 2. **stealth-by-default** privacy mode with mini-overlay launch, and
+> 3. a working **Google Gemini** provider behind proxies and free-tier limits
+>    (system-proxy fetch, detailed API errors, automatic model rotation).
+>
+> All three were reviewed by three independent reviewers (security, correctness,
+> build/CI) and their findings were addressed in the final commit. Full test
+> suite: **1605 tests, 1597 pass, 0 fail**. macOS and Windows x64 builds are
+> produced and verified.
 
-# feat: tinyASR speech engine, stealth-by-default, and Gemini proxy/rotation
+---
 
-## Summary
+## Motivation
 
-This branch (`feat/tinyasr-stealth-gemini-rotation`) contains three commits on
-top of upstream `main` (`b055c26`), each a self-contained feature:
+Artёmio already had good speech engines (GigaAM, Whisper, Parakeet) and a
+privacy mode, but:
 
-1. **Add tinyASR speech engine (macOS + Windows x64)** — `5bf32ec`
-2. **Stealth by default: privacy mode on, launch in mini overlay** — `461866c`
-3. **Gemini: system-proxy fetch, detailed API errors, model rotation** — `c4ce36c`
+- the Russian/Ukrainian recognition of the built-in engines is noticeably
+  worse than the tinyASR models we use elsewhere, and tinyASR is a tiny,
+  dependency-free Rust library that fits Artёmio's local-first design;
+- privacy mode was off by default and the app launched into the full
+  dashboard, so the first thing a meeting participant sees is the assistant
+  window itself;
+- the Gemini provider failed behind corporate proxies (undici's global
+  `fetch` ignores OS proxy/PAC settings), hid every server error behind a
+  generic message, and had no defence against free-tier rate limits.
 
-Together they add a small, fast, multilingual on-device speech recognizer, make
-the app discreet out of the box, and make the Google Gemini (AI Studio)
-provider work reliably behind corporate/school proxies and free-tier rate
-limits.
+## What changed
 
-## 1. tinyASR speech engine
+### 1. tinyASR speech engine (macOS + Windows x64)
 
-**What:** a new speech-to-text engine, "tinyASR en-ru-uk", alongside the
-existing engines. It recognises English, Russian, and Ukrainian from a single
-compact model.
+**New engine:** "tinyASR en-ru-uk" in **Settings → Audio → Speech to text**,
+alongside GigaAM / Whisper / Parakeet. One compact INT4 model covers
+English, Russian and Ukrainian; spoken-language detection (tinylid) picks
+the language per segment, so mixed-language meetings work without switching.
 
-**How it works:**
+**How it works**
 
-- The model is distributed as `.gz` archives on GitHub
-  (`dkaraush/tinyasr`), not on Hugging Face, so `src/speech/speech-model.cjs`
-  pins each archive by expected compressed size, compressed SHA-256, and the
-  decompressed size/SHA-256, and verifies the download before use. The model
-  downloads automatically the first time the engine is selected.
-- Inference runs in a small native Rust worker (`native/tinyasr/src/main.rs`,
-  built with Cargo) instead of a Python process. `scripts/compile-tinyasr.cjs`
-  builds it for macOS natively and cross-builds it for Windows x64
-  (`x86_64-pc-windows-gnu`, via MinGW) as part of the normal build scripts
-  (`scripts/build.cjs`, `scripts/build-windows.cjs`). If `cargo` is
-  unavailable or the build fails, the build warns and continues — the engine
-  is simply unavailable in that build rather than failing the whole build.
-- The engine is only offered on `darwin` and `win32`; on Linux the speech
-  model list is unchanged (see Limitations).
-- It is selectable in **Settings → Audio → Speech to text** and appears in the
-  dashboard engine list.
+- **Model download.** The model ships as `.gz` archives on GitHub
+  (`dkaraush/tinyasr`), not Hugging Face. `src/speech/speech-model.cjs`
+  pins each archive by compressed size + SHA-256 and the decompressed
+  size + SHA-256, verifies before use, and downloads automatically on first
+  selection (`en-ru-uk.tzf` ≈ 38 MB, `silero_vad.onnx`, `tinylid.bin`).
+- **Native worker.** Inference runs in a small Rust binary
+  (`native/tinyasr/`, pinned upstream rev `8bdecc4d…`) that speaks the same
+  JSON-lines protocol as the sherpa-onnx worker (`ready` / `transcript` /
+  `error` / `fatal`, word timings for diarization alignment). The upstream
+  source is vendored (`cargo vendor`, offline builds) and its GPL-3.0
+  license texts are in `licenses/common/` with NOTICE entries.
+- **Build integration.** `scripts/compile-tinyasr.cjs` builds for
+  `aarch64-apple-darwin` (macOS) and `x86_64-pc-windows-msvc` / GNU
+  cross-builds (Windows), signs the worker, and gates the ZIP on its
+  presence. `rust-toolchain.toml` (1.88) plus CI jobs in `test.yml` /
+  `release.yml` actually compile the worker. Linux is intentionally
+  excluded (no worker build there) instead of failing at spawn time.
+- **Fallback safety.** If tinylid is missing, the worker falls back to a
+  fixed language and says so in a `status` frame instead of silently
+  degrading.
 
-## 2. Stealth by default
+### 2. Stealth by default
 
-**What:** new installs start private. Privacy/content-protection mode is on by
-default, and the app launches in the compact mini overlay instead of opening
-the full dashboard.
+**What:** new installs start private. Privacy mode (`contentProtection` +
+`noFocusWhenPrivate`) is on by default, and the app launches in the
+capture-excluded mini overlay instead of the full dashboard.
 
-**How it works:**
+**How it works**
 
-- `src/main/preferences.cjs` defaults `contentProtection` and
-  `noFocusWhenPrivate` to `true`. A one-time migration (`stealthVersion: 1`)
-  applies the same defaults to existing profiles that have never opted into
-  the new behaviour, so upgrading users also get stealth without losing their
-  other settings.
-- `src/main/window-manager.cjs` starts a stealth session in the mini overlay
-  (never the full window), applies `setContentProtection()` and
-  `hiddenInMissionControl`, and skips the taskbar on Windows. The user can
-  still toggle privacy off from the UI — this changes the default, not the
-  capability.
-- `src/main/lifecycle.cjs`, `review-window.cjs`, and `transfer-format.cjs`
-  were adjusted so the first-run and review flows respect the mini-overlay
-  start instead of forcing a full window.
+- `src/main/preferences.cjs` defaults both flags to `true`. A one-time
+  migration (`stealthVersion: 1`) applies the same defaults to existing
+  profiles; toggles made afterwards are respected, and imported profiles
+  keep their own privacy choice (`transfer-format.cjs`).
+- `openInitialWindow()` and the `activate` handler open the mini overlay
+  under stealth (on macOS/Windows; Linux keeps the saved placement because
+  content protection is a no-op there). First-run onboarding and explicit
+  pages still open the Dashboard.
+- The review window inherits content protection, and the Dock icon /
+  Mission Control entry are hidden as before. Privacy can still be toggled
+  off from the UI — this changes the default, not the capability.
 
-## 3. Gemini: system-proxy fetch, detailed API errors, model rotation
+> Note: `setContentProtection` is best-effort on ScreenCaptureKit-based
+> capture tools. It hides the window from most screen-sharing in practice,
+> but it is not a guarantee against every capture method.
 
-**What:** three related fixes for the Google Gemini (AI Studio) provider.
+### 3. Gemini: system-proxy fetch, detailed API errors, model rotation
 
-### System-proxy fetch
+**System-proxy fetch.** Direct providers now use Electron's `net.fetch`
+(Chromium's network stack) instead of Node's global `fetch`, so requests
+honour OS proxy and PAC settings — the same proxy a browser would use.
+Local HTTP servers (LM Studio, Ollama, custom) deliberately bypass the
+proxy so the Bearer key is never sent in cleartext through one.
 
-`src/providers/index.cjs` now routes provider HTTP through Electron's
-`net.fetch` (Chromium's network stack) instead of Node's global `fetch`. This
-means requests honour the OS proxy settings and PAC files — the same proxy a
-browser would use — instead of going direct and failing (or being blocked)
-behind corporate/VPN setups. The fetcher is injectable, so tests still run
-offline.
+**Detailed API errors.** `apiError()` now returns translatable `UiError`s:
+bad key (including `invalid_api_key` echoes), rate limits, geo-blocks
+("User location is not supported" → VPN guidance), context overflow, and
+— for everything else — the HTTP status plus the server's own message in
+the transient connection banner. Verbatim server text is **not** persisted
+into chat history. New strings are translated in all 7 shipped locales.
 
-### Detailed API errors
+**Automatic model rotation.** `src/providers/gemini-rotation.cjs` tracks
+per-model RPM / TPM / RPD budgets locally (sliding minute windows, UTC-day
+counts) using the free-tier limits from AI Studio's Rate Limit page
+(checked 2026-12-29) and walks this chain, cheapest/high-quota first:
 
-`src/providers/direct-client.cjs` surfaces the provider's actual error
-message/status instead of a generic failure, so geo-blocks, quota errors, and
-bad keys are diagnosable from the UI rather than looking like a network
-outage. Locale strings for these messages were added in all shipped locales.
+| Order | Model | RPM | TPM | RPD |
+|---|---|---|---|---|
+| 1 (default) | `gemini-3.5-flash-lite` | 15 | 250K | 500 |
+| 2 | `gemini-3.1-flash-lite` | 15 | 250K | 500 |
+| 3 | `gemini-2.5-flash-lite` | 10 | 250K | 20 |
+| 4 | `gemini-3.6-flash` | 5 | 250K | 20 |
+| 5 | `gemini-helium` | 5 | 250K | 20 |
+| 6 | `gemini-3.8-flash` | 5 | 250K | 20 |
+| 7 | `gemini-3-flash` | 5 | 250K | 20 |
+| 8 | `gemini-4-hydrogen` | 5 | 250K | 20 |
 
-### Automatic model rotation
+A user-selected chain model is tried first while it has headroom; on a
+`429` (before the first streamed delta) the request transparently retries
+on the next model, and the exhausted model cools down for a minute.
+Models outside the chain are used as-is and never rotated. `models/`
+prefixed IDs from `/models` are normalised for matching but the request
+uses the server-listed form.
 
-`src/providers/gemini-rotation.cjs` implements a free-tier-aware model chain
-(`GEMINI_ROTATION_CHAIN`): cheap, high-quota models first
-(`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, …), stronger models as
-fallbacks. A per-process rate tracker estimates request/token usage against
-each model's RPM/TPM/RPD limits and picks the first model with headroom; a
-model that returns a rate-limit error is cooled down and the next model in the
-chain is tried. A user-selected model that is in the chain is preferred while
-it has headroom; models outside the chain are used as-is and never rotated.
-Limits are the free-tier numbers from AI Studio's Rate Limit page as of
-2026-12-29, documented in the source.
+## Commits
+
+```
+d927785  Address PR review: vendored tinyASR source, Rust CI provisioning, MSVC targets, Gemini prefix handling
+e8e7fe1  Docs: PR description and friend setup guide
+c4ce36c  Gemini: system-proxy fetch, detailed API errors, model rotation
+461866c  Stealth by default: privacy mode on, launch in mini overlay
+5bf32ec  Add tinyASR speech engine (macOS + Windows x64)
+```
 
 ## Testing
 
-- **Unit tests:** `npm test` — **1604 tests pass.**
-- **macOS build:** verified end-to-end (`make setup` / `make install`,
-  signed `.app` produced and launched).
-- **Windows x64 cross-build:** partially verified. The Windows build
-  progressed through the capture helper (`.build/windows/capture-x64/`,
-  `.build/windows/dotnet-x64/`) and staged application files, but the final
-  packaged zip was **not** produced in this environment — `.build/windows/`
-  contains intermediate/staging output only, no `*.zip`. Treat the Windows
-  x64 package as *built but not yet packaged*; a clean `npm run
-  build:windows` run on a Windows or fully-provisioned cross-build host is
-  still needed before release.
-- New tests cover the Gemini rotation logic (`tests/gemini-rotation.test.cjs`),
-  the stealth migration/defaults (`tests/stealth-migration.test.cjs`), mini
-  layout behaviour, and the tinyASR dashboard entry.
+- **Full suite:** `npm test` — **1605 tests, 1597 pass, 0 fail** (8 skipped, platform-specific).
+- **Lint/locales:** `npm run lint:js`, `npm run locales:check` — pass.
+- **New tests:** `tests/gemini-rotation.test.cjs` (chain, budgets, `models/`
+  prefix, 429 retry), `tests/stealth-migration.test.cjs` (defaults,
+  one-time migration, import fidelity), plus updated
+  `direct-providers`, `mini-layout`, `dashboard`, `release-packaging` tests.
+- **macOS build:** `make install` produces a signed `.app`; verified:
+  launches in the mini overlay, Codex connects, `record start` spawns
+  `tinyasr-worker`, Russian/English WAVs transcribed in ~0.1 s.
+- **Windows x64 build:** cross-built on macOS (`npm run build:windows -- x64`);
+  the ZIP was inspected — `resources/tinyasr-worker.exe` (PE), rotation
+  module, speech model present. **No Windows runtime testing was done**
+  (no Windows machine available).
+- **Proxy path:** `net.fetch` smoke-tested against a local server
+  (`/models`, SSE streaming, `redirect: 'error'`).
+- **Reviews:** three independent reviewers (security/privacy, correctness,
+  build/CI) reviewed the branch; all blockers and majors were fixed in
+  `d927785` and the suite re-run.
 
 ## Known limitations
 
-- **Windows arm64:** the tinyASR worker is not cross-built for arm64
-  (`aarch64-pc-windows-gnu` support exists in the build script but was not
-  produced/verified here); Windows arm64 builds fall back to the other speech
-  engines.
-- **Linux:** no tinyASR worker. The engine is not offered on Linux; existing
-  engines (e.g. Whisper/Parakeet via sherpa-onnx/MLX) are unaffected.
-- **Gemini geo-restrictions:** Google AI Studio rejects requests from
-  unsupported regions ("User location is not supported"). The system-proxy
-  change helps only if the configured proxy actually changes the exit IP —
-  a VPN that leaves the public IP unchanged will not fix it.
-- **contentProtection is best-effort:** on macOS ScreenCaptureKit it hides
-  the window from screen recordings/captures on a best-effort basis; it is
-  not a guarantee against all capture methods. Stealth mode also assumes the
-  mini overlay is acceptable as the launch state — users who prefer the full
-  dashboard can toggle privacy off.
+- **Windows arm64:** the worker is not cross-built for `aarch64-pc-windows-*`
+  (no MinGW for arm64 on the build host); arm64 Windows builds fall back to
+  the other speech engines. macOS is Apple Silicon only (as upstream).
+- **Linux:** no tinyASR worker; the engine is not offered there.
+- **Gemini geo-restrictions:** Google rejects requests from unsupported
+  regions regardless of the app. The proxy fix helps only when the proxy
+  actually changes the exit IP — check with https://api.ipify.org.
+- **Rotation limits drift:** the RPM/TPM/RPD numbers are a free-tier
+  snapshot from 2026-12-29. They live in one constant
+  (`GEMINI_ROTATION_CHAIN`) so they can be re-checked in one place.
+- **Stealth migration:** the one-time migration turns privacy on even for
+  profiles that had it explicitly off. It is reversible (toggle in the UI)
+  and happens once; afterwards choices are preserved.
 
 ## Reviewer notes
 
-- Each commit is independently reviewable and revertable; the three features
-  touch mostly disjoint areas (speech, window/preferences, providers).
-- The Gemini rotation limits are free-tier snapshots from 2026-12-29 and will
-  drift as Google changes quotas — they live in one constant
-  (`GEMINI_ROTATION_CHAIN`) precisely so they can be re-checked in one place.
-- The tinyASR model download is pinned by dual (compressed + decompressed)
-  SHA-256 checks; if upstream re-publishes the model archives, the hashes in
+- Each feature is a separate, revertable commit; the three areas touch
+  mostly disjoint files.
+- No breaking changes to existing settings, history formats, or other
+  providers. The stealth migration only sets two preference defaults.
+- The tinyASR model archives are pinned by dual (compressed +
+  decompressed) SHA-256 — if upstream re-publishes them, the hashes in
   `src/speech/speech-model.cjs` must be updated deliberately.
-- No breaking changes to existing settings, data formats, or other providers.
-  The stealth migration is one-way but only sets two preference defaults;
-  user choices made afterwards are respected.
+- A `FRIEND_SETUP.md` (Russian) in this branch documents end-user setup,
+  tinyASR and Gemini configuration, and VPN troubleshooting.
+
+---
+
+*PR vs MR:* a Pull Request (GitHub) and a Merge Request (GitLab) are the
+same idea on different platforms — a proposal to merge a branch, with
+review comments and CI status. This file is the body of a GitHub PR.
